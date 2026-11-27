@@ -99,6 +99,35 @@ namespace TWIST::Local
             }
         }
 
+        inline double safe_norminf(const double *x, const ptrdiff_t n)
+        {
+            double mx = 0.0;
+            for (ptrdiff_t i = 0; i < n; i++) {
+                const double v = std::abs(x[i]);
+                if (!std::isfinite(v)) {
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
+                if (v > mx) {
+                    mx = v;
+                }
+            }
+            return mx;
+        }
+
+        inline double point_rel_osc_amp(const LimitCyclePoint &pt)
+        {
+            if (pt.nsys <= 0 || pt.y_min == nullptr || pt.y_max == nullptr) {
+                return 0.0;
+            }
+            double max_span = 0.0;
+            double max_scale = 1.0;
+            for (ptrdiff_t r = 0; r < pt.nsys; r++) {
+                max_span = std::max(max_span, pt.y_max[r] - pt.y_min[r]);
+                max_scale = std::max(max_scale, std::max(std::abs(pt.y_max[r]), std::abs(pt.y_min[r])));
+            }
+            return max_span / max_scale;
+        }
+
         inline ptrdiff_t floquet_schur_work_size(const ptrdiff_t p, const ptrdiff_t n)
         {
             const ptrdiff_t a = 4 * p * n * n + 32 * n;
@@ -179,8 +208,11 @@ namespace TWIST::Local
                 fa = fb;
                 b += (std::abs(d) > tol1) ? d : std::copysign(tol1, xm);
                 fb = fn(b);
+                if (!std::isfinite(fb)) {
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
             }
-            return b;
+            return std::isfinite(b) ? b : std::numeric_limits<double>::quiet_NaN();
         }
     } // namespace
 
@@ -652,11 +684,11 @@ namespace TWIST::Local
             }
             m_rhs[m_npts_y] = l2DotY(m_dx, m_phase_dir);
 
-            const double res_inf = ::norminf(m_rhs, (size_t)N1);
+            const double res_inf = safe_norminf(m_rhs, N1);
             if (!std::isfinite(res_inf)) {
                 return false;
             }
-            if (res_inf < eff_tol) {
+            if (res_inf < eff_tol && std::isfinite(safe_norminf(m_trial, N1)) && m_trial[m_npts_y] > 0.0) {
                 memcpy(m_curr, m_trial, (size_t)(m_npts_y + 2) * sizeof(double));
                 return true;
             }
@@ -666,7 +698,7 @@ namespace TWIST::Local
             m_mat1.factor();
             m_mat1.solve(m_rhs, m_dx);
 
-            const double dx_inf = ::norminf(m_dx, (size_t)N1);
+            const double dx_inf = safe_norminf(m_dx, N1);
             if (!std::isfinite(dx_inf) || dx_inf > 1e6) {
                 return false;
             }
@@ -682,7 +714,7 @@ namespace TWIST::Local
             for (ptrdiff_t i = 0; i < N1; i++) {
                 m_trial[i] -= step_scale * m_dx[i];
             }
-            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5) {
+            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5 && std::isfinite(safe_norminf(m_trial, N1))) {
                 memcpy(m_curr, m_trial, (size_t)(m_npts_y + 2) * sizeof(double));
                 return true;
             }
@@ -712,11 +744,11 @@ namespace TWIST::Local
             m_rhs[m_npts_y] = l2DotY(m_dx, m_phase_dir);
             m_rhs[m_npts_y + 1] = l2DotY(m_dx, amp_dir) - amp_target;
 
-            const double res_inf = ::norminf(m_rhs, (size_t)N2);
+            const double res_inf = safe_norminf(m_rhs, N2);
             if (!std::isfinite(res_inf)) {
                 return false;
             }
-            if (res_inf < eff_tol) {
+            if (res_inf < eff_tol && std::isfinite(safe_norminf(m_trial, N2)) && m_trial[m_npts_y] > 0.0) {
                 memcpy(m_curr, m_trial, (size_t)N2 * sizeof(double));
                 return true;
             }
@@ -726,7 +758,7 @@ namespace TWIST::Local
             m_mat2.factor();
             m_mat2.solve(m_rhs, m_dx);
 
-            const double dx_inf = ::norminf(m_dx, (size_t)N2);
+            const double dx_inf = safe_norminf(m_dx, N2);
             if (!std::isfinite(dx_inf) || dx_inf > 1e6) {
                 return false;
             }
@@ -742,7 +774,7 @@ namespace TWIST::Local
             for (ptrdiff_t i = 0; i < N2; i++) {
                 m_trial[i] -= step_scale * m_dx[i];
             }
-            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5) {
+            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5 && std::isfinite(safe_norminf(m_trial, N2))) {
                 memcpy(m_curr, m_trial, (size_t)N2 * sizeof(double));
                 return true;
             }
@@ -779,11 +811,11 @@ namespace TWIST::Local
             m_rhs[m_npts_y] = l2DotY(m_dx, m_phase_dir);
             m_rhs[m_npts_y + 1] = fullDot(m_dx, tang_dir) - ds;
 
-            const double res_inf = ::norminf(m_rhs, (size_t)N2);
+            const double res_inf = safe_norminf(m_rhs, N2);
             if (!std::isfinite(res_inf)) {
                 return false;
             }
-            if (res_inf < eff_tol) {
+            if (res_inf < eff_tol && std::isfinite(safe_norminf(m_trial, N2)) && m_trial[m_npts_y] > 0.0) {
                 if (out_niters != nullptr) {
                     *out_niters = iter;
                 }
@@ -802,7 +834,7 @@ namespace TWIST::Local
             m_mat2.factor();
             m_mat2.solve(m_rhs, m_dx);
 
-            const double dx_inf = ::norminf(m_dx, (size_t)N2);
+            const double dx_inf = safe_norminf(m_dx, N2);
             if (!std::isfinite(dx_inf) || dx_inf > 1e6) {
                 return false;
             }
@@ -819,7 +851,7 @@ namespace TWIST::Local
                 m_trial[i] -= step_scale * m_dx[i];
             }
 
-            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5) {
+            if (step_scale * dx_inf < eff_tol && res_inf < 1e-5 && std::isfinite(safe_norminf(m_trial, N2))) {
                 if (out_niters != nullptr) {
                     *out_niters = iter + 1;
                 }
@@ -1306,7 +1338,9 @@ namespace TWIST::Local
             evalYPAll(m_curr, m_yp_work);
             memcpy(m_ypold, m_yp_work, (size_t)m_npts_y * sizeof(double));
             if (bif_kind == 0) {
-                computeTangent(false, pt_a.tangent);
+                if (!computeTangent(false, pt_a.tangent) || !std::isfinite(m_tangent[m_npts_y + 1])) {
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
                 return m_tangent[m_npts_y + 1];
             }
             if (!computeFloquet()) {
@@ -1339,7 +1373,9 @@ namespace TWIST::Local
             return false;
         }
         evalYPAll(m_curr, m_ypold);
-        computeTangent(false, pt_a.tangent);
+        if (!computeTangent(false, pt_a.tangent)) {
+            return false;
+        }
         computeFloquet();
 
         LocalBifType st = LocalBifType::regular;
@@ -1356,6 +1392,9 @@ namespace TWIST::Local
         }
 
         exportPoint(out_pt, st, need_pd_mode);
+        if (!std::isfinite(out_pt.T) || !std::isfinite(out_pt.p[m_pindex]) || out_pt.T <= 0.0) {
+            return false;
+        }
         return true;
     }
 
@@ -1962,12 +2001,55 @@ namespace TWIST::Local
 
                 const double T_curr = m_curr[m_npts_y];
                 const double alpha_curr = m_curr[m_npts_y + 1];
+                if (!std::isfinite(T_curr) || !std::isfinite(alpha_curr)) {
+                    consecutive_fail++;
+                    ds *= 0.5;
+                    if (ds < cfg.dsmin || consecutive_fail > 18) {
+                        break;
+                    }
+                    continue;
+                }
                 if (T_curr > cfg.max_period || T_curr < cfg.min_period) {
                     if (show_progress) {
                         fmt::println("  [LC] period T={:.6g} left bounds [{:.2g}, {:.2g}], stopping.", T_curr, cfg.min_period, cfg.max_period);
                     }
                     break;
                 }
+
+                // Detect basin-jump / collapse onto equilibrium BEFORE overwriting m_tangent & m_ypold
+                {
+                    const ptrdiff_t npts = m_npts_y / m_nsys;
+                    double max_span = 0.0;
+                    double max_scale = 1.0;
+                    for (ptrdiff_t r = 0; r < m_nsys; r++) {
+                        double mn = m_curr[r];
+                        double mx = mn;
+                        for (ptrdiff_t j = 1; j < npts; j++) {
+                            const double v = m_curr[j * m_nsys + r];
+                            if (v < mn) mn = v;
+                            if (v > mx) mx = v;
+                        }
+                        max_span = std::max(max_span, mx - mn);
+                        max_scale = std::max(max_scale, std::max(std::abs(mn), std::abs(mx)));
+                    }
+                    const double curr_rel_amp = max_span / max_scale;
+                    if (step_idx > 2 && curr_rel_amp < 1e-6) {
+                        if (point_rel_osc_amp(prev_pt) > 0.02 && ds_try > std::max(cfg.dsmin * 10.0, 1e-3)) {
+                            consecutive_fail++;
+                            ds = 0.25 * ds_try;
+                            if (ds < cfg.dsmin || consecutive_fail > 18) {
+                                break;
+                            }
+                            continue;
+                        }
+                        if (show_progress) {
+                            fmt::println("  [LC] orbit collapsed onto equilibrium (terminal Hopf near {}={: .6e}, T={:.4g}), stopping.",
+                                m_sys->m_parameter_name, alpha_curr, T_curr);
+                        }
+                        break;
+                    }
+                }
+                consecutive_fail = 0;
 
                 evalYPAll(m_curr, m_ypold);
                 memcpy(m_tang_old, m_tangent, (size_t)N2 * sizeof(double));

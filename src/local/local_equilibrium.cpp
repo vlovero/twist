@@ -440,8 +440,8 @@ namespace TWIST::Local
         m_p[m_pindex] = m_curr[m];
 
         const double norm0 = std::max(1.0, norm2_vec(n_aug, m_curr));
-        const double ftol = (tol > 0.0) ? tol : (std::numeric_limits<double>::epsilon() * n_aug * 4.0);
-        const double xtol = norm0 * ftol;
+        const double ftol = (tol > 0.0) ? tol : 1e-10;
+        const double xtol = std::max(1.0, norm0) * 1e-10;
 
         auto eval_aug_residual = [&](const double *z, double *out_r) {
             m_p[m_pindex] = z[m];
@@ -513,7 +513,7 @@ namespace TWIST::Local
                 memcpy(dxb, r1, (size_t)n_aug * sizeof(double));
                 dgetrs("N", n_aug, 1, M, n_aug, m_ipiv, dxb, n_aug, &info);
                 const double norm_dxb = norm2_vec(n_aug, dxb);
-                if ((norm_dxb <= (1.0 - 0.5 * damp) * norm_dx) || (norm_r1 < 0.5 * norm_r)) {
+                if ((norm_r1 < ftol) || (norm_dxb <= (1.0 - 0.5 * damp) * norm_dx) || (norm_r1 < 0.5 * norm_r)) {
                     accepted = true;
                     break;
                 }
@@ -1474,7 +1474,9 @@ namespace TWIST::Local
         eq_sigint_received = 0;
 
         int n_fails = 0;
-        for (int step_idx = 0; (step_idx < cfg.max_steps) && !eq_sigint_received; step_idx++) {
+        int accepted_steps = 0;
+        const int max_total_iters = cfg.max_steps * 4;
+        for (int total_iter = 0; (accepted_steps < cfg.max_steps) && (total_iter < max_total_iters) && !eq_sigint_received; total_iter++) {
             const double p_curr = m_curr[m];
             if ((p_curr < parmin - 1e-12) || (p_curr > parmax + 1e-12)) {
                 break;
@@ -1513,6 +1515,7 @@ namespace TWIST::Local
                 continue;
             }
             n_fails = 0;
+            accepted_steps++;
 
             EquilibriumPoint pt_curr;
             exportPoint(pt_curr, LocalBifType::regular);
