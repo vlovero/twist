@@ -607,7 +607,7 @@ namespace Krylov
 
             // Build U_m (size d x d, where d = d1 + d2 <= 4) from QR of [-X_m; I_{d2}]
             const size_t d = d1 + d2;
-            double *U_all = (double *)(ipiv + N_sys); // p * d * d
+            double *U_all = (double *)(ipiv + ((N_sys + 1) & ~(size_t)1)); // p * d * d, 8-byte aligned
             double M_qr[16];
             double tau_qr[4];
             double qr_work[64];
