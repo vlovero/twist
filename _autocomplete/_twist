@@ -223,19 +223,51 @@ _twist() {
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '--parameter-set=[which parameter set to use]:parameter_set:' \
-                        '*--from-data=[using solution from continuation output]:data:_files' \
+                        '(-p --parameter)'{-p,--parameter}'=[name of continuation parameter]:parameter:' \
+                        '*--set=[override parameter value (name=val)]:param_val:' \
+                        '*--init-state=[override initial state vector]:state:' \
+                        '--twave-coords[use traveling-wave coordinates (requires --wave-speed)]' \
+                        '--wave-speed=[wave speed for traveling-wave coordinates]:wave_speed:' \
+                        '*--from-data=[restart from local-continuation .h5 branch:index]:data:_files' \
+                        '--limit-cycle[continue limit cycles]' \
+                        '--from-sim[integrate ODE onto periodic orbit before continuing]' \
+                        '--sim-time=[sampling time after transient in --from-sim]:sim_time:' \
+                        '--transient-time=[transient burn-in time in --from-sim]:transient_time:' \
+                        '--follow-hopf[switch to limit cycles at Hopf bifurcations]' \
+                        '--follow-pd[switch to 2T cycles at Period-Doubling bifurcations]' \
+                        '--follow-bp[switch to secondary branch at Branch Points]' \
+                        '--auto[automatically follow all detected branches (Hopf, PD, BP)]' \
+                        '--max-depth=[maximum branching depth]:max_depth:' \
                         '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
                         '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
-                        '(-p --parameter)'{-p,--parameter}'=[name of parameter]:parameter:' \
-                        '--wave-speed=[initial wave speed]:wave_speed:' \
                         '--ds=[initial step size]:ds:' \
                         '--dsmin=[min step size]:dsmin:' \
                         '--dsmax=[max step size]:dsmax:' \
                         '--parmin=[min parameter value]:parmin:' \
                         '--parmax=[max parameter value]:parmax:' \
+                        '--max-steps=[max steps per direction]:max_steps:' \
+                        '--newton-tol=[Newton residual tolerance]:newton_tol:' \
+                        '--max-newton-iter=[max Newton iterations]:max_newton_iter:' \
+                        '--no-refine-init[skip initial equilibrium root-find]' \
+                        '--ncol=[Gauss-Legendre collocation stages]:ncol:' \
+                        '--nnodes=[initial limit-cycle mesh nodes]:nnodes:' \
+                        '--min-nodes=[min adaptive mesh nodes]:min_nodes:' \
+                        '--max-nodes=[max adaptive mesh nodes]:max_nodes:' \
+                        '--geps=[adaptive mesh tolerance]:geps:' \
+                        '--no-adapt[disable adaptive mesh refinement]' \
+                        '--hopf-amp=[initial Hopf/PD branch-switch amplitude]:hopf_amp:' \
+                        '--max-period=[maximum period threshold]:max_period:' \
+                        '--min-period=[minimum period threshold]:min_period:' \
+                        '--no-floquet[disable Floquet multiplier calculation]' \
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
-                        '--prefix=[prefix for output file]:prefix:_files' \
-                        '1:model:_files'
+                        '--prefix=[prefix directory for output file]:prefix:_files -/' \
+                        '(-o --output)'{-o,--output}'=[explicit output .h5 path]:output:_files' \
+                        '--info[print summary of local-continuation .h5 archive]' \
+                        '--plot[launch interactive bifurcation visualizer]' \
+                        '--save=[save bifurcation figure to image path]:image:_files' \
+                        '(-v --verbose)'{-v,--verbose}'[print per-step diagnostics]' \
+                        '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
+                        '1:target:_files'
                     ;;
             esac
             ;;

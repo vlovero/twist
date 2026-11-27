@@ -104,9 +104,10 @@ find_package(OpenMP REQUIRED)
 message("Fortran directories: ${CMAKE_Fortran_IMPLICIT_LINK_DIRECTORIES}")
 message("Fortran libraries  : ${CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES}")
 
-set(SCRIPT_FILES visualize plot interim animate simviz)
+set(SCRIPT_FILES visualize plot interim animate simviz local_visualize)
 
 foreach(script_file ${SCRIPT_FILES})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/include/_python_scripts/_${script_file}.py")
     file(READ "${CMAKE_SOURCE_DIR}/include/_python_scripts/_${script_file}.py" FILE_CONTENT)
     set(OUTPUT_FILE "${CMAKE_SOURCE_DIR}/src/misc/${script_file}_script.cpp")
     configure_file(
@@ -178,6 +179,9 @@ if(BUILD_TESTS)
             test_spacetime_dae
             test_periodic_ks
         )
+        if(WITH_LOCAL_CONTINUATION)
+            list(APPEND WHICH_TESTS test_local_cont)
+        endif()
     else()
         set(WHICH_TESTS $ENV{TWIST_TESTS})
     endif()

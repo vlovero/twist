@@ -48,7 +48,7 @@ _twist_completions() {
             opts="--adaptive-mesh --nspace --nsample --nloops --xeps --animate --method --save-data --vscale --colorbar --apply-transforms --hide-ticks --rc-file --colorbar-label --xlabel --ylabel --save-fig"
             ;;
         local-continuation)
-            opts="--parameter-set --from-data -f --forward -b --backward -p --parameter --wave-speed --ds --dsmin --dsmax --parmin --parmax -t --tag --prefix"
+            opts="--parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"
             ;;
         *)
             opts=""

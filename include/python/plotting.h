@@ -42,4 +42,10 @@ namespace python::simviz
     const std::string_view get_script();
 } // namespace python::simviz
 
+namespace python::local_visualize
+{
+    void set_script(const std::string &script_path);
+    const std::string_view get_script();
+} // namespace python::local_visualize
+
 #endif // TWIST_PYTHON_PLOTTING_H

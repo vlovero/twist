@@ -285,7 +285,7 @@ if __name__ == "__main__":
         "--with-local-continuation",
         action="store_true",
         default=False,
-        help=f"{BOLD_RED}[UNFINISHED FEATURE]:{RESET} build TWIST with ability to do continuation in the local dynamics ('local-continuation' will be a new command)",
+        help="build TWIST with local ODE and limit-cycle continuation support ('local-continuation' command)",
     )
     parser.add_argument(
         "--use-better-aux",
