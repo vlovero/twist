@@ -94,6 +94,18 @@ extern "C" {{
         {rhs_fjac_ode}
     }}
 
+    void pjac_ode(const double *__dummy1, const double *__dummy2, const int *pmask, const int nparam, double *__dummy_result)
+    {{
+        {const_decls_ode}
+        {transforms}
+        for (int i = 0; i < nparam; i++) {{
+            int k = pmask[i];
+            switch (k) {{
+                {rhs_pjac_ode}
+            }}
+        }}
+    }}
+
     void func(const double *__dummy1, const double *__dummy2, double *__dummy_result)
     {{
         {const_decls}
@@ -275,8 +287,14 @@ void generate_hjac_code(std::stringstream &stream, const int hess_num, const Sym
 std::string generate_pjac_code(const SymEngine::DenseMatrix &pjac)
 {
     std::stringstream stream;
+    stream << fmt::format("{:{}s}case {}:\n", "", 0, -1);
+    for (unsigned int j = 0; j < pjac.nrows(); j++) {
+        stream << fmt::format("{:20s}__dummy_result[{} * nparam + i] = {};\n", "", j, 0.0);
+    }
+    stream << fmt::format("{:20s}break;\n", "");
+
     for (unsigned int i = 0; i < pjac.ncols(); i++) {
-        stream << fmt::format("{:{}s}case {}:\n", "", i ? 16 : 0, i);
+        stream << fmt::format("{:{}s}case {}:\n", "", 16, i);
         for (unsigned int j = 0; j < pjac.nrows(); j++) {
             stream << fmt::format("{:20s}__dummy_result[{} * nparam + i] = {};\n", "", j, SymEngine::cxxcode(SymEngine::Expression{ pjac.get(j, i) }));
         }
@@ -323,11 +341,14 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
     auto diffusion = load_diffusion(doc);
     SymEngine::DenseMatrix rhs_sym(system.size(), 1);
     SymEngine::DenseMatrix vars_sym(system.size(), 1);
-    SymEngine::DenseMatrix params_sym(params.size() + 2, 1);
 #ifdef TEST_WAVE_NUMBER_PARAM
+    SymEngine::DenseMatrix params_sym(params.size() + 3, 1);
     SymEngine::DenseMatrix pjac(system.size() + diffusion.size(), params.size() + 3);
+    SymEngine::DenseMatrix pjac_ode(system.size(), params.size() + 3);
 #else
+    SymEngine::DenseMatrix params_sym(params.size() + 2, 1);
     SymEngine::DenseMatrix pjac(system.size() + diffusion.size(), params.size() + 2);
+    SymEngine::DenseMatrix pjac_ode(system.size(), params.size() + 2);
 #endif
     SymEngine::DenseMatrix Jode(system.size(), system.size());
 
@@ -386,6 +407,7 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
         vars_sym.set(i, 0, SymEngine::Expression(state_vars[i]));
     }
     SymEngine::jacobian(rhs_sym, vars_sym, Jode);
+    SymEngine::jacobian(rhs_sym, params_sym, pjac_ode);
     // need to undo double scaling from transform applied to RHS
     for (const auto &[var_name, shift_and_scale] : transforms) {
         const auto [_, scale] = shift_and_scale;
@@ -406,7 +428,13 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
             Jode.set(i, j, SymEngine::simplify(SymEngine::expand(Jode.get(i, j))));
         }
     }
+    for (unsigned int i = 0; i < pjac_ode.nrows(); i++) {
+        for (unsigned int j = 0; j < pjac_ode.ncols(); j++) {
+            pjac_ode.set(i, j, SymEngine::simplify(SymEngine::expand(pjac_ode.get(i, j))));
+        }
+    }
     auto rhs_fjac_ode = generate_fjac_code(Jode);
+    auto rhs_pjac_ode = generate_pjac_code(pjac_ode);
     auto const_decls_ode = generate_constant_delcations(constants, state_vars, params);
     // END: create local dynamics stuff
 
@@ -470,7 +498,7 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
     auto rhs_pjac = generate_pjac_code(pjac);
     auto transforms_code = generate_transform_code(transforms);
 
-    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode));
+    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode));
 }
 
 void compile_model(const char *path, const char *compiler, const bool source_only)
