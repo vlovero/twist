@@ -58,8 +58,8 @@ struct LocalContinuationArgs : public argparse::Args
     bool &no_floquet = flag("no-floquet", "disable Floquet multiplier computation during limit-cycle continuation").set_default(false);
 
     // Output, inspection, and visualization
-    std::string &tag = kwarg("t,tag", "tag appended to output HDF5 filename").set_default("");
-    std::string &prefix = kwarg("prefix", "output directory prefix").set_default("output");
+    std::string &tag = kwarg("t,tag", "tag appended to output HDF5 filename").set_default("latest");
+    std::string &prefix = kwarg("prefix", "output directory prefix").set_default(".cache/local_continuation");
     std::optional<std::string> &output = kwarg("o,output", "explicit output .h5 file path (overrides --prefix/--tag naming)");
     bool &info = flag("info", "print summary of a local-continuation .h5 archive").set_default(false);
     bool &plot = flag("plot", "open interactive local-continuation bifurcation visualizer").set_default(false);

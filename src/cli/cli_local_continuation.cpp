@@ -58,10 +58,10 @@ namespace
         const std::string &prefix,
         const std::string &tag)
     {
-        std::filesystem::path dir = prefix.empty() ? std::filesystem::path("output") : std::filesystem::path(prefix);
-        std::string stem = sys.m_name + "_" + sys.m_parameter_set + "_local_" + sys.m_parameter_name;
+        std::filesystem::path dir = prefix.empty() ? std::filesystem::path(".cache/local_continuation") : std::filesystem::path(prefix);
+        std::string stem = sys.m_name + "-" + sys.m_parameter_set + "-" + sys.m_parameter_name;
         if (!tag.empty()) {
-            stem += "_" + tag;
+            stem += "-" + tag;
         }
         stem += ".h5";
         return (dir / stem).string();
