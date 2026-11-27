@@ -1,5 +1,7 @@
 #include "local/local_limit_cycle.h"
 #include "GL/gl.h"
+#include "cli/colors.h"
+#include "continuation.h"
 #include "krylov/periodic_krylov_schur.h"
 #include "linalg.h"
 #include "numpy_like.h"
@@ -11,11 +13,20 @@
 #include <cstring>
 #include <fmt/core.h>
 #include <limits>
+#include <optional>
+#include <signal.h>
 #include <stdexcept>
 #include <vector>
 
 namespace TWIST::Local
 {
+    static volatile sig_atomic_t lc_sigint_received = 0;
+
+    static void lc_sigint_handler(int)
+    {
+        lc_sigint_received = 1;
+    }
+
     namespace
     {
         // Active instance pointer for the thin C function-pointer trampolines required by DEV::Matrix.
@@ -1953,7 +1964,14 @@ namespace TWIST::Local
             ds = std::max(cfg.dsmin, std::min(cfg.dsmax, ds));
             int consecutive_fail = 0;
 
-            for (int step_idx = 0; step_idx < cfg.max_steps; step_idx++) {
+            std::optional<LocationBar> bar;
+            if (show_progress && !cfg.verbose) {
+                bar.emplace(cfg.parmin, cfg.parmax);
+            }
+            auto prev_sigint = signal(SIGINT, &lc_sigint_handler);
+            lc_sigint_received = 0;
+
+            for (int step_idx = 0; (step_idx < cfg.max_steps) && !lc_sigint_received; step_idx++) {
                 // Safe fold boundary clamping using parameter tangent component
                 const double alpha_prev = prev_pt.p[m_pindex];
                 const double v_alpha = m_tangent[m_npts_y + 1];
@@ -2011,7 +2029,7 @@ namespace TWIST::Local
                 }
                 if (T_curr > cfg.max_period || T_curr < cfg.min_period) {
                     if (show_progress) {
-                        fmt::println("  [LC] period T={:.6g} left bounds [{:.2g}, {:.2g}], stopping.", T_curr, cfg.min_period, cfg.max_period);
+                        fmt::println("\n** breaking because period T = {:.4g} left bounds [{:.2g}, {:.2g}] **", T_curr, cfg.min_period, cfg.max_period);
                     }
                     break;
                 }
@@ -2043,7 +2061,7 @@ namespace TWIST::Local
                             continue;
                         }
                         if (show_progress) {
-                            fmt::println("  [LC] orbit collapsed onto equilibrium (terminal Hopf near {}={: .6e}, T={:.4g}), stopping.",
+                            fmt::println("\n  " COLOR_GREEN "[LC -> HB]" COLOR_RESET " {} = {: .6e}  (T = {:.4f}, amplitude -> 0)",
                                 m_sys->m_parameter_name, alpha_curr, T_curr);
                         }
                         break;
@@ -2078,9 +2096,9 @@ namespace TWIST::Local
                     if (locateBifurcationByBrent(prev_pt, next_pt, ds_actual, bif_kind, cfg, bif_pt)) {
                         branch_dst.pushBack(bif_pt);
                         if (show_progress) {
-                            fmt::println("  [LC {:3s}] {}={: .6e}  T={: .6e}  norm={:.4e}  triv_err={:.2e}",
+                            fmt::println("\n  " COLOR_GREEN "[{}]" COLOR_RESET " {} = {: .6e}  (T = {:.5f}, triv = {:.2e})",
                                 bif_type_short(bif_pt.stype), m_sys->m_parameter_name,
-                                bif_pt.p[m_pindex], bif_pt.T, bif_pt.norm_l2, bif_pt.trivial_err);
+                                bif_pt.p[m_pindex], bif_pt.T, bif_pt.trivial_err);
                         }
                     }
                 };
@@ -2107,7 +2125,10 @@ namespace TWIST::Local
                 m_prev_psi_pd = m_psi_pd;
                 m_prev_psi_ns = m_psi_ns;
 
-                if (show_progress && (cfg.verbose || (step_idx % 20 == 0))) {
+                if (bar) {
+                    bar->update(alpha_curr, fmt::format(" | {: .6e} | {:4d} | {:.3e} | T={:.3e} | unst={:d} |", alpha_curr, (int)m_nnodes, std::abs(ds), T_curr, m_n_unstable));
+                }
+                else if (show_progress && cfg.verbose) {
                     fmt::println("  step {:4d}: {}={: .6e}  T={: .6e}  N={:3d}  unst={:d}  triv={:.2e}",
                         (int)branch_dst.count - 1, m_sys->m_parameter_name, alpha_curr, T_curr, (int)m_nnodes, m_n_unstable, m_trivial_err);
                 }
@@ -2140,6 +2161,15 @@ namespace TWIST::Local
 
                 prev_pt = std::move(next_pt);
             }
+
+            if (show_progress) {
+                puts("");
+            }
+            if (lc_sigint_received && show_progress) {
+                fmt::println(COLOR_YELLOW "\n The limit-cycle continuation loop has been interrupted by ctrl+C" COLOR_RESET);
+            }
+            lc_sigint_received = 0;
+            signal(SIGINT, prev_sigint);
         };
 
         if (!allow_reverse) {

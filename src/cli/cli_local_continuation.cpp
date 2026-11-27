@@ -452,7 +452,7 @@ int LocalContinuationArgs::run()
                 if (task.bif_type == TWIST::Local::LocalBifType::hopf && sys.m_nsys >= 2) {
                     const std::string br_name = fmt::format("lc_{}", lc_branches.size());
                     if (show_progress) {
-                        fmt::println("\n[{}] Hopf branch switch from {}[{}] ({}={:.6g}, T0={:.6g})...",
+                        fmt::println(COLOR_CYAN "\n[{}] Hopf branch switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET,
                             br_name, task.src_branch_name, task.src_pt_idx,
                             sys.m_parameter_name, bif_pt.p[sys.m_pindex], (2.0 * M_PI) / bif_pt.omega);
                     }
@@ -477,7 +477,7 @@ int LocalContinuationArgs::run()
                         // Guard against stepping slightly into an already-explored zero step
                         const std::string br_name = fmt::format("eq_{}", eq_branches.size());
                         if (show_progress) {
-                            fmt::println("\n[{}] Branch Point switch from {}[{}] ({}={:.6g})...",
+                            fmt::println(COLOR_CYAN "\n[{}] Branch Point switch from {}[{}] ({}={:.6g})..." COLOR_RESET,
                                 br_name, task.src_branch_name, task.src_pt_idx,
                                 sys.m_parameter_name, bif_pt.p[sys.m_pindex]);
                         }
@@ -509,7 +509,7 @@ int LocalContinuationArgs::run()
                 const auto &pd_pt = src->pts[task.src_pt_idx];
                 const std::string br_name = fmt::format("lc_{}", lc_branches.size());
                 if (show_progress) {
-                    fmt::println("\n[{}] Period-doubling 2T switch from {}[{}] ({}={:.6g}, T0={:.6g})...",
+                    fmt::println(COLOR_CYAN "\n[{}] Period-doubling 2T switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET,
                         br_name, task.src_branch_name, task.src_pt_idx,
                         sys.m_parameter_name, pd_pt.p[sys.m_pindex], 2.0 * pd_pt.T);
                 }

@@ -1630,7 +1630,7 @@ namespace TWIST::Local
             prev_det_sign = curr_det_sign;
 
             if (bar) {
-                bar->update(m_curr[m], fmt::format(" | {:4d} | {: .6e} | ds={:.2e} |", niters, m_curr[m], std::abs(ds)));
+                bar->update(m_curr[m], fmt::format(" | {: .6e} | {:4d} | {:.3e} | unst={:d} |", m_curr[m], niters, std::abs(ds), pt_prev.n_unstable));
             }
 
             if (hit_boundary) {
@@ -1662,13 +1662,13 @@ namespace TWIST::Local
         if (do_both) {
             EquilibriumBranch bwd_branch, fwd_branch;
             if (show_progress) {
-                fmt::println(COLOR_CYAN "Equilibrium continuation (backward)..." COLOR_RESET);
+                fmt::println(COLOR_CYAN "[eq] {} continuation (backward)..." COLOR_RESET, m_sys->m_parameter_name);
             }
             continueDirection(start_pt, -ds_mag, cfg, bwd_branch, show_progress);
             bwd_branch.reverseInPlace();
 
             if (show_progress) {
-                fmt::println(COLOR_CYAN "Equilibrium continuation (forward)..." COLOR_RESET);
+                fmt::println(COLOR_CYAN "[eq] {} continuation (forward)..." COLOR_RESET, m_sys->m_parameter_name);
             }
             continueDirection(start_pt, +ds_mag, cfg, fwd_branch, show_progress);
 
@@ -1679,7 +1679,7 @@ namespace TWIST::Local
         else {
             const double ds_signed = cfg.backward ? -ds_mag : +ds_mag;
             if (show_progress) {
-                fmt::println(COLOR_CYAN "Equilibrium continuation ({})..." COLOR_RESET, cfg.backward ? "backward" : "forward");
+                fmt::println(COLOR_CYAN "[eq] {} continuation ({})..." COLOR_RESET, m_sys->m_parameter_name, cfg.backward ? "backward" : "forward");
             }
             continueDirection(start_pt, ds_signed, cfg, out_branch, show_progress);
         }
