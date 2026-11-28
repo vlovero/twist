@@ -1,12 +1,28 @@
 #include "cli/cli_preprocess.h"
 #include "cli/load.h"
 #include "libloader.h"
+#include "magic_enum.hpp"
 #include "serialize.h"
+#include "tools/helpers.h"
 #include <fmt/format.h>
+#include <omp.h>
 #include <stdexcept>
 
 int PreprocessArgs::run()
 {
+    const bool is_radau = (method == PreprocessingMethods::RADAU_DG1) || (method == PreprocessingMethods::RADAU_DG2) || (method == PreprocessingMethods::RADAU_DG3);
+    if (!is_radau && !tf_pde.has_value()) {
+        throw std::runtime_error(fmt::format("--time-pde is required when using method '{}'", magic_enum::enum_name(method)));
+    }
+    if (nthreads) {
+        if (nthreads.value() <= 0) {
+            throw std::runtime_error("number of threads must be positive");
+        }
+        omp_set_num_threads(nthreads.value());
+    }
+    if (is_radau) {
+        omp_set_max_active_levels(1);
+    }
     double L;
     bool is_missing;
     // add checks for file path later
@@ -85,7 +101,25 @@ int PreprocessArgs::run()
 #endif
     }
 
-    generate_initial_guess(func_ode, fjac_ode, name.get_c_str(), parameter_set.c_str(), L, p.data(), Nx, node, rest_state.data(), tf_ode, tf_pde, { stim_time, stim_dur, stim_amp }, diffusion, method, display_start_and_end, refine_rest_state, stop_at_ode);
+    if (is_radau) {
+        func_t func = (func_t)dlsym(lib, "func");
+        func_t fjac = (func_t)dlsym(lib, "fjac");
+        pjac_t pjac = (pjac_t)dlsym(lib, "pjac");
+        const size_t st = (method == PreprocessingMethods::RADAU_DG1) ? 2 : ((method == PreprocessingMethods::RADAU_DG3) ? 4 : 3);
+        const double use_max_time = (max_time > 0.0) ? max_time : (tf_pde.has_value() ? tf_pde.value() : 0.0);
+        OpenBLASThreadContext __openblas_context(1);
+        generate_initial_guess_radau(
+            func_ode, fjac_ode, func, fjac, pjac,
+            name.get_c_str(), parameter_set.c_str(), L, p.data(), p.size(),
+            Nx, node, rest_state.data(), tf_ode, { stim_time, stim_dur, stim_amp },
+            diffusion, st, ncol, min_nodes, max_nodes, geps, steady_tol,
+            rtol, atol, use_max_time, max_steps, init_speed, !no_adapt, center_wave,
+            display_start_and_end, refine_rest_state, stop_at_ode, verbose, quiet);
+    }
+    else {
+        generate_initial_guess(func_ode, fjac_ode, name.get_c_str(), parameter_set.c_str(), L, p.data(), Nx, node, rest_state.data(), tf_ode, tf_pde.value(), { stim_time, stim_dur, stim_amp }, diffusion, method, display_start_and_end, refine_rest_state, stop_at_ode);
+    }
+    dlclose(lib);
     return 0;
 }
 

@@ -178,6 +178,7 @@ if(BUILD_TESTS)
             test_twist
             test_spacetime_dae
             test_periodic_ks
+            test_radau_ivp_init
         )
         if(WITH_LOCAL_CONTINUATION)
             list(APPEND WHICH_TESTS test_local_cont)

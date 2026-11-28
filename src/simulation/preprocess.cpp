@@ -4,6 +4,7 @@
 #include "numpy_like.h"
 #include "preprocess/drxd.h"
 #include "preprocess/lsoda.h"
+#include "preprocess/radau_ivp_init.h"
 #include "preprocess/roots.h"
 #include "python/plotting.h"
 #include "serialize.h"
@@ -245,25 +246,17 @@ inline auto run_simulation(const PreprocessingMethods method, func_t func_ode, f
         return rxdiff_simulate<Tables::DIRK1175>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::IIF2_N:
         return rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, 1e-3, 1e-2, true, 0, NULL, 0, NULL, NULL, false);
+    default:
+        throw std::runtime_error("run_simulation called with non-simulation PreprocessingMethod");
     }
 }
 
-void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, const char *parameter_set, const double L, const double *p, size_t Nx, const size_t node, const RP(double) rest_state, const double tf_ode, double tf_pde, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, PreprocessingMethods method, const bool display, const bool refine_rest_state, const bool stop_at_ode)
+static bool run_local_ode_pulse(func_t func_ode, func_t fjac_ode, const double *p, size_t Nx, size_t node, const RP(double) rest_state, double tf_ode, const std::tuple<double, double, double> &stim, const std::vector<double> &teval, double *y, bool display, bool refine_rest_state, bool stop_at_ode)
 {
-    size_t i;
-    char go_again;
-    double *y = new double[Nx * node];
-    double *t = nullptr;
-    std::vector<double> x{ linspace(0, L, Nx) };
-    std::vector<double> teval{ linspace(0, tf_ode, Nx) };
-    double *u = nullptr;
     const double stim_time = std::get<0>(stim);
     const double stim_dur = std::get<1>(stim);
     const double stim_amp = std::get<2>(stim);
     double max_norms[node + 1];
-    double wave_speed;
-
-    std::tuple<double *, double *, ptrdiff_t, double> result = { nullptr, nullptr, 0, 0.0 };
 
     auto fstim = [=](double tt, double *z, double *res, const void *) {
         func_ode(z, p, res);
@@ -272,7 +265,6 @@ void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, 
         }
     };
 
-    // make this an option later
     if (refine_rest_state) {
         fsolve(func_ode, fjac_ode, node, (double *)rest_state, 1e-8, 1e-8, p);
         fmt::println(COLOR_GREEN "The computed rest state is\n{}" COLOR_RESET, fmt::join(std::vector<double>(rest_state, rest_state + node), ",\n"));
@@ -298,7 +290,44 @@ void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, 
             exit(0);
         }
     }
-    if (stop_at_ode) {
+    return !stop_at_ode;
+}
+
+static void save_init_data_h5(const char *name, const char *parameter_set, size_t nnodes, size_t node_dae, double wave_speed, const double *t_grid, const double *u_dae)
+{
+    std::filesystem::create_directories(".cache/models/init_data");
+    std::string file_path = fmt::format(".cache/models/init_data/{}-{}.h5", name, parameter_set);
+    H5::H5File file(file_path, H5F_ACC_TRUNC);
+    {
+        H5::Group group(file.createGroup("meta_data"));
+        const std::string program_argv{ get_program_argv() };
+        const std::string cwd = std::filesystem::current_path();
+        serialize<int>(group, "file_type", 1);
+        serialize<char, 1>(group, "cmdline", program_argv.c_str(), { program_argv.size() });
+        serialize<char, 1>(group, "directory", cwd.c_str(), { cwd.size() });
+    }
+    H5::Group group(file.createGroup("data"));
+    serialize<double, 1>(group, "y", u_dae, { nnodes * node_dae });
+    serialize<size_t>(group, "nnodes", nnodes);
+    serialize<double>(group, "wave_speed", wave_speed);
+    serialize<double, 1>(group, "t", t_grid, { nnodes });
+}
+
+void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, const char *parameter_set, const double L, const double *p, size_t Nx, const size_t node, const RP(double) rest_state, const double tf_ode, double tf_pde, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, PreprocessingMethods method, const bool display, const bool refine_rest_state, const bool stop_at_ode)
+{
+    size_t i;
+    char go_again;
+    double *y = new double[Nx * node];
+    double *t = nullptr;
+    std::vector<double> x{ linspace(0, L, Nx) };
+    std::vector<double> teval{ linspace(0, tf_ode, Nx) };
+    double *u = nullptr;
+    double wave_speed = 0.0;
+
+    std::tuple<double *, double *, ptrdiff_t, double> result = { nullptr, nullptr, 0, 0.0 };
+
+    if (!run_local_ode_pulse(func_ode, fjac_ode, p, Nx, node, rest_state, tf_ode, stim, teval, y, display, refine_rest_state, stop_at_ode)) {
+        delete[] y;
         return;
     }
 
@@ -356,25 +385,133 @@ void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, 
         t[i] /= L;
     }
 
-    {
-        std::filesystem::create_directories(".cache/models/init_data");
-        std::string file_path = fmt::format(".cache/models/init_data/{}-{}.h5", name, parameter_set);
-        H5::H5File file(file_path, H5F_ACC_TRUNC);
-        {
-            H5::Group group(file.createGroup("meta_data"));
-            const std::string program_argv{ get_program_argv() };
-            const std::string cwd = std::filesystem::current_path();
-            serialize<int>(group, "file_type", 1);
-            serialize<char, 1>(group, "cmdline", program_argv.c_str(), { program_argv.size() });
-            serialize<char, 1>(group, "directory", cwd.c_str(), { cwd.size() });
-        }
-        H5::Group group(file.createGroup("data"));
-        serialize<double, 1>(group, "y", u, { Nx * (node + diffusion.size()) });
-        serialize<size_t>(group, "nnodes", Nx);
-        serialize<double>(group, "wave_speed", wave_speed);
-        serialize<double, 1>(group, "t", t, { Nx });
+    save_init_data_h5(name, parameter_set, Nx, node + diffusion.size(), wave_speed, t, u);
+
+    free(t);
+    free(y);
+    delete[] u;
+}
+
+void generate_initial_guess_radau(
+    func_t func_ode,
+    func_t fjac_ode,
+    func_t func,
+    func_t fjac,
+    pjac_t pjac,
+    const char *name,
+    const char *parameter_set,
+    const double L,
+    double *p,
+    const size_t np,
+    const size_t Nx_ode,
+    const size_t node_ode,
+    const RP(double) rest_state,
+    const double tf_ode,
+    const std::tuple<double, double, double> stim,
+    const std::vector<std::pair<int, double>> &diffusion,
+    const size_t st,
+    const size_t ncol,
+    const size_t min_nodes,
+    const size_t max_nodes,
+    const double geps,
+    const double steady_tol,
+    const double rtol,
+    const double atol,
+    const double max_time,
+    const int max_steps,
+    const double init_speed,
+    const bool allow_adapt,
+    const bool center_wave,
+    const bool display,
+    const bool refine_rest_state,
+    const bool stop_at_ode,
+    const bool verbose,
+    const bool quiet)
+{
+    double *y_ode = (double *)malloc(Nx_ode * node_ode * sizeof(double));
+    std::vector<double> x_ode{ linspace(0, L, Nx_ode) };
+    std::vector<double> teval{ linspace(0, tf_ode, Nx_ode) };
+
+    if (!run_local_ode_pulse(func_ode, fjac_ode, p, Nx_ode, node_ode, rest_state, tf_ode, stim, teval, y_ode, display, refine_rest_state, stop_at_ode)) {
+        free(y_ode);
+        return;
     }
 
-    free(y);
-    free(u);
+    TWIST::RadauIVPConfig cfg;
+    cfg.st = st;
+    cfg.ncol = ncol;
+    cfg.min_nodes = min_nodes;
+    cfg.max_nodes = max_nodes;
+    cfg.geps = geps;
+    cfg.steady_tol = steady_tol;
+    cfg.rtol = rtol;
+    cfg.atol = atol;
+    cfg.max_time = max_time;
+    cfg.max_steps = max_steps;
+    cfg.init_speed = init_speed;
+    cfg.allow_adapt = allow_adapt;
+    cfg.center_wave = center_wave;
+    cfg.verbose = verbose;
+    cfg.quiet = quiet;
+
+    TWIST::RadauIVPInitializer init;
+    init.initFromODEProfile(func, fjac, pjac, node_ode, diffusion, L, p, np, Nx_ode, x_ode.data(), y_ode, tf_ode, cfg);
+    free(y_ode);
+
+    const TWIST::RadauIVPResult res = init.run();
+
+    if (!quiet) {
+        if (res.converged_steady) {
+            fmt::println(COLOR_GREEN "[radau-ivp] Converged to steady traveling wave in {} steps ({} rejected), t={:.3f}, c={:.6f}, nx={} ({}..{}, {} remeshes), |R_sp|={:.3e}, wall={:.2f}s" COLOR_RESET,
+                res.steps_accepted, res.steps_rejected, res.final_time, res.wave_speed,
+                res.nnodes_final, res.min_nnodes_used, res.max_nnodes_used, res.num_remeshes,
+                res.final_res_space, res.wall_seconds);
+        }
+        else if (res.wave_collapsed) {
+            fmt::println(COLOR_RED "[radau-ivp] Wave collapsed to a spatially uniform state at t={:.3f} after {} steps. Try adjusting --stim-amp, --stim-dur, or --time-ode." COLOR_RESET,
+                res.final_time, res.steps_accepted);
+        }
+        else if (res.interrupted) {
+            fmt::println(COLOR_YELLOW "[radau-ivp] Interrupted at t={:.3f} ({} steps). Saving best-residual profile (c={:.6f}, |R_sp|={:.3e})." COLOR_RESET,
+                res.final_time, res.steps_accepted, res.wave_speed, res.final_res_space);
+        }
+        else {
+            fmt::println(COLOR_YELLOW "[radau-ivp] Did not reach steady_tol ({:.2e}) by t={:.3f} ({} steps, |R_sp|={:.3e}). Model may be in a modulating/oscillatory regime; saving minimum-residual profile." COLOR_RESET,
+                steady_tol, res.final_time, res.steps_accepted, res.final_res_space);
+        }
+    }
+
+    if (res.wave_collapsed) {
+        exit(1);
+    }
+
+    if (display) {
+        double *x_disp = nullptr;
+        double *y_disp = nullptr;
+        const size_t n_disp = 600;
+        init.exportPhysicalProfile(n_disp, &x_disp, &y_disp);
+        {
+            H5::H5File res_file(".cache/solve_res.h5", H5F_ACC_TRUNC);
+            H5::Group group = res_file.createGroup("data");
+            serialize<double, 1>(group, "x", x_disp, { n_disp });
+            serialize<double, 2>(group, "y", y_disp, { n_disp, node_ode });
+        }
+        free(x_disp);
+        free(y_disp);
+        int code = run_python_script(python::interim::get_script(), { "--space-ap-xlabel", "x" });
+        if (code) {
+            exit(0);
+        }
+    }
+
+    size_t nnodes_out = 0;
+    double *t_out = nullptr;
+    double *u_out = nullptr;
+    double wave_speed_out = res.wave_speed;
+    init.exportInitialData(nnodes_out, &t_out, &u_out, wave_speed_out);
+
+    save_init_data_h5(name, parameter_set, nnodes_out, node_ode + diffusion.size(), wave_speed_out, t_out, u_out);
+
+    free(t_out);
+    free(u_out);
 }

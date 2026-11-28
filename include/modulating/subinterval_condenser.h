@@ -69,6 +69,10 @@ namespace TWIST
         void applyCondensedCBatch(size_t K, const RP(double) v_prev, size_t ld_prev, const SparseDenseOutputOp &transfer_prev_to_cur, RP(double) w_out, size_t ld_out, bool exact_stage_jac = true, double local_rtol = 1e-12) const;
         void applyCondensedCAllStages(const RP(double) v_prev, const SparseDenseOutputOp &transfer_prev_to_cur, RP(double) dk_stages_out, bool exact_stage_jac = true, double local_rtol = 1e-12) const;
 
+        // Hairer-Wanner stiffly-filtered temporal error estimator:
+        // solves (I - (dtau_T / gamma) B^{-1} A) e_out = e_in using an already-factored tree.
+        void filterErrorVector(const RP(double) e_in, RP(double) e_out) const;
+
         // Assembles the explicit column-major condensed propagator matrix C_out (n_space x K)
         // where column j is applyCondensedC(e_j, transfer_prev_to_cur, col_j, true), using batched BLAS3 solves.
         void computeCondensedMatrix(const SparseDenseOutputOp &transfer_prev_to_cur, double *C_out, bool exact_stage_jac = true, double local_rtol = 1e-12) const;
@@ -81,6 +85,9 @@ namespace TWIST
         size_t st() const { return m_st; }
         const SpatialSlice *slice() const { return m_slice; }
         const DEV::Matrix &avgJacobian() const { return m_avg_jac; }
+        double maxDeltaFjac() const { return m_max_delta_fjac; }
+        bool isActiveBgs() const { return m_active_bgs; }
+        bool isActiveUmfpack() const { return m_active_umf || (m_mode == LocalStageSolverMode::Umfpack); }
 
         size_t statRichardsonSweeps() const { return m_stat_richardson_sweeps; }
         size_t statGmresFallbacks() const { return m_stat_gmres_fallbacks; }

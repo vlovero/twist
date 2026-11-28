@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <omp.h>
 #include <strings.h>
 
 namespace TWIST
@@ -194,7 +195,8 @@ namespace TWIST
             m_work_cap = needed_real;
         }
 
-        const size_t needed_complex = 2 * n_space;
+        const size_t n_complex = (st > 0) ? getRadauDG(st).n_complex : 1;
+        const size_t needed_complex = 2 * std::max<size_t>(1, n_complex) * n_space;
         if (m_cwork_cap < needed_complex) {
             m_cwork = (complex_t *)realloc(m_cwork, needed_complex * sizeof(complex_t));
             m_cwork_cap = needed_complex;
@@ -221,7 +223,8 @@ namespace TWIST
             m_cmat_buf = (double *)realloc(m_cmat_buf, needed_d * sizeof(double));
             m_cmat_cap = needed_d;
         }
-        const size_t needed_c = 2 * block_len;
+        const size_t n_complex = (st > 0) ? getRadauDG(st).n_complex : 1;
+        const size_t needed_c = 2 * std::max<size_t>(1, n_complex) * block_len;
         if (m_cmat_ccap < needed_c) {
             m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, needed_c * sizeof(complex_t));
             m_cmat_ccap = needed_c;
@@ -374,6 +377,9 @@ namespace TWIST
             m_has_stage_jacs = true;
             m_max_delta_fjac = 1.0;
             build_loc_weights(m_delta_fjac, st);
+            const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (st >= 2);
+            OpenBLASThreadContext __openblas_context(1);
+#pragma omp parallel for schedule(static) if (par_trees)
             for (size_t l = 0; l < st; l++) {
                 const double sigma_l = -1.0 / (dtau_T * m.L_irk[l * st + l]);
                 m_stage_mats[l].updateFromFjacs(&m_delta_fjac[l * fjac_stride], (ptrdiff_t)slice->nnodes, (ptrdiff_t)node, (ptrdiff_t)ncol, slice->unscaled_spatial_period, slice->h, &m_real_bc, false);
@@ -456,17 +462,25 @@ namespace TWIST
             m_max_delta_fjac = max_dj;
         }
 
-        for (size_t r = 0; r < m.n_real; r++) {
-            m_real_mats[r].copyPartitionsFrom(m_avg_jac, &m_real_bc, false);
-            m_real_mats[r].addMassBlockSparse(slice->m_nnz, slice->m_rows, slice->m_cols, slice->m_vals, slice->c_A, slice->c_b, slice->h, -m.real_eigs[r] / dtau_T, false);
-            m_real_mats[r].factor();
-        }
-
-        for (size_t r = 0; r < m.n_complex; r++) {
-            m_complex_mats[r].copyPartitionsFrom(m_avg_jac, &m_complex_bc, false);
-            const complex_t scale(-m.complex_re[r] / dtau_T, +m.complex_im[r] / dtau_T);
-            m_complex_mats[r].addMassBlockSparse(slice->m_nnz, slice->m_rows, slice->m_cols, slice->m_vals, slice->c_A, slice->c_b, slice->h, scale, false);
-            m_complex_mats[r].factor();
+        const size_t n_trees = m.n_real + m.n_complex;
+        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        {
+            OpenBLASThreadContext __openblas_context(1);
+#pragma omp parallel for schedule(dynamic, 1) if (par_trees)
+            for (size_t t_idx = 0; t_idx < n_trees; t_idx++) {
+                if (t_idx < m.n_real) {
+                    m_real_mats[t_idx].copyPartitionsFrom(m_avg_jac, &m_real_bc, false);
+                    m_real_mats[t_idx].addMassBlockSparse(slice->m_nnz, slice->m_rows, slice->m_cols, slice->m_vals, slice->c_A, slice->c_b, slice->h, -m.real_eigs[t_idx] / dtau_T, false);
+                    m_real_mats[t_idx].factor();
+                }
+                else {
+                    const size_t r = t_idx - m.n_real;
+                    m_complex_mats[r].copyPartitionsFrom(m_avg_jac, &m_complex_bc, false);
+                    const complex_t scale(-m.complex_re[r] / dtau_T, +m.complex_im[r] / dtau_T);
+                    m_complex_mats[r].addMassBlockSparse(slice->m_nnz, slice->m_rows, slice->m_cols, slice->m_vals, slice->c_A, slice->c_b, slice->h, scale, false);
+                    m_complex_mats[r].factor();
+                }
+            }
         }
         m_hw_factored = true;
     }
@@ -493,16 +507,25 @@ namespace TWIST
             }
         }
         m_avg_jac.updateFromFjacs(m_avg_fjac, (ptrdiff_t)m_slice->nnodes, (ptrdiff_t)node, (ptrdiff_t)ncol, m_slice->unscaled_spatial_period, m_slice->h, &m_real_bc, true);
-        for (size_t r = 0; r < m.n_real; r++) {
-            m_real_mats[r].copyPartitionsFrom(m_avg_jac, &m_real_bc, false);
-            m_real_mats[r].addMassBlockSparse(m_slice->m_nnz, m_slice->m_rows, m_slice->m_cols, m_slice->m_vals, m_slice->c_A, m_slice->c_b, m_slice->h, -m.real_eigs[r] / m_dtau_T, false);
-            m_real_mats[r].factor();
-        }
-        for (size_t r = 0; r < m.n_complex; r++) {
-            m_complex_mats[r].copyPartitionsFrom(m_avg_jac, &m_complex_bc, false);
-            const complex_t scale(-m.complex_re[r] / m_dtau_T, +m.complex_im[r] / m_dtau_T);
-            m_complex_mats[r].addMassBlockSparse(m_slice->m_nnz, m_slice->m_rows, m_slice->m_cols, m_slice->m_vals, m_slice->c_A, m_slice->c_b, m_slice->h, scale, false);
-            m_complex_mats[r].factor();
+        const size_t n_trees = m.n_real + m.n_complex;
+        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        {
+            OpenBLASThreadContext __openblas_context(1);
+#pragma omp parallel for schedule(dynamic, 1) if (par_trees)
+            for (size_t t_idx = 0; t_idx < n_trees; t_idx++) {
+                if (t_idx < m.n_real) {
+                    m_real_mats[t_idx].copyPartitionsFrom(m_avg_jac, &m_real_bc, false);
+                    m_real_mats[t_idx].addMassBlockSparse(m_slice->m_nnz, m_slice->m_rows, m_slice->m_cols, m_slice->m_vals, m_slice->c_A, m_slice->c_b, m_slice->h, -m.real_eigs[t_idx] / m_dtau_T, false);
+                    m_real_mats[t_idx].factor();
+                }
+                else {
+                    const size_t r = t_idx - m.n_real;
+                    m_complex_mats[r].copyPartitionsFrom(m_avg_jac, &m_complex_bc, false);
+                    const complex_t scale(-m.complex_re[r] / m_dtau_T, +m.complex_im[r] / m_dtau_T);
+                    m_complex_mats[r].addMassBlockSparse(m_slice->m_nnz, m_slice->m_rows, m_slice->m_cols, m_slice->m_vals, m_slice->c_A, m_slice->c_b, m_slice->h, scale, false);
+                    m_complex_mats[r].factor();
+                }
+            }
         }
         m_hw_factored = true;
     }
@@ -993,29 +1016,35 @@ namespace TWIST
         const size_t st = m_st;
 
         double *z_hat = m_work + n * st;
-        complex_t *b_c = m_cwork;
-        complex_t *z_c = b_c + n;
-
-        size_t col = 0;
-        for (size_t r = 0; r < m.n_real; r++) {
-            m_real_mats[r].solve(&b_hat[col * n], &z_hat[col * n]);
-            col++;
-        }
-
-        for (size_t r = 0; r < m.n_complex; r++) {
-            const double *br = &b_hat[col * n];
-            const double *bi = &b_hat[(col + 1) * n];
-            for (size_t i = 0; i < n; i++) {
-                b_c[i] = complex_t(br[i], bi[i]);
+        const size_t n_trees = m.n_real + m.n_complex;
+        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        {
+            OpenBLASThreadContext __openblas_context(1);
+#pragma omp parallel for schedule(dynamic, 1) if (par_trees)
+            for (size_t t_idx = 0; t_idx < n_trees; t_idx++) {
+                if (t_idx < m.n_real) {
+                    const size_t col = t_idx;
+                    m_real_mats[t_idx].solve(&b_hat[col * n], &z_hat[col * n]);
+                }
+                else {
+                    const size_t r = t_idx - m.n_real;
+                    const size_t col = m.n_real + 2 * r;
+                    complex_t *b_c = m_cwork + r * 2 * n;
+                    complex_t *z_c = b_c + n;
+                    const double *br = &b_hat[col * n];
+                    const double *bi = &b_hat[(col + 1) * n];
+                    for (size_t i = 0; i < n; i++) {
+                        b_c[i] = complex_t(br[i], bi[i]);
+                    }
+                    m_complex_mats[r].solve(b_c, z_c);
+                    double *zr = &z_hat[col * n];
+                    double *zi = &z_hat[(col + 1) * n];
+                    for (size_t i = 0; i < n; i++) {
+                        zr[i] = z_c[i].real();
+                        zi[i] = z_c[i].imag();
+                    }
+                }
             }
-            m_complex_mats[r].solve(b_c, z_c);
-            double *zr = &z_hat[col * n];
-            double *zi = &z_hat[(col + 1) * n];
-            for (size_t i = 0; i < n; i++) {
-                zr[i] = z_c[i].real();
-                zi[i] = z_c[i].imag();
-            }
-            col += 2;
         }
 
         // dk_stages = z_hat * T_s^T
@@ -1598,6 +1627,58 @@ namespace TWIST
         applyElementPropagatorAllStages(v_cur, dk_stages_out, exact_stage_jac, local_rtol);
     }
 
+    void SubintervalCondenser::filterErrorVector(const RP(double) e_in, RP(double) e_out) const
+    {
+        const RadauDGMethod &rm = getRadauDG(m_st);
+        const size_t n = m_n_space;
+        if (!m_slice || n == 0) {
+            return;
+        }
+        double *be = m_work;
+        m_slice->applyMassOpSparse(m_slice->m_nnz, m_slice->m_rows, m_slice->m_cols, m_slice->m_vals, e_in, be, 1.0, 0.0);
+        if (norm2(be, n) == 0.0) {
+            memset(e_out, 0, n * sizeof(double));
+            return;
+        }
+
+        if (m_active_bgs) {
+            const double sig = -1.0 / (m_dtau_T * rm.L_irk[(m_st - 1) * m_st + (m_st - 1)]);
+            double *rhs = m_work + n;
+            for (size_t i = 0; i < n; i++) {
+                rhs[i] = sig * be[i];
+            }
+            m_stage_mats[m_st - 1].solve(rhs, e_out);
+            return;
+        }
+
+        if (m_mode == LocalStageSolverMode::Umfpack || m_active_umf) {
+            memcpy(e_out, e_in, n * sizeof(double));
+            return;
+        }
+
+        ensureHwFactored();
+        if (rm.n_real > 0) {
+            const double sig = -rm.real_eigs[0] / m_dtau_T;
+            double *rhs = m_work + n;
+            for (size_t i = 0; i < n; i++) {
+                rhs[i] = sig * be[i];
+            }
+            m_real_mats[0].solve(rhs, e_out);
+            return;
+        }
+
+        const complex_t sig(-rm.complex_re[0] / m_dtau_T, rm.complex_im[0] / m_dtau_T);
+        complex_t *b_c = m_cwork;
+        complex_t *z_c = b_c + n;
+        for (size_t i = 0; i < n; i++) {
+            b_c[i] = sig * be[i];
+        }
+        m_complex_mats[0].solve(b_c, z_c);
+        for (size_t i = 0; i < n; i++) {
+            e_out[i] = z_c[i].real();
+        }
+    }
+
     void SubintervalCondenser::applyPrecondOnlyBatch(size_t K, const double *rhs_stages, double *dk_stages, double *batch_work, complex_t *cbatch_work) const
     {
         const RadauDGMethod &m = getRadauDG(m_st);
@@ -1607,8 +1688,6 @@ namespace TWIST
 
         double *b_hat = batch_work;
         double *z_hat = b_hat + st * block_len;
-        complex_t *b_c = cbatch_work;
-        complex_t *z_c = b_c + block_len;
 
         const double inv_neg_dt = -1.0 / m_dtau_T;
         for (size_t k = 0; k < st; k++) {
@@ -1627,36 +1706,45 @@ namespace TWIST
             }
         }
 
-        size_t col = 0;
-        for (size_t r = 0; r < m.n_real; r++) {
-            if (K == 1) {
-                m_real_mats[r].solve(&b_hat[col * block_len], &z_hat[col * block_len]);
+        const size_t n_trees = m.n_real + m.n_complex;
+        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        {
+            OpenBLASThreadContext __openblas_context(1);
+#pragma omp parallel for schedule(dynamic, 1) if (par_trees)
+            for (size_t t_idx = 0; t_idx < n_trees; t_idx++) {
+                if (t_idx < m.n_real) {
+                    const size_t col = t_idx;
+                    if (K == 1) {
+                        m_real_mats[t_idx].solve(&b_hat[col * block_len], &z_hat[col * block_len]);
+                    }
+                    else {
+                        m_real_mats[t_idx].solve(&b_hat[col * block_len], &z_hat[col * block_len], (ptrdiff_t)K);
+                    }
+                }
+                else {
+                    const size_t r = t_idx - m.n_real;
+                    const size_t col = m.n_real + 2 * r;
+                    complex_t *b_c = cbatch_work + r * 2 * block_len;
+                    complex_t *z_c = b_c + block_len;
+                    const double *br = &b_hat[col * block_len];
+                    const double *bi = &b_hat[(col + 1) * block_len];
+                    for (size_t p = 0; p < block_len; p++) {
+                        b_c[p] = complex_t(br[p], bi[p]);
+                    }
+                    if (K == 1) {
+                        m_complex_mats[r].solve(b_c, z_c);
+                    }
+                    else {
+                        m_complex_mats[r].solve(b_c, z_c, (ptrdiff_t)K);
+                    }
+                    double *zr = &z_hat[col * block_len];
+                    double *zi = &z_hat[(col + 1) * block_len];
+                    for (size_t p = 0; p < block_len; p++) {
+                        zr[p] = z_c[p].real();
+                        zi[p] = z_c[p].imag();
+                    }
+                }
             }
-            else {
-                m_real_mats[r].solve(&b_hat[col * block_len], &z_hat[col * block_len], (ptrdiff_t)K);
-            }
-            col++;
-        }
-
-        for (size_t r = 0; r < m.n_complex; r++) {
-            const double *br = &b_hat[col * block_len];
-            const double *bi = &b_hat[(col + 1) * block_len];
-            for (size_t p = 0; p < block_len; p++) {
-                b_c[p] = complex_t(br[p], bi[p]);
-            }
-            if (K == 1) {
-                m_complex_mats[r].solve(b_c, z_c);
-            }
-            else {
-                m_complex_mats[r].solve(b_c, z_c, (ptrdiff_t)K);
-            }
-            double *zr = &z_hat[col * block_len];
-            double *zi = &z_hat[(col + 1) * block_len];
-            for (size_t p = 0; p < block_len; p++) {
-                zr[p] = z_c[p].real();
-                zi[p] = z_c[p].imag();
-            }
-            col += 2;
         }
 
         for (size_t j = 0; j < st; j++) {
@@ -1761,7 +1849,8 @@ namespace TWIST
                 m_cmat_buf = (double *)realloc(m_cmat_buf, min_d * sizeof(double));
                 m_cmat_cap = min_d;
             }
-            const size_t min_c = 2 * block_len;
+            const size_t n_complex = getRadauDG(st).n_complex;
+            const size_t min_c = 2 * std::max<size_t>(1, n_complex) * block_len;
             if (m_cmat_ccap < min_c) {
                 m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, min_c * sizeof(complex_t));
                 m_cmat_ccap = min_c;
@@ -1904,7 +1993,8 @@ namespace TWIST
                 m_cmat_buf = (double *)realloc(m_cmat_buf, min_d * sizeof(double));
                 m_cmat_cap = min_d;
             }
-            const size_t min_c = 2 * block_len;
+            const size_t n_complex = getRadauDG(st).n_complex;
+            const size_t min_c = 2 * std::max<size_t>(1, n_complex) * block_len;
             if (m_cmat_ccap < min_c) {
                 m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, min_c * sizeof(complex_t));
                 m_cmat_ccap = min_c;

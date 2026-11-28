@@ -13,7 +13,10 @@ enum PreprocessingMethods
     DIRK865_A,
     DIRK965_A,
     DIRK1175_A,
-    IIF2_N
+    IIF2_N,
+    RADAU_DG1,
+    RADAU_DG2,
+    RADAU_DG3
 };
 
 enum SimulationMethods
@@ -25,4 +28,8 @@ enum SimulationMethods
     IIF2
 };
 
+double *add_velocities(const int nside, const double *x, const double *y, const ptrdiff_t Nx, const ptrdiff_t node, const std::vector<std::pair<int, double>> &diffusion);
+
 void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, const char *paramter_set, const double L, const double *p, const size_t Nx, const size_t node, const RP(double) rest_state, const double tf_ode, const double tf_pde, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, PreprocessingMethods method, const bool display, const bool refine_rest_state, const bool stop_at_ode);
+
+void generate_initial_guess_radau(func_t func_ode, func_t fjac_ode, func_t func, func_t fjac, pjac_t pjac, const char *name, const char *parameter_set, const double L, double *p, const size_t np, const size_t Nx_ode, const size_t node_ode, const RP(double) rest_state, const double tf_ode, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, const size_t st, const size_t ncol, const size_t min_nodes, const size_t max_nodes, const double geps, const double steady_tol, const double rtol, const double atol, const double max_time, const int max_steps, const double init_speed, const bool allow_adapt, const bool center_wave, const bool display, const bool refine_rest_state, const bool stop_at_ode, const bool verbose, const bool quiet);
