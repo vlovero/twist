@@ -22,7 +22,9 @@ FILETYPE_HOPF_CONTINUATION = 5
 
 
 def is_hopf_file(data):
-    return ("meta_data/file_type" in data) and (int(data["meta_data/file_type"][0]) == FILETYPE_HOPF_CONTINUATION)
+    return ("meta_data/file_type" in data) and (
+        int(data["meta_data/file_type"][0]) == FILETYPE_HOPF_CONTINUATION
+    )
 
 
 def count_solutions(group):
@@ -32,7 +34,10 @@ def count_solutions(group):
 _RADAU_C = {
     2: np.array([1.0 / 3.0, 1.0], dtype=np.float64),
     3: np.array([0.1550510257216822, 0.64494897427831777, 1.0], dtype=np.float64),
-    4: np.array([0.088587959512703943, 0.40946686444073471, 0.787659461760847, 1.0], dtype=np.float64),
+    4: np.array(
+        [0.088587959512703943, 0.40946686444073471, 0.787659461760847, 1.0],
+        dtype=np.float64,
+    ),
 }
 
 
@@ -60,7 +65,9 @@ def _eval_spatial_element(t_el, h_el, y_el, gl_nodes, xi_eval):
     interior = ~end_mask
     if interior.any():
         xi_int = xi_arr[interior]
-        sub_idx = np.clip(np.searchsorted(t_el[1:-1], xi_int, side="right"), 0, nsub - 1)
+        sub_idx = np.clip(
+            np.searchsorted(t_el[1:-1], xi_int, side="right"), 0, nsub - 1
+        )
         theta = (xi_int - t_el[sub_idx]) / h_el[sub_idx]
         W = _lagrange_weights(gl_nodes, theta)
         idx_pts = sub_idx[:, None] * n_basis + np.arange(n_basis)[None, :]
@@ -94,7 +101,11 @@ def _reconstruct_hopf_data(file, sol_index, profile_index, nx_kymo=384, nt_kymo=
         h_el = el["h"][...].astype(np.float64, copy=False)
         nsub = len(t_el) - 1
         npts = nsub * n_basis + 1
-        ys = np.asarray(el["y_stages"][...], dtype=np.float64).reshape(st, npts, node)[:, :, profile_index].copy()
+        ys = (
+            np.asarray(el["y_stages"][...], dtype=np.float64)
+            .reshape(st, npts, node)[:, :, profile_index]
+            .copy()
+        )
         Y_grid[e] = _eval_spatial_element(t_el, h_el, ys, gl_nodes, xi_eval)
         elem_list.append((t_el, h_el, ys))
 
@@ -124,7 +135,12 @@ def _sample_hopf_profile_exact(elem_data, tau_val):
     wt = _lagrange_weights(rad_nodes, theta_t)[0]
 
     t_el, h_el, ys_el = elem_list[el_idx]
-    xi_el = np.append(np.append(t_el[:-1, None], t_el[:-1, None] + h_el[:, None] * gl_c, axis=1).ravel(), t_el[-1])
+    xi_el = np.append(
+        np.append(
+            t_el[:-1, None], t_el[:-1, None] + h_el[:, None] * gl_c, axis=1
+        ).ravel(),
+        t_el[-1],
+    )
 
     t_prev, h_prev, ys_prev = elem_list[(el_idx - 1) % nt]
     if (len(t_prev) == len(t_el)) and np.array_equal(t_prev, t_el):
@@ -194,7 +210,9 @@ def gen_hopf_apds(data, apd_value):
             apds_mean.append(0.0)
     return np.array(apds_mean), np.array(apds_min), np.array(apds_max)
 
+
 _RENDERING = True
+
 
 def _set_rendering(do_rendering):
     global _RENDERING
@@ -203,13 +221,13 @@ def _set_rendering(do_rendering):
 
 class CollocatorSpline:
     __slots__ = ("t", "y", "K", "P")
-    
+
     def __init__(self, t, y, K, P):
         self.P = P
         self.t = t
-        self.y = y[::len(self.P) + 1]
+        self.y = y[:: len(self.P) + 1]
         self.K = K[:-1].reshape(-1, len(self.P) + 1, y.shape[1])[:, 1:, :]
-    
+
     def __call__(self, x):
         s = len(self.P)
         t = self.t
@@ -221,9 +239,11 @@ class CollocatorSpline:
         K = self.K[mask]
         z = np.tile(theta, (s, 1)).T.cumprod(axis=1).reshape(-1, s, 1)
         tmp = np.matmul(P, z)
-        res = y[mask] + h[:, None] * np.matmul(K.transpose(0, 2, 1), tmp).reshape(-1, self.y.shape[1])
+        res = y[mask] + h[:, None] * np.matmul(K.transpose(0, 2, 1), tmp).reshape(
+            -1, self.y.shape[1]
+        )
         return res
-        
+
 
 def setup_rcparams(rc_file=None):
     if rc_file is not None:
@@ -281,7 +301,7 @@ def print_rcparams():
             continue
         else:
             print(f"{key}: {value}")
-    
+
 
 def gen_l2_norms(data):
     n = count_solutions(data)
@@ -326,7 +346,9 @@ def get_eigenvalues(file, solution_id):
     return x, y
 
 
-def plot_spectrum(solution_id="data", file=None, ax=None, color="k", annotate=True, set_lim=True):
+def plot_spectrum(
+    solution_id="data", file=None, ax=None, color="k", annotate=True, set_lim=True
+):
     if file is None:
         file = globals()["file"]
     x, y = get_eigenvalues(file, solution_id)
@@ -449,19 +471,19 @@ def compute_apd(v, vp, x, r, _index, _cs):
         thresh = vmin * (1 - r) + vmax * r
     else:
         thresh = float(thresh)
-    
+
     xdense = np.linspace(*x[[0, -1]], N)
     vdense = _cs(xdense)
-    
+
     mask = vdense >= thresh
     ishift = mask.argmin()
     if ishift:
         vdense2 = np.roll(vdense, -ishift - 1)
         mask = np.roll(mask, -ishift - 1)
-    
+
     istart = mask.argmax()
     istop = N - 1 - mask[::-1].argmax()
-    
+
     return xdense[istop] - xdense[istart]
 
 
@@ -486,7 +508,12 @@ def gen_apds(data, apd_value):
         y = sol["state_curr"][:-2].reshape(N, node)
 
         t = sol["t"][...] * L
-        t = np.append(np.append(t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * gauss, axis=1).ravel(), t[-1])
+        t = np.append(
+            np.append(
+                t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * gauss, axis=1
+            ).ravel(),
+            t[-1],
+        )
         sp = CollocatorSpline(sol["t"][...], y, sol["ypold"][:-2].reshape(y.shape), P)
         _cs = lambda x: sp(x / L)[..., 0]
         APD = compute_apd(y[:, 0], y[:, 1], t, 1 - apd_value * 1e-2, _index=i, _cs=_cs)
@@ -575,7 +602,9 @@ class DispersionCurve:
             spec = json.load(spec_file)
             names = np.array(list(spec["system"].keys()), object)
             diff_idx = self.continuation_data[0]["basic_info/diffusion_indices"][:]
-            names = np.insert(names, diff_idx + 1, [partial + name for name in names[diff_idx]])
+            names = np.insert(
+                names, diff_idx + 1, [partial + name for name in names[diff_idx]]
+            )
             self.names = tuple(f"${{{name.replace('_', '}_{')}}}$" for name in names)
 
             if apply_transforms and ("transforms" in spec):
@@ -613,8 +642,11 @@ class DispersionCurve:
                     self.kymo_ax = fig.add_subplot(self._gs[0, 1])
                     self.kymo_ax.set_visible(False)
                     self.kymo_ax.set_in_layout(False)
+                    self.kymo_ax.set_navigate(False)
                 else:
-                    fig, (self.ax1, self.ax2) = plt.subplots(num=fignum, figsize=(9, 6), layout="constrained", nrows=2)
+                    fig, (self.ax1, self.ax2) = plt.subplots(
+                        num=fignum, figsize=(9, 6), layout="constrained", nrows=2
+                    )
                     self.figs = (fig,)
             else:
                 fig1, self.ax1 = plt.subplots(layout="constrained")
@@ -636,6 +668,7 @@ class DispersionCurve:
                 self.kymo_ax = fig.add_subplot(self._gs[0, 1])
                 self.kymo_ax.set_visible(False)
                 self.kymo_ax.set_in_layout(False)
+                self.kymo_ax.set_navigate(False)
             else:
                 fig1, self.ax1 = plt.subplots(layout="constrained")
                 fig2, self.ax2 = plt.subplots(layout="constrained")
@@ -658,6 +691,8 @@ class DispersionCurve:
         self._current_hopf = None
         self._hopf_cache = {}
         self.unit_circle_line = None
+        self._spec_xlabel = None
+        self._spec_ylabel = None
         self.spectrum_mode = None
         self.dispersion_mode, *self.dispersion_mode_colors = dispersion_mode.split(":")
 
@@ -696,12 +731,12 @@ class DispersionCurve:
         else:
             self._init_solution_plot()
             self._init_listeners()
-        
+
         if starting_extents is not None:
             self._set_starting_extents(starting_extents)
 
         self.initialized = True
-    
+
     def _set_starting_extents(self, extents):
         for item in extents:
             index, *extent = item.split(":")
@@ -737,9 +772,11 @@ class DispersionCurve:
                 self.ax2.set_subplotspec(self._gs[1, 1])
                 self.kymo_ax.set_in_layout(True)
                 self.kymo_ax.set_visible(True)
+                self.kymo_ax.set_navigate(True)
             else:
                 self.kymo_ax.set_visible(False)
                 self.kymo_ax.set_in_layout(False)
+                self.kymo_ax.set_navigate(False)
                 self.ax1.set_subplotspec(self._gs[0, 0])
                 self.ax2.set_subplotspec(self._gs[1, 0])
                 self.spectrum_ax.set_subplotspec(self._gs[:, 1])
@@ -750,16 +787,20 @@ class DispersionCurve:
                 self.ax2.set_subplotspec(self._gs[1, 1])
                 self.kymo_ax.set_in_layout(True)
                 self.kymo_ax.set_visible(True)
+                self.kymo_ax.set_navigate(True)
             else:
                 self.kymo_ax.set_visible(False)
                 self.kymo_ax.set_in_layout(False)
+                self.kymo_ax.set_navigate(False)
                 self.ax1.set_subplotspec(self._gs[0, :])
                 self.ax2.set_subplotspec(self._gs[1, :])
 
     def _update_hopf_profile(self, reset_lims=False):
         if self._current_hopf is None:
             return
-        kymo, tau_grid, x_grid, T_val, elem_data, x_lo, x_end, xform = self._current_hopf
+        kymo, tau_grid, x_grid, T_val, elem_data, x_lo, x_end, xform = (
+            self._current_hopf
+        )
         t_curr = self.hopf_tau * T_val
         if elem_data is not None:
             xi_el, y_prof = _sample_hopf_profile_exact(elem_data, self.hopf_tau)
@@ -792,6 +833,8 @@ class DispersionCurve:
         self.kymo_im = None
         self.kymo_hline = None
         self.unit_circle_line = None
+        self._spec_xlabel = None
+        self._spec_ylabel = None
         self.spectrum_mode = None
         self._layout_mode = None
         self._current_hopf = None
@@ -814,15 +857,21 @@ class DispersionCurve:
         lc.set_array(np.array(stability))
         self.disp_line = ax.add_collection(lc)
         lc.set_linewidth(2)
-    
+
         if self.dashed_unstable:
             alpha_copy = alpha.copy()
             c_copy = c.copy()
             mask = (stability == 1) | (stability == -1)
             alpha_copy[mask] = np.nan
             c_copy[mask] = np.nan
-            ax.plot(alpha_copy, c_copy, linestyle=(3, (3, 3)), color=ax.get_facecolor(), linewidth=lc.get_linewidth() * 1.05)
-        
+            ax.plot(
+                alpha_copy,
+                c_copy,
+                linestyle=(3, (3, 3)),
+                color=ax.get_facecolor(),
+                linewidth=lc.get_linewidth() * 1.05,
+            )
+
         if (stability != -1).any() and self.stability_legend:
             ax.plot([], [], color=self.stable_color, label="stable")
             ax.plot([], [], color=self.unstable_color, label="unstable")
@@ -841,7 +890,9 @@ class DispersionCurve:
         cmap = ListedColormap(colors)
         N = max(2, n_entries)
         bounds = np.arange(N)
-        bounds = np.insert(bounds.astype(float), bounds[1:], 0.5 * (bounds[:-1] + bounds[1:]))
+        bounds = np.insert(
+            bounds.astype(float), bounds[1:], 0.5 * (bounds[:-1] + bounds[1:])
+        )
         stability = [self.fip.index(i, False) for i in range(len(c))]
         norm = BoundaryNorm(bounds, max(2, cmap.N))
         lc = LineCollection(segments, cmap=cmap, norm=norm, picker=10)
@@ -867,16 +918,23 @@ class DispersionCurve:
         segments = np.concatenate([points[:-1], points[1:]], axis=1)
         N = max(2, len(self.continuation_data))
         bounds = np.arange(N)
-        bounds = np.insert(bounds.astype(float), bounds[1:], 0.5 * (bounds[:-1] + bounds[1:]))
+        bounds = np.insert(
+            bounds.astype(float), bounds[1:], 0.5 * (bounds[:-1] + bounds[1:])
+        )
         stability = [self.fip.index(i, False) for i in range(len(c))]
-        lc = LineCollection(segments, cmap=cmap, picker=10, norm=Normalize(0, N - 1, clip=True))
+        lc = LineCollection(
+            segments, cmap=cmap, picker=10, norm=Normalize(0, N - 1, clip=True)
+        )
         lc.set_array(np.array(stability))
         self.disp_line = ax.add_collection(lc)
         lc.set_linewidth(2)
 
         if self.dispersion_labels is None:
             return
-        if len(self.dispersion_labels) not in (len(self.cpaths), len(self.continuation_data)):
+        if len(self.dispersion_labels) not in (
+            len(self.cpaths),
+            len(self.continuation_data),
+        ):
             print(self.dispersion_labels)
             raise RuntimeError(f"expected {len(self.continuation_data)} labels")
 
@@ -972,7 +1030,6 @@ class DispersionCurve:
                         ax.set_ylabel(f"APD{self.apd_value} ({self.wave_speed_units})")
                     else:
                         ax.set_ylabel(f"APD{self.apd_value}")
-                    
 
             if c_all:
                 c_all.append(np.nan)
@@ -1012,12 +1069,49 @@ class DispersionCurve:
 
         if not self.hide_bifurcation_points:
             solution_types = np.array(solution_types)
-            ax.scatter(alpha[solution_types == SADDLE_NODE], c[solution_types == SADDLE_NODE], c="violet", zorder=13, marker="s")
-            ax.scatter(alpha[solution_types == TORUS_POINT], c[solution_types == TORUS_POINT], c="limegreen", zorder=13, marker="o")
-            ax.scatter(alpha[solution_types == BRANCH_POINT], c[solution_types == BRANCH_POINT], c="violet", zorder=13, marker="^")
-            ax.scatter(alpha[solution_types == FOLD_PERIODIC], c[solution_types == FOLD_PERIODIC], c="darkorange", zorder=14, marker="s")
-            ax.scatter(alpha[solution_types == PERIOD_DOUBLING], c[solution_types == PERIOD_DOUBLING], c="deepskyblue", zorder=14, marker="D")
-            ax.scatter(alpha[solution_types == NEIMARK_SACKER], c[solution_types == NEIMARK_SACKER], c="gold", zorder=14, marker="*", s=70)
+            ax.scatter(
+                alpha[solution_types == SADDLE_NODE],
+                c[solution_types == SADDLE_NODE],
+                c="violet",
+                zorder=13,
+                marker="s",
+            )
+            ax.scatter(
+                alpha[solution_types == TORUS_POINT],
+                c[solution_types == TORUS_POINT],
+                c="limegreen",
+                zorder=13,
+                marker="o",
+            )
+            ax.scatter(
+                alpha[solution_types == BRANCH_POINT],
+                c[solution_types == BRANCH_POINT],
+                c="violet",
+                zorder=13,
+                marker="^",
+            )
+            ax.scatter(
+                alpha[solution_types == FOLD_PERIODIC],
+                c[solution_types == FOLD_PERIODIC],
+                c="darkorange",
+                zorder=14,
+                marker="s",
+            )
+            ax.scatter(
+                alpha[solution_types == PERIOD_DOUBLING],
+                c[solution_types == PERIOD_DOUBLING],
+                c="deepskyblue",
+                zorder=14,
+                marker="D",
+            )
+            ax.scatter(
+                alpha[solution_types == NEIMARK_SACKER],
+                c[solution_types == NEIMARK_SACKER],
+                c="gold",
+                zorder=14,
+                marker="*",
+                s=70,
+            )
 
     def _init_solution_plot(self, index=0):
         ax1 = self.ax1
@@ -1043,7 +1137,9 @@ class DispersionCurve:
             ax2.set_xlabel(r"$\xi$")
         if self.stability_data is not None:
             self.spectrum_points = self.spectrum_ax.scatter
-            self.spectrum_sc = self.spectrum_ax.scatter([], [], c=self.sol_line.get_color(), s=6, zorder=13)
+            self.spectrum_sc = self.spectrum_ax.scatter(
+                [], [], c=self.sol_line.get_color(), s=6, zorder=13
+            )
             self.spectrum_mode = None
         self._plot_solution_at_index(index)
 
@@ -1056,7 +1152,14 @@ class DispersionCurve:
                 continue
             sol_idx = index - self.fip.partitions[self.fip.index(index)][0]
             t = file[f"{sol_idx}/t"][...]
-            t = np.append(np.append(t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * self.gauss, axis=1).ravel(), t[-1])
+            t = np.append(
+                np.append(
+                    t[:-1, None],
+                    t[:-1, None] + np.diff(t)[:, None] * self.gauss,
+                    axis=1,
+                ).ravel(),
+                t[-1],
+            )
             y = file[f"{sol_idx}/state_curr"][self.profile_index :: node][: len(t)]
             line.set_data(t, y)
 
@@ -1101,24 +1204,48 @@ class DispersionCurve:
                         break
             x_hi = 1.0
             if self.actual_spatial_period:
-                x_hi = float(file["basic_info/spatial_period"][0] * 2 * file[f"{sol_index}/p"][-1])
+                x_hi = float(
+                    file["basic_info/spatial_period"][0]
+                    * 2
+                    * file[f"{sol_index}/p"][-1]
+                )
             T_val = float(file[f"{sol_index}/T"][0])
             c_val = float(file[f"{sol_index}/c"][0])
             A_val = float(file[f"{sol_index}/amplitude"][0])
-            x_lo = -0.5 * x_hi if (self.actual_spatial_period and self.center_wave) else 0.0
-            x_end = 0.5 * x_hi if (self.actual_spatial_period and self.center_wave) else x_hi
+            x_lo = (
+                -0.5 * x_hi
+                if (self.actual_spatial_period and self.center_wave)
+                else 0.0
+            )
+            x_end = (
+                0.5 * x_hi
+                if (self.actual_spatial_period and self.center_wave)
+                else x_hi
+            )
             x_grid = np.linspace(x_lo, x_end, kymo.shape[1])
 
             kax = self.kymo_ax
             if self.kymo_im is None:
-                self.kymo_im = kax.imshow(kymo, aspect="auto", origin="lower", extent=[x_lo, x_end, 0.0, T_val], cmap="viridis")
+                self.kymo_im = kax.imshow(
+                    kymo,
+                    aspect="auto",
+                    origin="lower",
+                    extent=[x_lo, x_end, 0.0, T_val],
+                    cmap="viridis",
+                )
             else:
                 self.kymo_im.set_visible(True)
                 self.kymo_im.set_data(kymo)
                 self.kymo_im.set_extent([x_lo, x_end, 0.0, T_val])
                 self.kymo_im.autoscale()
             if self.kymo_hline is None:
-                self.kymo_hline = kax.axhline(self.hopf_tau * T_val, color="white", linestyle="--", linewidth=1.6, zorder=10)
+                self.kymo_hline = kax.axhline(
+                    self.hopf_tau * T_val,
+                    color="white",
+                    linestyle="--",
+                    linewidth=1.6,
+                    zorder=10,
+                )
             else:
                 self.kymo_hline.set_visible(True)
 
@@ -1126,12 +1253,23 @@ class DispersionCurve:
             kax.set_ylim(0.0, T_val)
             kax.set_xlabel(self.ax2.get_xlabel())
             kax.set_ylabel(r"time $t$")
-            kax.set_title(f"{self.names[self.profile_index]}  |  T={T_val:.4f}, c={c_val:.4f}, A={A_val:.3e}")
+            kax.set_title(
+                f"{self.names[self.profile_index]}  |  T={T_val:.4f}, c={c_val:.4f}, A={A_val:.3e}"
+            )
 
             for line in self.ax2.get_lines():
                 if line is not self.sol_line:
                     line.set_visible(False)
-            self._current_hopf = (kymo, tau_grid, x_grid, T_val, elem_data, x_lo, x_end, xform)
+            self._current_hopf = (
+                kymo,
+                tau_grid,
+                x_grid,
+                T_val,
+                elem_data,
+                x_lo,
+                x_end,
+                xform,
+            )
             self._update_hopf_profile(reset_lims=True)
             ylabel = self.names[self.profile_index]
             if self.wave_profile_units is not None:
@@ -1141,7 +1279,9 @@ class DispersionCurve:
             if self.stability_data is not None:
                 if self.unit_circle_line is None:
                     th = np.linspace(0, 2 * np.pi, 256)
-                    (self.unit_circle_line,) = self.spectrum_ax.plot(np.cos(th), np.sin(th), "--", color="gray", lw=1.0, zorder=1)
+                    (self.unit_circle_line,) = self.spectrum_ax.plot(
+                        np.cos(th), np.sin(th), "--", color="gray", lw=1.0, zorder=1
+                    )
                 else:
                     self.unit_circle_line.set_visible(True)
                 if f"{sol_index}/floquet" in file:
@@ -1157,6 +1297,10 @@ class DispersionCurve:
                     self.spectrum_ax.set_xlim(-lim, lim)
                     self.spectrum_ax.set_ylim(-lim, lim)
                 self.spectrum_ax.set_aspect("equal", adjustable="box")
+                if self._spec_xlabel is not None:
+                    self._spec_xlabel.set_visible(False)
+                if self._spec_ylabel is not None:
+                    self._spec_ylabel.set_visible(False)
                 self.spectrum_ax.set_xlabel(r"$\mathrm{Re}(\mu)$")
                 self.spectrum_ax.set_ylabel(r"$\mathrm{Im}(\mu)$")
                 self.spectrum_ax.spines[["top", "right"]].set_visible(False)
@@ -1175,7 +1319,14 @@ class DispersionCurve:
             s = int(file["basic_info/nstages"][...][0])
             self.gauss = 0.5 * (np.polynomial.legendre.leggauss(s)[0] + 1)
             t = file[f"{sol_index}/t"][...]
-            t = np.append(np.append(t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * self.gauss, axis=1).ravel(), t[-1])
+            t = np.append(
+                np.append(
+                    t[:-1, None],
+                    t[:-1, None] + np.diff(t)[:, None] * self.gauss,
+                    axis=1,
+                ).ravel(),
+                t[-1],
+            )
             if self.actual_spatial_period:
                 t *= file["basic_info/spatial_period"][0] * 2
                 if file["basic_info/pmask"][1] == (file["basic_info/np"][0] - 1):
@@ -1208,14 +1359,46 @@ class DispersionCurve:
                 self.spectrum_sc.set_offsets(np.c_[x, y])
                 self.spectrum_sc.set_sizes([6])
                 if len(x) > 0:
-                    self.spectrum_ax.dataLim.update_from_data_xy(np.column_stack([x, y]), ignore=True)
+                    self.spectrum_ax.dataLim.update_from_data_xy(
+                        np.column_stack([x, y]), ignore=True
+                    )
                     if (not self.initialized) or (self.spectrum_mode != "steady"):
                         dx = float(x.max() - x.min()) or 1.0
                         dy = float(y.max() - y.min()) or 1.0
-                        self.spectrum_ax.set_xlim(float(x.min()) - 0.05 * dx, float(x.max()) + 0.05 * dx)
-                        self.spectrum_ax.set_ylim(float(y.min()) - 0.05 * dy, float(y.max()) + 0.05 * dy)
-                self.spectrum_ax.set_xlabel(r"$\mathrm{Re}(\lambda)$")
-                self.spectrum_ax.set_ylabel(r"$\mathrm{Im}(\lambda)$")
+                        self.spectrum_ax.set_xlim(
+                            float(x.min()) - 0.05 * dx, float(x.max()) + 0.05 * dx
+                        )
+                        self.spectrum_ax.set_ylim(
+                            float(y.min()) - 0.05 * dy, float(y.max()) + 0.05 * dy
+                        )
+                self.spectrum_ax.set_xlabel("")
+                self.spectrum_ax.set_ylabel("")
+                if self._spec_xlabel is None:
+                    self._spec_xlabel = self.spectrum_ax.annotate(
+                        r"$\mathrm{Re}(\lambda)$",
+                        xy=(1, 0),
+                        xycoords=("axes fraction", "data"),
+                        xytext=(-4, 4),
+                        textcoords="offset points",
+                        ha="right",
+                        va="bottom",
+                    )
+                    self._spec_xlabel.set_in_layout(False)
+                else:
+                    self._spec_xlabel.set_visible(True)
+                if self._spec_ylabel is None:
+                    self._spec_ylabel = self.spectrum_ax.annotate(
+                        r"$\mathrm{Im}(\lambda)$",
+                        xy=(0, 1),
+                        xycoords=("data", "axes fraction"),
+                        xytext=(-6, -4),
+                        textcoords="offset points",
+                        ha="right",
+                        va="top",
+                    )
+                    self._spec_ylabel.set_in_layout(False)
+                else:
+                    self._spec_ylabel.set_visible(True)
                 self.spectrum_ax.spines[["top", "right"]].set_visible(False)
                 self.spectrum_ax.spines[["left", "bottom"]].set_position("zero")
                 self.spectrum_mode = "steady"
@@ -1246,14 +1429,18 @@ class DispersionCurve:
     def on_press(self, event):
         if (event.key == "up") or (event.key == "n"):
             self.solution_index += 1
-            self.solution_index = ((self.solution_index % self.nsolutions) + self.nsolutions) % self.nsolutions
+            self.solution_index = (
+                (self.solution_index % self.nsolutions) + self.nsolutions
+            ) % self.nsolutions
             if not np.isfinite(self.c[self.solution_index]):
                 self.solution_index += 1
             self.shown_solutions[-1] = self.solution_index
             self._plot_solution_at_index(self.solution_index)
         elif (event.key == "down") or (event.key == "b"):
             self.solution_index -= 1
-            self.solution_index = ((self.solution_index % self.nsolutions) + self.nsolutions) % self.nsolutions
+            self.solution_index = (
+                (self.solution_index % self.nsolutions) + self.nsolutions
+            ) % self.nsolutions
             if not np.isfinite(self.c[self.solution_index]):
                 self.solution_index -= 1
             self.shown_solutions[-1] = self.solution_index
@@ -1317,7 +1504,11 @@ class DispersionCurve:
         self._set_hopf_time_from_y(event.ydata)
 
     def on_kymo_motion(self, event):
-        if not self._dragging_kymo_line or self.kymo_ax is None or self._current_hopf is None:
+        if (
+            not self._dragging_kymo_line
+            or self.kymo_ax is None
+            or self._current_hopf is None
+        ):
             return
         if event.inaxes is self.kymo_ax and event.ydata is not None:
             y_val = event.ydata
@@ -1372,13 +1563,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     setup_rcparams(args.rc_file)
-    
+
     if args.print_rc_file:
         print_rcparams()
-    
+
     if not args.files:
         exit()
-    
+
     curve = DispersionCurve(
         args.files,
         do_l2_norms=args.l2,
