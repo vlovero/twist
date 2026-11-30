@@ -262,7 +262,9 @@ namespace Krylov
             }
 
             if (ilo == ihi) {
-                if (ihi == 0) break;
+                if (ihi == 0) {
+                    break;
+                }
                 ihi--;
                 iters = 0;
                 continue;
@@ -284,17 +286,25 @@ namespace Krylov
                     const double mx = std::max({ std::abs(p00), std::abs(p10), std::abs(p01), std::abs(p11) });
                     if (mx > 0.0 && (mx > 1e50 || mx < 1e-50)) {
                         const double inv = 1.0 / mx;
-                        P[0] = p00 * inv; P[1] = p10 * inv; P[2] = p01 * inv; P[3] = p11 * inv;
+                        P[0] = p00 * inv;
+                        P[1] = p10 * inv;
+                        P[2] = p01 * inv;
+                        P[3] = p11 * inv;
                     }
                     else {
-                        P[0] = p00; P[1] = p10; P[2] = p01; P[3] = p11;
+                        P[0] = p00;
+                        P[1] = p10;
+                        P[2] = p01;
+                        P[3] = p11;
                     }
                 }
                 const double tr = 0.5 * (P[0] + P[3]);
                 const double disc = (P[0] - tr) * (P[0] - tr) + P[1] * P[2];
                 if (disc < 0.0) {
                     // Complex conjugate pair -> converged 2x2 Schur block!
-                    if (ilo == 0) break;
+                    if (ilo == 0) {
+                        break;
+                    }
                     ihi = ilo - 1;
                     iters = 0;
                     continue;
@@ -318,10 +328,16 @@ namespace Krylov
                 const double mx = std::max({ std::abs(p00), std::abs(p10), std::abs(p01), std::abs(p11) });
                 if (mx > 0.0 && (mx > 1e50 || mx < 1e-50)) {
                     const double inv = 1.0 / mx;
-                    P2[0] = p00 * inv; P2[1] = p10 * inv; P2[2] = p01 * inv; P2[3] = p11 * inv;
+                    P2[0] = p00 * inv;
+                    P2[1] = p10 * inv;
+                    P2[2] = p01 * inv;
+                    P2[3] = p11 * inv;
                 }
                 else {
-                    P2[0] = p00; P2[1] = p10; P2[2] = p01; P2[3] = p11;
+                    P2[0] = p00;
+                    P2[1] = p10;
+                    P2[2] = p01;
+                    P2[3] = p11;
                 }
             }
             // Note: if P2 was rescaled differently from top-left? Wait!
@@ -450,10 +466,14 @@ namespace Krylov
                     }
                 }
                 double maxT = 0.0;
-                for (int q = 0; q < 9; q++) maxT = std::max(maxT, std::abs(nextT[q]));
+                for (int q = 0; q < 9; q++) {
+                    maxT = std::max(maxT, std::abs(nextT[q]));
+                }
                 if (maxT > 0.0) {
                     const double invT = 1.0 / maxT;
-                    for (int q = 0; q < 9; q++) T3[q] = nextT[q] * invT;
+                    for (int q = 0; q < 9; q++) {
+                        T3[q] = nextT[q] * invT;
+                    }
                     log_t += std::log(maxT);
                 }
                 else {
@@ -468,18 +488,27 @@ namespace Krylov
                 const double maxB = std::max({ std::abs(b00), std::abs(b10), std::abs(b01), std::abs(b11) });
                 if (maxB > 0.0) {
                     const double invB = 1.0 / maxB;
-                    B2[0] = b00 * invB; B2[1] = b10 * invB; B2[2] = b01 * invB; B2[3] = b11 * invB;
+                    B2[0] = b00 * invB;
+                    B2[1] = b10 * invB;
+                    B2[2] = b01 * invB;
+                    B2[3] = b11 * invB;
                     log_b += std::log(maxB);
                 }
                 else {
-                    B2[0] = b00; B2[1] = b10; B2[2] = b01; B2[3] = b11;
+                    B2[0] = b00;
+                    B2[1] = b10;
+                    B2[2] = b01;
+                    B2[3] = b11;
                 }
             }
 
             if (iters % 10 == 0) {
                 // Exceptional shift to break stagnation
                 const double es = std::abs(H[p - 1][(ihi - 1) * n + ihi]) + std::abs(H[p - 1][(ihi - 2) * n + (ihi - 1)]);
-                B2[0] = 0.75 * es; B2[3] = 0.75 * es; B2[1] = -0.4375 * es; B2[2] = es;
+                B2[0] = 0.75 * es;
+                B2[3] = 0.75 * es;
+                B2[1] = -0.4375 * es;
+                B2[2] = es;
                 log_b = log_t;
             }
 
@@ -487,7 +516,9 @@ namespace Krylov
             double v3[3];
             if (dlog > 200.0) {
                 // det_s dominates -> proportional to e_0 (or shift along T3)
-                v3[0] = 1.0; v3[1] = 0.0; v3[2] = 0.0;
+                v3[0] = 1.0;
+                v3[1] = 0.0;
+                v3[2] = 0.0;
             }
             else {
                 const double ratio = (dlog < -300.0) ? 0.0 : std::exp(dlog);
@@ -512,8 +543,12 @@ namespace Krylov
                 if (k > ilo) {
                     const double beta_k = H[p - 1][(k - 1) * n + k] - tau * (H[p - 1][(k - 1) * n + k] + (nr > 1 ? v3[1] * H[p - 1][(k - 1) * n + k + 1] : 0.0) + (nr > 2 ? v3[2] * H[p - 1][(k - 1) * n + k + 2] : 0.0));
                     H[p - 1][(k - 1) * n + k] = beta_k;
-                    if (nr > 1) H[p - 1][(k - 1) * n + k + 1] = 0.0;
-                    if (nr > 2) H[p - 1][(k - 1) * n + k + 2] = 0.0;
+                    if (nr > 1) {
+                        H[p - 1][(k - 1) * n + k + 1] = 0.0;
+                    }
+                    if (nr > 2) {
+                        H[p - 1][(k - 1) * n + k + 2] = 0.0;
+                    }
                 }
                 apply_house_left(H[p - 1], n, k, nr, k, n, v3, tau);
                 apply_house_right(Z[0], n, 0, n, k, nr, v3, tau);
@@ -558,7 +593,7 @@ namespace Krylov
         {
             const size_t b = d1 * d2; // <= 4
             const size_t N_sys = p * b;
-            double *S = work;               // N_sys * N_sys (col-major)
+            double *S = work;                // N_sys * N_sys (col-major)
             double *rhs = S + N_sys * N_sys; // N_sys
             int *ipiv = (int *)(rhs + N_sys);
 
@@ -780,13 +815,34 @@ namespace Krylov
 
     void PeriodicKSResult::freeBuffers()
     {
-        if (dims) { free(dims); dims = nullptr; }
-        if (q_offsets) { free(q_offsets); q_offsets = nullptr; }
-        if (Q_all) { free(Q_all); Q_all = nullptr; }
-        if (H_all) { free(H_all); H_all = nullptr; }
-        if (wr) { free(wr); wr = nullptr; }
-        if (wi) { free(wi); wi = nullptr; }
-        if (work) { free(work); work = nullptr; }
+        if (dims) {
+            free(dims);
+            dims = nullptr;
+        }
+        if (q_offsets) {
+            free(q_offsets);
+            q_offsets = nullptr;
+        }
+        if (Q_all) {
+            free(Q_all);
+            Q_all = nullptr;
+        }
+        if (H_all) {
+            free(H_all);
+            H_all = nullptr;
+        }
+        if (wr) {
+            free(wr);
+            wr = nullptr;
+        }
+        if (wi) {
+            free(wi);
+            wi = nullptr;
+        }
+        if (work) {
+            free(work);
+            work = nullptr;
+        }
         work_cap = 0;
         p = 0;
         nsub = 0;

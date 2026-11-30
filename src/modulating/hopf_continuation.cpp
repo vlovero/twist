@@ -96,8 +96,7 @@ void hopf_continuation_work_loop(TWIST::HopfBranchSolver &solver, TWIST::HopfCon
             fmt::println("\n[HopfBranch] Branch emerging toward {} (alpha={:.6e}, A={:.3e}, T={:.6f})", dir_str, alpha, amp, solver.period());
         }
 
-        pbar.update(alpha, fmt::format(" | {}={: .5e} | A={:.3e} | T={:.5f} | c={:.5f} | {}x{} | ds={:.2e} |",
-            parameter, alpha, amp, solver.period(), solver.waveSpeed(), solver.nt(), solver.maxSpatialNodes(), ds));
+        pbar.update(alpha, fmt::format(" | {}={: .5e} | A={:.3e} | T={:.5f} | c={:.5f} | {}x{} | ds={:.2e} |", parameter, alpha, amp, solver.period(), solver.waveSpeed(), solver.nt(), solver.maxSpatialNodes(), ds));
 
         solver.serialize(name, parameter_set, parameter, tag, prefix, TWIST::SolutionTypes::regular, target_h5_path, branch_name, source_index, amp);
 

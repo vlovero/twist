@@ -43,15 +43,18 @@ static inline int64_t read_file(void *fp, void *buffer, uint64_t nbytes)
 static inline char _guess_endianness(const npy_array_t *m)
 {
     if ((!strchr("<>|", (int)m->endianness) || (m->endianness == 0))) {
-        if (m->elem_size == 1)
+        if (m->elem_size == 1) {
             return '|';
-        if (m->typechar == 'S')
+        }
+        if (m->typechar == 'S') {
             return '|';
+        }
         int val = 1;
         return (*(char *)&val == 1) ? '<' : '>';
     }
-    else
+    else {
         return m->endianness;
+    }
 }
 
 size_t npy_array_get_header(const npy_array_t *m, char *buf)
@@ -124,8 +127,9 @@ size_t npy_array_calculate_datasize(const npy_array_t *m)
 {
     size_t n_elements = 1;
     int idx = 0;
-    while (m->shape[idx] > 0 && (idx < m->ndim))
+    while (m->shape[idx] > 0 && (idx < m->ndim)) {
         n_elements *= m->shape[idx++];
+    }
     return n_elements * m->elem_size;
 }
 
@@ -217,12 +221,15 @@ npy_array_t *_read_matrix(void *fp, reader_func read_func)
     const char *fortran = find_header_item("'fortran_order': ", header);
     assert(fortran);
 
-    if (strncmp(fortran, "True", 4) == 0)
+    if (strncmp(fortran, "True", 4) == 0) {
         m->fortran_order = true;
-    else if (strncmp(fortran, "False", 5) == 0)
+    }
+    else if (strncmp(fortran, "False", 5) == 0) {
         m->fortran_order = false;
-    else
+    }
+    else {
         fprintf(stderr, "Warning: No matrix order found, assuming fortran_order=False");
+    }
 
     /* FIXME: This only works if there is one and only one leading spaces. */
     char *shape = (char *)find_header_item("'shape': ", header);
@@ -240,8 +247,9 @@ npy_array_t *_read_matrix(void *fp, reader_func read_func)
 
     size_t n_elements = 1;
     int idx = 0;
-    while (m->shape[idx] > 0)
+    while (m->shape[idx] > 0) {
         n_elements *= m->shape[idx++];
+    }
 
 #if VERBOSE
     printf("Number of elements: %llu\n", (unsigned long long)n_elements);
@@ -340,8 +348,9 @@ void npy_array_dump(const npy_array_t *m)
     }
     printf("Dimensions   : %d\n", m->ndim);
     printf("Shape        : ( ");
-    for (int i = 0; i < m->ndim - 1; i++)
+    for (int i = 0; i < m->ndim - 1; i++) {
         printf("%d, ", (int)m->shape[i]);
+    }
     printf("%d )\n", (int)m->shape[m->ndim - 1]);
     printf("Type         : '%c' ", m->typechar);
     printf("(%d bytes each element)\n", (int)m->elem_size);
@@ -399,8 +408,9 @@ void npy_array_free(npy_array_t *m)
         munmap(m->map_addr, len);
 #endif
     }
-    else
+    else {
         free(m->data);
+    }
 
     free(m);
 }

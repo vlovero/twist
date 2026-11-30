@@ -25,25 +25,7 @@ namespace TWIST::Local
         return to_insert;
     }
 
-    LocalODESystem::LocalODESystem(LocalODESystem &&other) noexcept
-        : m_func(other.m_func),
-          m_fjac(other.m_fjac),
-          m_pjac(other.m_pjac),
-          m_lib(other.m_lib),
-          m_mode(other.m_mode),
-          m_nsys(other.m_nsys),
-          m_np(other.m_np),
-          m_pindex(other.m_pindex),
-          m_wave_speed(other.m_wave_speed),
-          m_y_init(other.m_y_init),
-          m_p_init(other.m_p_init),
-          m_name(std::move(other.m_name)),
-          m_parameter_set(std::move(other.m_parameter_set)),
-          m_parameter_name(std::move(other.m_parameter_name)),
-          m_spec_path(std::move(other.m_spec_path)),
-          m_state_names(std::move(other.m_state_names)),
-          m_param_names(std::move(other.m_param_names)),
-          m_transforms(std::move(other.m_transforms))
+    LocalODESystem::LocalODESystem(LocalODESystem &&other) noexcept : m_func(other.m_func), m_fjac(other.m_fjac), m_pjac(other.m_pjac), m_lib(other.m_lib), m_mode(other.m_mode), m_nsys(other.m_nsys), m_np(other.m_np), m_pindex(other.m_pindex), m_wave_speed(other.m_wave_speed), m_y_init(other.m_y_init), m_p_init(other.m_p_init), m_name(std::move(other.m_name)), m_parameter_set(std::move(other.m_parameter_set)), m_parameter_name(std::move(other.m_parameter_name)), m_spec_path(std::move(other.m_spec_path)), m_state_names(std::move(other.m_state_names)), m_param_names(std::move(other.m_param_names)), m_transforms(std::move(other.m_transforms))
     {
         other.m_func = nullptr;
         other.m_fjac = nullptr;
@@ -116,13 +98,7 @@ namespace TWIST::Local
         m_np = 0;
     }
 
-    void LocalODESystem::loadFromSpec(
-        const std::string &spec_path,
-        const std::string &parameter_name,
-        const std::string &parameter_set,
-        const LocalMode mode,
-        const double wave_speed
-    )
+    void LocalODESystem::loadFromSpec(const std::string &spec_path, const std::string &parameter_name, const std::string &parameter_set, const LocalMode mode, const double wave_speed)
     {
         clear();
 
@@ -145,19 +121,13 @@ namespace TWIST::Local
 
         const std::string lib_path = fmt::format(".cache/models/lib/{}{}", m_name, TWIST_LIB_EXT);
         if (!std::filesystem::exists(lib_path)) {
-            throw std::runtime_error(fmt::format(
-                "{} model does not have a compiled library at '{}'. Run `twist build {}` first.",
-                m_name, lib_path, spec_path
-            ));
+            throw std::runtime_error(fmt::format("{} model does not have a compiled library at '{}'. Run `twist build {}` first.", m_name, lib_path, spec_path));
         }
 
         m_lib = dlopen(lib_path.c_str(), RTLD_LAZY);
         if (!m_lib) {
             const char *err = dlerror();
-            throw std::runtime_error(fmt::format(
-                "Failed to load compiled library '{}': {}",
-                lib_path, err ? err : "unknown error"
-            ));
+            throw std::runtime_error(fmt::format("Failed to load compiled library '{}': {}", lib_path, err ? err : "unknown error"));
         }
 
         const char *sym_func = (mode == LocalMode::ode) ? "func_ode" : "func";
@@ -170,29 +140,29 @@ namespace TWIST::Local
 
         if (!m_func || !m_fjac || !m_pjac) {
             std::string missing;
-            if (!m_func) missing += sym_func;
+            if (!m_func) {
+                missing += sym_func;
+            }
             if (!m_fjac) {
-                if (!missing.empty()) missing += ", ";
+                if (!missing.empty()) {
+                    missing += ", ";
+                }
                 missing += sym_fjac;
             }
             if (!m_pjac) {
-                if (!missing.empty()) missing += ", ";
+                if (!missing.empty()) {
+                    missing += ", ";
+                }
                 missing += sym_pjac;
             }
             clear();
-            throw std::runtime_error(fmt::format(
-                "Compiled model '{}' is missing symbol(s): [{}]. Rebuild it with `twist build {}`.",
-                lib_path, missing, spec_path
-            ));
+            throw std::runtime_error(fmt::format("Compiled model '{}' is missing symbol(s): [{}]. Rebuild it with `twist build {}`.", lib_path, missing, spec_path));
         }
 
         auto params = entry_to_list<std::string>("params", doc, false);
         auto rest_state = entry_to_list<double>("rest_state", doc, false);
         if (rest_state.size() != node) {
-            throw std::runtime_error(fmt::format(
-                "Number of states in 'rest_state' ({}) does not match number of states in 'system' ({})",
-                rest_state.size(), node
-            ));
+            throw std::runtime_error(fmt::format("Number of states in 'rest_state' ({}) does not match number of states in 'system' ({})", rest_state.size(), node));
         }
 
         m_state_names.clear();
@@ -261,10 +231,7 @@ namespace TWIST::Local
         }
 #endif
         else if (loc == params.end()) {
-            throw std::runtime_error(fmt::format(
-                "'{}' is not a valid parameter name. Valid parameters: [{}]",
-                parameter_name, fmt::join(params, ", ")
-            ));
+            throw std::runtime_error(fmt::format("'{}' is not a valid parameter name. Valid parameters: [{}]", parameter_name, fmt::join(params, ", ")));
         }
         else {
             m_pindex = 1 + (int)(loc - params.begin());
@@ -274,10 +241,7 @@ namespace TWIST::Local
         auto parameter_sets = get_json_object(doc, "parameter_sets");
         auto pset_obj_ref = get_json_object(parameter_sets.value(), parameter_set.c_str());
         if (pset_obj_ref.size() != params.size()) {
-            throw std::runtime_error(fmt::format(
-                "Size of '{}' parameter set ({}) does not match number of model parameters ({})",
-                parameter_set, pset_obj_ref.size(), params.size()
-            ));
+            throw std::runtime_error(fmt::format("Size of '{}' parameter set ({}) does not match number of model parameters ({})", parameter_set, pset_obj_ref.size(), params.size()));
         }
 
         m_nsys = (ptrdiff_t)rest_state.size();
@@ -294,19 +258,13 @@ namespace TWIST::Local
         for (auto [pname, value] : pset_obj_ref) {
             auto where = std::find(params.begin(), params.end(), pname);
             if (!value.is_double()) {
-                throw std::runtime_error(fmt::format(
-                    "Provided value for parameter_sets/{}/{} is not a number",
-                    parameter_set, pname
-                ));
+                throw std::runtime_error(fmt::format("Provided value for parameter_sets/{}/{} is not a number", parameter_set, pname));
             }
             if (where != params.end()) {
                 m_p_init[1 + (where - params.begin())] = value.get_double();
             }
             else {
-                throw std::runtime_error(fmt::format(
-                    "Parameter '{}' does not match any parameters from ({})",
-                    pname, fmt::join(params, ", ")
-                ));
+                throw std::runtime_error(fmt::format("Parameter '{}' does not match any parameters from ({})", pname, fmt::join(params, ", ")));
             }
         }
         m_p_init[params.size() + 1] = 1.0;
@@ -315,20 +273,7 @@ namespace TWIST::Local
 #endif
     }
 
-    void LocalODESystem::initFromFunctions(
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        const ptrdiff_t nsys,
-        const ptrdiff_t np,
-        const int pindex,
-        const double *y_init,
-        const double *p_init,
-        const std::string &name,
-        const std::string &parameter_set,
-        const std::string &parameter_name,
-        const LocalMode mode
-    )
+    void LocalODESystem::initFromFunctions(func_t func, func_t fjac, pjac_t pjac, const ptrdiff_t nsys, const ptrdiff_t np, const int pindex, const double *y_init, const double *p_init, const std::string &name, const std::string &parameter_set, const std::string &parameter_name, const LocalMode mode)
     {
         clear();
         if (!func || !fjac || !pjac) {
@@ -368,10 +313,7 @@ namespace TWIST::Local
     void LocalODESystem::overrideInitialState(const double *y, const ptrdiff_t len)
     {
         if (len != m_nsys) {
-            throw std::runtime_error(fmt::format(
-                "Initial state dimension ({}) does not match system dimension ({})",
-                len, m_nsys
-            ));
+            throw std::runtime_error(fmt::format("Initial state dimension ({}) does not match system dimension ({})", len, m_nsys));
         }
         memcpy(m_y_init, y, (size_t)m_nsys * sizeof(double));
     }

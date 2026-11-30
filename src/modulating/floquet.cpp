@@ -33,14 +33,20 @@ namespace TWIST
                 for (size_t j = 0; j < n_basis; j++) {
                     double den = 1.0;
                     for (size_t q = 0; q < n_basis; q++) {
-                        if (q != j) den *= (nodes[j] - nodes[q]);
+                        if (q != j) {
+                            den *= (nodes[j] - nodes[q]);
+                        }
                     }
                     double num = 0.0;
                     for (size_t k = 0; k < n_basis; k++) {
-                        if (k == j) continue;
+                        if (k == j) {
+                            continue;
+                        }
                         double prod = 1.0;
                         for (size_t q = 0; q < n_basis; q++) {
-                            if (q != j && q != k) prod *= (th - nodes[q]);
+                            if (q != j && q != k) {
+                                prod *= (th - nodes[q]);
+                            }
                         }
                         num += prod;
                     }
@@ -106,9 +112,7 @@ namespace TWIST
             slices[src_slice_idx].fillQuadratureWeights(weights[n], true);
         }
 
-        auto apply_op = [condensers, transfers](size_t n, const double *v_in, double *v_out) {
-            condensers[n].applyCondensedC(v_in, transfers[n], v_out, true);
-        };
+        auto apply_op = [condensers, transfers](size_t n, const double *v_in, double *v_out) { condensers[n].applyCondensedC(v_in, transfers[n], v_out, true); };
 
         Krylov::periodic_krylov_schur(apply_op, nt, dims, weights, neig, nsub, m_ks_result, tol, verbose);
 
@@ -160,14 +164,20 @@ namespace TWIST
         const double *w0 = weights[0];
         const double nrm_xi = Krylov::internal::weighted_norm(d0, w0, v_xi);
         if (nrm_xi > 1e-14) {
-            for (size_t i = 0; i < d0; i++) v_xi[i] /= nrm_xi;
+            for (size_t i = 0; i < d0; i++) {
+                v_xi[i] /= nrm_xi;
+            }
         }
         const double proj_xt = Krylov::internal::weighted_dot(d0, w0, v_xi, v_tau);
-        for (size_t i = 0; i < d0; i++) v_tau[i] -= proj_xt * v_xi[i];
+        for (size_t i = 0; i < d0; i++) {
+            v_tau[i] -= proj_xt * v_xi[i];
+        }
         const double nrm_tau = Krylov::internal::weighted_norm(d0, w0, v_tau);
         const bool has_tau = (nrm_tau > 1e-12);
         if (has_tau) {
-            for (size_t i = 0; i < d0; i++) v_tau[i] /= nrm_tau;
+            for (size_t i = 0; i < d0; i++) {
+                v_tau[i] /= nrm_tau;
+            }
         }
 
         std::complex<double> *V0 = (std::complex<double> *)malloc(d0 * k_out * sizeof(std::complex<double>));
@@ -200,7 +210,9 @@ namespace TWIST
         // Pick top 2 trivial modes
         int idx1 = -1, idx2 = -1;
         for (size_t j = 0; j < k_out; j++) {
-            if (scores[j] < 0.0) continue;
+            if (scores[j] < 0.0) {
+                continue;
+            }
             if (idx1 == -1 || scores[j] > scores[idx1]) {
                 idx2 = idx1;
                 idx1 = (int)j;
@@ -212,7 +224,9 @@ namespace TWIST
         // Fallback: if overlap didn't match (e.g. A -> 0 so v_tau = 0), pick closest to +1
         if (idx1 == -1 || idx2 == -1) {
             for (size_t j = 0; j < k_out; j++) {
-                if ((int)j == idx1) continue;
+                if ((int)j == idx1) {
+                    continue;
+                }
                 const double d = std::abs(std::complex<double>(spec.mu_real[j], spec.mu_imag[j]) - std::complex<double>(1.0, 0.0));
                 if (idx1 == -1) {
                     idx1 = (int)j;
@@ -254,8 +268,12 @@ namespace TWIST
         for (size_t n = 0; n < nt; n++) {
             free(weights[n]);
         }
-        if (local_conds) delete[] local_conds;
-        if (local_trans) delete[] local_trans;
+        if (local_conds) {
+            delete[] local_conds;
+        }
+        if (local_trans) {
+            delete[] local_trans;
+        }
 
         return spec;
     }
@@ -363,15 +381,23 @@ namespace TWIST
             for (size_t c_idx = 0; c_idx < st; c_idx++) {
                 size_t piv = c_idx;
                 for (size_t r = c_idx + 1; r < st; r++) {
-                    if (std::abs(aug[r][c_idx]) > std::abs(aug[piv][c_idx])) piv = r;
+                    if (std::abs(aug[r][c_idx]) > std::abs(aug[piv][c_idx])) {
+                        piv = r;
+                    }
                 }
-                for (size_t j = 0; j < 2 * st; j++) std::swap(aug[c_idx][j], aug[piv][j]);
+                for (size_t j = 0; j < 2 * st; j++) {
+                    std::swap(aug[c_idx][j], aug[piv][j]);
+                }
                 const complex_t d = aug[c_idx][c_idx];
-                for (size_t j = c_idx; j < 2 * st; j++) aug[c_idx][j] /= d;
+                for (size_t j = c_idx; j < 2 * st; j++) {
+                    aug[c_idx][j] /= d;
+                }
                 for (size_t r = 0; r < st; r++) {
                     if (r != c_idx) {
                         const complex_t f = aug[r][c_idx];
-                        for (size_t j = c_idx; j < 2 * st; j++) aug[r][j] -= f * aug[c_idx][j];
+                        for (size_t j = c_idx; j < 2 * st; j++) {
+                            aug[r][j] -= f * aug[c_idx][j];
+                        }
                     }
                 }
             }

@@ -1058,8 +1058,9 @@ namespace lsoda
                    Do LU decomposition on P.
                 */
                 dgefa(wm, n, ipvt, &ier);
-                if (ier != 0)
+                if (ier != 0) {
                     ierpj = 1;
+                }
                 return;
             }
         } /* end prja   */
@@ -1222,8 +1223,9 @@ namespace lsoda
                     dcon = *del * std::min(1., 1.5 * crate) / (tesco[nq][2] * conit);
                     if (dcon <= 1.) {
                         pdest = std::max(pdest, rate / std::abs(h * el[1]));
-                        if (pdest != 0.)
+                        if (pdest != 0.) {
                             pdlast = pdest;
+                        }
                         break;
                     }
                 }
@@ -1505,16 +1507,18 @@ namespace lsoda
                 else {
                     newq = nq - 1;
                     *rh = rhdn;
-                    if (kflag < 0 && *rh > 1.)
+                    if (kflag < 0 && *rh > 1.) {
                         *rh = 1.;
+                    }
                 }
             }
             else {
                 if (*rhup <= rhdn) {
                     newq = nq - 1;
                     *rh = rhdn;
-                    if (kflag < 0 && *rh > 1.)
+                    if (kflag < 0 && *rh > 1.) {
                         *rh = 1.;
+                    }
                 }
                 else {
                     *rh = *rhup;
@@ -1595,12 +1599,16 @@ namespace lsoda
         void _freevectors(void)
         {
             ptrdiff_t i;
-            if (wm)
-                for (i = 1; i <= g_nyh; ++i)
+            if (wm) {
+                for (i = 1; i <= g_nyh; ++i) {
                     free(wm[i]);
-            if (yh)
-                for (i = 1; i <= g_lenyh; ++i)
+                }
+            }
+            if (yh) {
+                for (i = 1; i <= g_lenyh; ++i) {
                     free(yh[i]);
+                }
+            }
             free(yh);
             free(wm);
             free(ewt);
@@ -1656,8 +1664,9 @@ namespace lsoda
             ptrdiff_t i, iflag, lenyh, ihit = 0;
             T atoli, ayi, big, h0, hmax, hmx, rh, rtoli, tcrit, tdist, tnext, tol, tolsf, tp, size, sum, w0;
 
-            if (*istate == 1)
+            if (*istate == 1) {
                 _freevectors();
+            }
 
             /*
                Block a.
@@ -1687,8 +1696,9 @@ namespace lsoda
                 init = 0;
                 if (tout == *t) {
                     ntrep++;
-                    if (ntrep < 5)
+                    if (ntrep < 5) {
                         return;
+                    }
                     fprintf(stderr, "[lsoda] repeated calls with istate = 1 and tout = t. run aborted.. apparent infinite loop\n");
                     return;
                 }
@@ -1777,8 +1787,9 @@ namespace lsoda
                         terminate(istate);
                         return;
                     }
-                    if (mxstep == 0)
+                    if (mxstep == 0) {
                         mxstep = mxstp0;
+                    }
                     mxhnil = iwork7;
                     if (mxhnil < 0) {
                         fprintf(stderr, "[lsoda] mxhnil < 0\n");
@@ -1793,8 +1804,9 @@ namespace lsoda
                             terminate(istate);
                             return;
                         }
-                        if (mxordn == 0)
+                        if (mxordn == 0) {
                             mxordn = 100;
+                        }
                         mxordn = std::min(mxordn, mord[1]);
                         mxords = iwork9;
                         if (mxords < 0) {
@@ -1802,8 +1814,9 @@ namespace lsoda
                             terminate(istate);
                             return;
                         }
-                        if (mxords == 0)
+                        if (mxords == 0) {
                             mxords = 100;
+                        }
                         mxords = std::min(mxords, mord[2]);
                         if ((tout - *t) * h0 < 0.) {
                             fprintf(stderr, "[lsoda] tout = %g behind t = %g. ptrdiff_tegration direction is given by %g\n", tout, *t, h0);
@@ -1914,8 +1927,9 @@ namespace lsoda
                     if (itol >= 3) {
                         rtoli = rtol[i];
                     }
-                    if (itol == 2 || itol == 4)
+                    if (itol == 2 || itol == 4) {
                         atoli = atol[i];
+                    }
                     if (rtoli < 0.) {
                         fprintf(stderr, "[lsoda] rtol = %g is less than 0.\n", rtoli);
                         terminate(istate);
@@ -1955,8 +1969,9 @@ namespace lsoda
                         freevectors();
                         return;
                     }
-                    if (h0 != 0. && (*t + h0 - tcrit) * h0 > 0.)
+                    if (h0 != 0. && (*t + h0 - tcrit) * h0 > 0.) {
                         h0 = tcrit - *t;
+                    }
                 }
                 jstart = 0;
                 nhnil = 0;
@@ -2036,11 +2051,13 @@ namespace lsoda
                     if (tol <= 0.) {
                         atoli = atol[1];
                         for (i = 1; i <= n; i++) {
-                            if (itol == 2 || itol == 4)
+                            if (itol == 2 || itol == 4) {
                                 atoli = atol[i];
+                            }
                             ayi = std::abs(y[i]);
-                            if (ayi != 0.)
+                            if (ayi != 0.) {
                                 tol = std::max(tol, atoli / ayi);
+                            }
                         }
                     }
                     tol = std::max(tol, 100. * ETA);
@@ -2102,8 +2119,9 @@ namespace lsoda
                         freevectors();
                         return;
                     }
-                    if ((tn - tout) * h < 0.)
+                    if ((tn - tout) * h < 0.) {
                         break;
+                    }
                     successreturn(y, t, itask, ihit, tcrit, istate);
                     return;
                 case 4:

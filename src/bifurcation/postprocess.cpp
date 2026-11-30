@@ -688,8 +688,7 @@ namespace
 
         ws.reserve(n, m);
         ws.bc.makePeriodic((ptrdiff_t)m, 0);
-        ws.mat.update(col.fjac(), col.pjac(), (ptrdiff_t)nnodes, (ptrdiff_t)m, (ptrdiff_t)s, 0,
-            col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.bc);
+        ws.mat.update(col.fjac(), col.pjac(), (ptrdiff_t)nnodes, (ptrdiff_t)m, (ptrdiff_t)s, 0, col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.bc);
 
         const int nt_fac = choose_omp_threads<double>((ptrdiff_t)n, 7.7 * (double)m * (double)m * (double)m, 8.0e5);
 #pragma omp parallel for if (nt_fac > 1) num_threads(nt_fac)
@@ -960,9 +959,7 @@ namespace
         return lo;
     }
 
-    void interp_colloc_vector(
-        const double *t_src, const double *h_src, size_t nnodes_src, size_t s, size_t m, const RP(double) u_src,
-        const double *t_dst, const double *h_dst, size_t nnodes_dst, const double *c_gl, RP(double) u_dst)
+    void interp_colloc_vector(const double *t_src, const double *h_src, size_t nnodes_src, size_t s, size_t m, const RP(double) u_src, const double *t_dst, const double *h_dst, size_t nnodes_dst, const double *c_gl, RP(double) u_dst)
     {
         const size_t n_src = nnodes_src - 1;
         const size_t n_dst = nnodes_dst - 1;
@@ -1131,8 +1128,7 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
         fill_exact_yp(col);
         int flip_phi = 1;
         if (have_prev) {
-            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.yp_prev,
-                col.t(), col.h(), nnodes, col.colC(), ws.yp_interp);
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.yp_prev, col.t(), col.h(), nnodes, col.colC(), ws.yp_interp);
             const double d_phi = spatial_l2_dot(nnodes, s, m, col.h(), col.colB(), ws.yp_interp, col.yp());
             if (d_phi < 0.0) {
                 flip_phi = -1;
@@ -1164,8 +1160,7 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
             }
         }
         else {
-            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev,
-                col.t(), col.h(), nnodes, col.colC(), ws.v_curr);
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev, col.t(), col.h(), nnodes, col.colC(), ws.v_curr);
             ws.v_curr[n_spatial] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev)];
             ws.v_curr[n_spatial + 1] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev) + 1];
             double nrm2 = 0.0;
@@ -1248,8 +1243,7 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
                 br.metric_right = 0.0;
                 br.type = TWIST::SolutionTypes::branchPoint;
                 brackets.push_back(br);
-                fmt::println("[BranchPoint] singular continuation Jacobian near solution {} (param = {:.6e}, c = {:.6f})",
-                    k, param_curr, speed_curr);
+                fmt::println("[BranchPoint] singular continuation Jacobian near solution {} (param = {:.6e}, c = {:.6f})", k, param_curr, speed_curr);
                 if (tag_stype) {
                     tag_regular_solution_stype(h5_file, br.tag_index, TWIST::SolutionTypes::branchPoint);
                 }
@@ -1266,8 +1260,7 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
 
         int flip_t = 1;
         if (have_prev) {
-            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev,
-                col.t(), col.h(), nnodes, col.colC(), ws.tan_interp);
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev, col.t(), col.h(), nnodes, col.colC(), ws.tan_interp);
             ws.tan_interp[n_spatial] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev)];
             ws.tan_interp[n_spatial + 1] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev) + 1];
             const double d_t = cont_dot(nnodes, s, m, col.h(), col.colB(), ws.tan_interp, ws.t_raw);
@@ -1309,8 +1302,7 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
             brackets.push_back(br);
 
             if (!already_marked) {
-                fmt::println("[BranchPoint] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f})",
-                    k - 1, k, param_prev, param_curr, speed_prev, speed_curr);
+                fmt::println("[BranchPoint] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f})", k - 1, k, param_prev, param_curr, speed_prev, speed_curr);
                 if (tag_stype) {
                     tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::branchPoint);
                 }
@@ -1366,15 +1358,12 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
             continue;
         }
         if (cur_info.trivial_log_err > 1e-2) {
-            fmt::println(COLOR_YELLOW "[PeriodDoubling] warning: large trivial multiplier error ({:.3e}) at solution {}" COLOR_RESET,
-                cur_info.trivial_log_err, k);
+            fmt::println(COLOR_YELLOW "[PeriodDoubling] warning: large trivial multiplier error ({:.3e}) at solution {}" COLOR_RESET, cur_info.trivial_log_err, k);
         }
 
         if (have_prev && cur_info.sigma_pd != prev_info.sigma_pd) {
             const bool already_marked = is_period_doubling_solution(h5_file, (int)(k - 1)) || is_period_doubling_solution(h5_file, (int)k);
-            int tag_idx = (std::abs(prev_info.closest_neg_log_mag) < std::abs(cur_info.closest_neg_log_mag) && (k - 1) > 0)
-                              ? (int)(k - 1)
-                              : (int)k;
+            int tag_idx = (std::abs(prev_info.closest_neg_log_mag) < std::abs(cur_info.closest_neg_log_mag) && (k - 1) > 0) ? (int)(k - 1) : (int)k;
 
             StandardBifurcationBracket br;
             br.index_left = (int)(k - 1);
@@ -1390,10 +1379,7 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
             brackets.push_back(br);
 
             if (!already_marked) {
-                fmt::println("[PeriodDoubling] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f}, mu: {:.6e} -> {:.6e}, #mu<-1: {} -> {})",
-                    k - 1, k, param_prev, param_curr, speed_prev, speed_curr,
-                    prev_info.closest_neg_mu, cur_info.closest_neg_mu,
-                    prev_info.n_neg_real_unstable, cur_info.n_neg_real_unstable);
+                fmt::println("[PeriodDoubling] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f}, mu: {:.6e} -> {:.6e}, #mu<-1: {} -> {})", k - 1, k, param_prev, param_curr, speed_prev, speed_curr, prev_info.closest_neg_mu, cur_info.closest_neg_mu, prev_info.n_neg_real_unstable, cur_info.n_neg_real_unstable);
                 if (tag_stype) {
                     tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::periodDoubling);
                 }
@@ -1415,155 +1401,156 @@ void locate_all_branch_points_inplace_new(const std::string &file)
     detect_all_branch_points_inplace(file, true);
 }
 
-namespace {
-H5::Group open_hopf_target_group(H5::H5File &file, const std::string &branch_group_path)
+namespace
 {
-    if (branch_group_path.empty()) {
-        return file.openGroup("/");
+    H5::Group open_hopf_target_group(H5::H5File &file, const std::string &branch_group_path)
+    {
+        if (branch_group_path.empty()) {
+            return file.openGroup("/");
+        }
+        return file.openGroup(branch_group_path);
     }
-    return file.openGroup(branch_group_path);
-}
 
-std::string format_target_label(const std::string &file, const std::string &branch_group_path)
-{
-    return branch_group_path.empty() ? file : fmt::format("{}:/{}", file, branch_group_path);
-}
+    std::string format_target_label(const std::string &file, const std::string &branch_group_path)
+    {
+        return branch_group_path.empty() ? file : fmt::format("{}:/{}", file, branch_group_path);
+    }
 
-bool prepare_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, std::vector<bool> &compute_target)
-{
-    compute_target.assign(targets.size(), true);
-    for (size_t i = 0; i < targets.size(); i++) {
-        const auto &[file_path, branch_path] = targets[i];
-        H5::H5File file(file_path, H5F_ACC_RDWR);
-        H5::Group root = open_hopf_target_group(file, branch_path);
-        if (!root.nameExists("0/floquet")) {
-            continue;
-        }
-        fmt::println("The Floquet spectra have already been computed for '{}'", format_target_label(file_path, branch_path));
-        fflush(stdin);
-        fmt::print("Recompute Floquet spectra? [y/n] ");
-        fflush(stdout);
-        char answer = 'n';
-        if (scanf(" %c", &answer) != 1) {
-            return false;
-        }
-        if (answer != 'y' && answer != 'Y') {
-            compute_target[i] = false;
-            continue;
-        }
-        const int nsol = get_number_of_solutions(root);
-        for (int j = 0; j < nsol; j++) {
-            const std::string path = fmt::format("{}/floquet", j);
-            if (root.nameExists(path)) {
-                root.unlink(path);
+    bool prepare_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, std::vector<bool> &compute_target)
+    {
+        compute_target.assign(targets.size(), true);
+        for (size_t i = 0; i < targets.size(); i++) {
+            const auto &[file_path, branch_path] = targets[i];
+            H5::H5File file(file_path, H5F_ACC_RDWR);
+            H5::Group root = open_hopf_target_group(file, branch_path);
+            if (!root.nameExists("0/floquet")) {
+                continue;
             }
-        }
-    }
-    return true;
-}
-
-void serialize_floquet_spectrum(H5::Group &root, int solution_index, const TWIST::FloquetSpectrum &spec)
-{
-    H5::Group sol_group = root.openGroup(fmt::format("{}", solution_index));
-    H5::Group fl_group = sol_group.createGroup("floquet");
-    serialize<double, 1>(fl_group, "mu_real", spec.mu_real.data(), { spec.mu_real.size() });
-    serialize<double, 1>(fl_group, "mu_imag", spec.mu_imag.data(), { spec.mu_imag.size() });
-    serialize<int>(fl_group, "n_unstable", spec.n_unstable);
-    serialize<double>(fl_group, "trivial_err", spec.trivial_err);
-    serialize<int, 1>(fl_group, "trivial_idx", spec.trivial_idx, { (hsize_t)2 });
-}
-
-void evaluate_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, bool distributed)
-{
-    using namespace indicators;
-    ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ distributed ? "[postprocessing]    " : "[floquet] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
-    ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
-    MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
-
-    std::optional<OpenBLASThreadContext> openblas_ctx;
-    if (distributed) {
-        openblas_ctx.emplace(1);
-        omp_set_max_active_levels(1);
-    }
-
-    std::vector<bool> compute_target;
-    if (!prepare_floquet_targets(targets, compute_target)) {
-        return;
-    }
-
-    pbar1.set_option(option::MaxProgress{ targets.size() });
-    if (distributed) {
-        pbar2.set_option(option::PrefixText{ "[computing floquet] " });
-    }
-    for (size_t i = 0; i < targets.size(); i++) {
-        const auto &[file_path, branch_path] = targets[i];
-        const std::string label = format_target_label(file_path, branch_path);
-        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", label) });
-        if (!compute_target[i]) {
-            pbars.set_progress<0lu>(i + 1);
-            continue;
-        }
-
-        H5::H5File file(file_path, H5F_ACC_RDWR);
-        H5::Group root = open_hopf_target_group(file, branch_path);
-        const int nsol = get_number_of_solutions(root);
-        pbar2.set_option(option::MaxProgress{ (size_t)std::max(1, nsol) });
-
-        if (!distributed) {
+            fmt::println("The Floquet spectra have already been computed for '{}'", format_target_label(file_path, branch_path));
+            fflush(stdin);
+            fmt::print("Recompute Floquet spectra? [y/n] ");
+            fflush(stdout);
+            char answer = 'n';
+            if (scanf(" %c", &answer) != 1) {
+                return false;
+            }
+            if (answer != 'y' && answer != 'Y') {
+                compute_target[i] = false;
+                continue;
+            }
+            const int nsol = get_number_of_solutions(root);
             for (int j = 0; j < nsol; j++) {
-                pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsol) });
-
-                TWIST::HopfBranchSolver solver;
-                solver.loadFromH5(root, j);
-                TWIST::FloquetSpectrum spec = solver.computeFloquet(12, 24, 1e-10, false);
-
-                serialize_floquet_spectrum(root, j, spec);
-                pbars.set_progress<1lu>((size_t)j + 1);
+                const std::string path = fmt::format("{}/floquet", j);
+                if (root.nameExists(path)) {
+                    root.unlink(path);
+                }
             }
         }
-        else if (nsol > 0) {
-            int count = 0;
-            const int ndigits = std::max(1, (int)std::ceil(std::log10(std::max(2, nsol))));
-            pbars.set_progress<1lu>(0lu);
-            int j = 0;
+        return true;
+    }
+
+    void serialize_floquet_spectrum(H5::Group &root, int solution_index, const TWIST::FloquetSpectrum &spec)
+    {
+        H5::Group sol_group = root.openGroup(fmt::format("{}", solution_index));
+        H5::Group fl_group = sol_group.createGroup("floquet");
+        serialize<double, 1>(fl_group, "mu_real", spec.mu_real.data(), { spec.mu_real.size() });
+        serialize<double, 1>(fl_group, "mu_imag", spec.mu_imag.data(), { spec.mu_imag.size() });
+        serialize<int>(fl_group, "n_unstable", spec.n_unstable);
+        serialize<double>(fl_group, "trivial_err", spec.trivial_err);
+        serialize<int, 1>(fl_group, "trivial_idx", spec.trivial_idx, { (hsize_t)2 });
+    }
+
+    void evaluate_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, bool distributed)
+    {
+        using namespace indicators;
+        ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ distributed ? "[postprocessing]    " : "[floquet] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
+        ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
+        MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
+
+        std::optional<OpenBLASThreadContext> openblas_ctx;
+        if (distributed) {
+            openblas_ctx.emplace(1);
+            omp_set_max_active_levels(1);
+        }
+
+        std::vector<bool> compute_target;
+        if (!prepare_floquet_targets(targets, compute_target)) {
+            return;
+        }
+
+        pbar1.set_option(option::MaxProgress{ targets.size() });
+        if (distributed) {
+            pbar2.set_option(option::PrefixText{ "[computing floquet] " });
+        }
+        for (size_t i = 0; i < targets.size(); i++) {
+            const auto &[file_path, branch_path] = targets[i];
+            const std::string label = format_target_label(file_path, branch_path);
+            pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", label) });
+            if (!compute_target[i]) {
+                pbars.set_progress<0lu>(i + 1);
+                continue;
+            }
+
+            H5::H5File file(file_path, H5F_ACC_RDWR);
+            H5::Group root = open_hopf_target_group(file, branch_path);
+            const int nsol = get_number_of_solutions(root);
+            pbar2.set_option(option::MaxProgress{ (size_t)std::max(1, nsol) });
+
+            if (!distributed) {
+                for (int j = 0; j < nsol; j++) {
+                    pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsol) });
+
+                    TWIST::HopfBranchSolver solver;
+                    solver.loadFromH5(root, j);
+                    TWIST::FloquetSpectrum spec = solver.computeFloquet(12, 24, 1e-10, false);
+
+                    serialize_floquet_spectrum(root, j, spec);
+                    pbars.set_progress<1lu>((size_t)j + 1);
+                }
+            }
+            else if (nsol > 0) {
+                int count = 0;
+                const int ndigits = std::max(1, (int)std::ceil(std::log10(std::max(2, nsol))));
+                pbars.set_progress<1lu>(0lu);
+                int j = 0;
 
 #pragma omp parallel for private(j) schedule(dynamic, 1)
-            for (j = 0; j < nsol; j++) {
-                std::optional<TWIST::HopfBranchSolver> solver;
+                for (j = 0; j < nsol; j++) {
+                    std::optional<TWIST::HopfBranchSolver> solver;
 
 #pragma omp critical
-                {
-                    solver.emplace();
-                    solver->loadFromH5(root, j);
-                }
+                    {
+                        solver.emplace();
+                        solver->loadFromH5(root, j);
+                    }
 
-                TWIST::FloquetSpectrum spec = solver->computeFloquet(12, 24, 1e-10, false);
+                    TWIST::FloquetSpectrum spec = solver->computeFloquet(12, 24, 1e-10, false);
 
 #pragma omp critical
-                {
-                    serialize_floquet_spectrum(root, j, spec);
-                    solver.reset();
+                    {
+                        serialize_floquet_spectrum(root, j, spec);
+                        solver.reset();
 
-                    count += 1;
-                    pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsol, ndigits) });
-                    pbars.set_progress<1lu>((size_t)count);
+                        count += 1;
+                        pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsol, ndigits) });
+                        pbars.set_progress<1lu>((size_t)count);
+                    }
                 }
             }
+            pbars.set_progress<0lu>(i + 1);
         }
-        pbars.set_progress<0lu>(i + 1);
+        puts("");
     }
-    puts("");
-}
 
-std::vector<std::pair<std::string, std::string>> files_to_floquet_targets(const std::vector<std::string> &files)
-{
-    std::vector<std::pair<std::string, std::string>> targets;
-    targets.reserve(files.size());
-    for (const auto &file : files) {
-        targets.emplace_back(file, "");
+    std::vector<std::pair<std::string, std::string>> files_to_floquet_targets(const std::vector<std::string> &files)
+    {
+        std::vector<std::pair<std::string, std::string>> targets;
+        targets.reserve(files.size());
+        for (const auto &file : files) {
+            targets.emplace_back(file, "");
+        }
+        return targets;
     }
-    return targets;
-}
 } // namespace
 
 void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets)
@@ -1595,7 +1582,7 @@ void locate_all_floquet_bifurcations_inplace(const std::string &file, const std:
     if (!root.nameExists("0/floquet")) {
         fmt::println("skipping '{}' because no Floquet data was found\n"
                      "make sure to run `twist postprocess {} -f` before bifurcation detection",
-            label, file);
+        label, file);
         return;
     }
 
@@ -1645,7 +1632,9 @@ void locate_all_floquet_bifurcations_inplace(const std::string &file, const std:
                 double best_dist = 1e30;
                 std::complex<double> best_mu(1.0, 0.0);
                 for (size_t idx = 0; idx < len; idx++) {
-                    if ((int)idx == triv[0] || (int)idx == triv[1]) continue;
+                    if ((int)idx == triv[0] || (int)idx == triv[1]) {
+                        continue;
+                    }
                     const double mag = std::hypot(mr[idx], mi[idx]);
                     const double dist = std::abs(mag - 1.0);
                     if (dist < best_dist) {

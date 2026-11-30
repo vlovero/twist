@@ -276,20 +276,7 @@ namespace TWIST
         }
     }
 
-    void RadauIVPInitializer::initFromODEProfile(
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        size_t node_ode,
-        const diffusion_t &diffusion,
-        double L,
-        const double *p_in,
-        size_t np,
-        size_t Nx_ode,
-        const double *x_ode,
-        const double *y_ode,
-        double tf_ode,
-        const RadauIVPConfig &cfg)
+    void RadauIVPInitializer::initFromODEProfile(func_t func, func_t fjac, pjac_t pjac, size_t node_ode, const diffusion_t &diffusion, double L, const double *p_in, size_t np, size_t Nx_ode, const double *x_ode, const double *y_ode, double tf_ode, const RadauIVPConfig &cfg)
     {
         freeBuffers();
 
@@ -396,20 +383,7 @@ namespace TWIST
         delete[] u_ode;
     }
 
-    void RadauIVPInitializer::initFromDAEProfile(
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        size_t node_dae,
-        const diffusion_t &diffusion,
-        double L,
-        const double *p_in,
-        size_t np,
-        size_t nnodes_init,
-        const double *t_init,
-        const double *y_dae_pts,
-        double c_init,
-        const RadauIVPConfig &cfg)
+    void RadauIVPInitializer::initFromDAEProfile(func_t func, func_t fjac, pjac_t pjac, size_t node_dae, const diffusion_t &diffusion, double L, const double *p_in, size_t np, size_t nnodes_init, const double *t_init, const double *y_dae_pts, double c_init, const RadauIVPConfig &cfg)
     {
         freeBuffers();
 
@@ -551,8 +525,12 @@ namespace TWIST
             double vmax = Y[d];
             for (size_t q = 1; q < npts; q++) {
                 const double val = Y[q * m_node + d];
-                if (val < vmin) vmin = val;
-                if (val > vmax) vmax = val;
+                if (val < vmin) {
+                    vmin = val;
+                }
+                if (val > vmax) {
+                    vmax = val;
+                }
             }
             if ((vmax - vmin) > max_amp) {
                 max_amp = vmax - vmin;
@@ -647,9 +625,7 @@ namespace TWIST
 
         // Compute weighted norm of Y_0 for relative step tolerance
         double y0_norm_w = computeWeightedNorm(m_y0);
-        const double newton_rtol = (dt > 10.0 * m_tf_ode)
-            ? std::min(1e-9, 0.01 * m_cfg.steady_tol)
-            : std::min(1e-8, 0.05 * m_cfg.rtol);
+        const double newton_rtol = (dt > 10.0 * m_tf_ode) ? std::min(1e-9, 0.01 * m_cfg.steady_tol) : std::min(1e-8, 0.05 * m_cfg.rtol);
         const double newton_atol = 1e-12;
 
         if (norm_r <= newton_atol * (1.0 + y0_norm_w)) {
@@ -846,8 +822,7 @@ namespace TWIST
             prev_norm_r = norm_r;
             norm_r = norm_trial;
 
-            if ((norm_r <= newton_atol * (1.0 + y0_norm_w) + newton_rtol * std::max(norm_r0, 1e-30)) &&
-                (damp * step_norm <= newton_atol * (1.0 + y0_norm_w) + 10.0 * newton_rtol * y0_norm_w)) {
+            if ((norm_r <= newton_atol * (1.0 + y0_norm_w) + newton_rtol * std::max(norm_r0, 1e-30)) && (damp * step_norm <= newton_atol * (1.0 + y0_norm_w) + 10.0 * newton_rtol * y0_norm_w)) {
                 m_c = c_curr;
                 m_p[0] = m_c;
                 m_slice.updateMassMatrices(m_c, sps);
@@ -1111,7 +1086,7 @@ namespace TWIST
         const double amp_init = computePhysicalAmplitude(m_y_prev);
         double amp_curr = amp_init;
 
-        for (int step_idx = 0; step_idx < m_cfg.max_steps && t_curr < max_time && !radau_ivp_sigint_received; ) {
+        for (int step_idx = 0; step_idx < m_cfg.max_steps && t_curr < max_time && !radau_ivp_sigint_received;) {
             const bool freeze_c = (res.steps_accepted >= n_startup) && (t_curr >= t_freeze) && (amp_curr >= 0.01 * amp_init);
             if (t_curr + dt > max_time) {
                 dt = max_time - t_curr;
@@ -1266,23 +1241,26 @@ namespace TWIST
                 if (m_cfg.verbose) {
                     double min_h = m_slice.h[0], max_h = m_slice.h[0];
                     for (size_t k = 1; k < m_slice.nSub(); k++) {
-                        if (m_slice.h[k] < min_h) min_h = m_slice.h[k];
-                        if (m_slice.h[k] > max_h) max_h = m_slice.h[k];
+                        if (m_slice.h[k] < min_h) {
+                            min_h = m_slice.h[k];
+                        }
+                        if (m_slice.h[k] > max_h) {
+                            max_h = m_slice.h[k];
+                        }
                     }
                     double min_v = m_y_prev[0], max_v = m_y_prev[0], max_r = 0.0;
                     for (size_t q = 0; q < m_slice.nPoints(); q++) {
                         min_v = std::min(min_v, m_y_prev[q * m_node + 0]);
                         max_v = std::max(max_v, m_y_prev[q * m_node + 0]);
-                        if (m_node > 1) max_r = std::max(max_r, std::abs(m_y_prev[q * m_node + 1]));
+                        if (m_node > 1) {
+                            max_r = std::max(max_r, std::abs(m_y_prev[q * m_node + 1]));
+                        }
                     }
-                    fmt::println("[radau-ivp] step={:4d} t={:10.3f} dt={:.3e} c={:.6f} nx={:3d} h=[{:.2e},{:.2e}] v=[{:.2e},{:.2e}] |r|={:.2e} nit={:2d} err_t={:.2e} err_x={:.2e} |R_sp|={:.3e} |R_t|={:.3e} ({})",
-                        res.steps_accepted, t_curr, dt, m_c, m_slice.nnodes, min_h, max_h, min_v, max_v, max_r, niters, err_t, err_space, res_space, res_time,
-                        m_condenser.isActiveBgs() ? "bgs" : "hw");
+                    fmt::println("[radau-ivp] step={:4d} t={:10.3f} dt={:.3e} c={:.6f} nx={:3d} h=[{:.2e},{:.2e}] v=[{:.2e},{:.2e}] |r|={:.2e} nit={:2d} err_t={:.2e} err_x={:.2e} |R_sp|={:.3e} |R_t|={:.3e} ({})", res.steps_accepted, t_curr, dt, m_c, m_slice.nnodes, min_h, max_h, min_v, max_v, max_r, niters, err_t, err_space, res_space, res_time, m_condenser.isActiveBgs() ? "bgs" : "hw");
                 }
                 else if (elapsed >= 0.05) {
                     last_print = now;
-                    std::string line = fmt::format("[radau-ivp] step={:4d} | t={:9.2f} | dt={:.2e} | c={:.6f} | nx={:3d} | |R_sp|={:.2e}",
-                        res.steps_accepted, t_curr, dt, m_c, m_slice.nnodes, res_space);
+                    std::string line = fmt::format("[radau-ivp] step={:4d} | t={:9.2f} | dt={:.2e} | c={:.6f} | nx={:3d} | |R_sp|={:.2e}", res.steps_accepted, t_curr, dt, m_c, m_slice.nnodes, res_space);
                     if (line.size() + 1 > term_cols) {
                         line.resize(term_cols > 1 ? term_cols - 1 : 0);
                     }
@@ -1311,11 +1289,8 @@ namespace TWIST
 
             // Post-step spatial AMR (refinement and coarsening) with hysteresis and upwind DG transfer
             if (m_cfg.allow_adapt) {
-                const bool needs_refine = (err_space > 1.5 * m_cfg.geps) &&
-                    ((m_slice.nnodes < m_cfg.max_nodes && steps_since_remesh >= 2) ||
-                     (m_slice.nnodes >= m_cfg.max_nodes && err_space > 5.0 * m_cfg.geps && steps_since_remesh >= 5));
-                const bool needs_coarsen = (err_space < 0.05 * m_cfg.geps) &&
-                    (m_slice.nnodes > m_cfg.min_nodes) && (steps_since_remesh >= 5);
+                const bool needs_refine = (err_space > 1.5 * m_cfg.geps) && ((m_slice.nnodes < m_cfg.max_nodes && steps_since_remesh >= 2) || (m_slice.nnodes >= m_cfg.max_nodes && err_space > 5.0 * m_cfg.geps && steps_since_remesh >= 5));
+                const bool needs_coarsen = (err_space < 0.05 * m_cfg.geps) && (m_slice.nnodes > m_cfg.min_nodes) && (steps_since_remesh >= 5);
                 if (needs_refine || needs_coarsen) {
                     const bool adapted = adaptSpatialMesh(err_space, m_mon_F, m_mon_vmax, theta, err_exp, false, false);
                     if (adapted) {
@@ -1412,8 +1387,12 @@ namespace TWIST
             v_rest = m_v_rest;
             for (size_t q = 0; q < npts; q++) {
                 const double val = m_y_prev[q * m + 0];
-                if (val < vmin) vmin = val;
-                if (val > vmax) vmax = val;
+                if (val < vmin) {
+                    vmin = val;
+                }
+                if (val > vmax) {
+                    vmax = val;
+                }
             }
         }
         else {
@@ -1422,8 +1401,12 @@ namespace TWIST
             for (size_t q = 0; q < npts; q++) {
                 const double val = m_y_prev[q * m + 0];
                 const double sl = std::abs(m_err_buf[q * m + 0]);
-                if (val < vmin) vmin = val;
-                if (val > vmax) vmax = val;
+                if (val < vmin) {
+                    vmin = val;
+                }
+                if (val > vmax) {
+                    vmax = val;
+                }
                 if (sl < min_slope) {
                     min_slope = sl;
                     v_rest = val;
@@ -1477,9 +1460,7 @@ namespace TWIST
             return wrap * I_total + I_node[k] + theta * m_slice.h[k] * partial;
         };
 
-        auto eval_balance = [&](double delta) -> double {
-            return 2.0 * (cum_integral(delta + 0.5) - cum_integral(delta)) - I_total;
-        };
+        auto eval_balance = [&](double delta) -> double { return 2.0 * (cum_integral(delta + 0.5) - cum_integral(delta)) - I_total; };
 
         auto score_center = [&](double delta) -> double {
             double score = 0.0;

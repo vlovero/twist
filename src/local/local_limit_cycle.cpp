@@ -574,16 +574,7 @@ namespace TWIST::Local
         }
     }
 
-    void LimitCycleContinuer::denseOutputAt(
-        const double *tau,
-        const ptrdiff_t ntau,
-        const double *Y,
-        const double *yp,
-        const double *t_grid,
-        const double *h_grid,
-        const ptrdiff_t nnodes,
-        const ptrdiff_t nstages,
-        double *out) const
+    void LimitCycleContinuer::denseOutputAt(const double *tau, const ptrdiff_t ntau, const double *Y, const double *yp, const double *t_grid, const double *h_grid, const ptrdiff_t nnodes, const ptrdiff_t nstages, double *out) const
     {
         const double *P_rk = std::get<4>(GL_methods[nstages]);
         double q[16];
@@ -1251,16 +1242,7 @@ namespace TWIST::Local
 
         memset(m_floq_select, 0, (size_t)m_nsys * sizeof(int));
         m_floq_select[pd_idx] = 1;
-        const size_t k_sel = Krylov::periodic_schur_reorder(
-            (size_t)m_nblocks,
-            (size_t)m_nsys,
-            m_floq_M_ptrs,
-            m_floq_Z_ptrs,
-            m_floq_select,
-            m_mu_real,
-            m_mu_imag,
-            m_floq_schur_work
-        );
+        const size_t k_sel = Krylov::periodic_schur_reorder((size_t)m_nblocks, (size_t)m_nsys, m_floq_M_ptrs, m_floq_Z_ptrs, m_floq_select, m_mu_real, m_mu_imag, m_floq_schur_work);
         if (k_sel == 0) {
             return false;
         }
@@ -1325,13 +1307,7 @@ namespace TWIST::Local
         return newtonStepArclength(m_prev, base_pt.tangent, ds_target, tol, max_iter);
     }
 
-    bool LimitCycleContinuer::locateBifurcationByBrent(
-        const LimitCyclePoint &pt_a,
-        const LimitCyclePoint &pt_b,
-        const double ds_step,
-        const int bif_kind,
-        const LocalContinuationConfig &cfg,
-        LimitCyclePoint &out_pt)
+    bool LimitCycleContinuer::locateBifurcationByBrent(const LimitCyclePoint &pt_a, const LimitCyclePoint &pt_b, const double ds_step, const int bif_kind, const LocalContinuationConfig &cfg, LimitCyclePoint &out_pt)
     {
         // bif_kind: 0 = LPC (tangent alpha component == 0), 1 = PD (psi_pd == 0), 2 = NS (psi_ns == 0)
         if (pt_a.nnodes != pt_b.nnodes || pt_a.nnodes != m_nnodes) {
@@ -1747,9 +1723,7 @@ namespace TWIST::Local
         double p_loc[m_np];
         memcpy(p_loc, m_p_ext, (size_t)m_np * sizeof(double));
 
-        auto f_lsoda = [&](double, double *z, double *dz, const void *) {
-            m_sys->evalFunc(z, p_loc, dz);
-        };
+        auto f_lsoda = [&](double, double *z, double *dz, const void *) { m_sys->evalFunc(z, p_loc, dz); };
 
         double max_norms[m_nsys + 1];
         memset(max_norms, 0, sizeof(double) * (size_t)(m_nsys + 1));
@@ -1904,8 +1878,12 @@ namespace TWIST::Local
         for (ptrdiff_t j = 1; j < npts; j++) {
             for (ptrdiff_t r = 0; r < m_nsys; r++) {
                 const double v = m_curr[j * m_nsys + r];
-                if (v < out_pt.y_min[r]) out_pt.y_min[r] = v;
-                if (v > out_pt.y_max[r]) out_pt.y_max[r] = v;
+                if (v < out_pt.y_min[r]) {
+                    out_pt.y_min[r] = v;
+                }
+                if (v > out_pt.y_max[r]) {
+                    out_pt.y_max[r] = v;
+                }
             }
         }
 
@@ -1925,11 +1903,7 @@ namespace TWIST::Local
         }
     }
 
-    void LimitCycleContinuer::continueBranch(
-        const LocalContinuationConfig &cfg,
-        LimitCycleBranch &out_branch,
-        const bool allow_reverse,
-        const bool show_progress)
+    void LimitCycleContinuer::continueBranch(const LocalContinuationConfig &cfg, LimitCycleBranch &out_branch, const bool allow_reverse, const bool show_progress)
     {
         out_branch.clear();
         out_branch.nstages = m_nstages;
@@ -2044,8 +2018,12 @@ namespace TWIST::Local
                         double mx = mn;
                         for (ptrdiff_t j = 1; j < npts; j++) {
                             const double v = m_curr[j * m_nsys + r];
-                            if (v < mn) mn = v;
-                            if (v > mx) mx = v;
+                            if (v < mn) {
+                                mn = v;
+                            }
+                            if (v > mx) {
+                                mx = v;
+                            }
                         }
                         max_span = std::max(max_span, mx - mn);
                         max_scale = std::max(max_scale, std::max(std::abs(mn), std::abs(mx)));
@@ -2061,8 +2039,7 @@ namespace TWIST::Local
                             continue;
                         }
                         if (show_progress) {
-                            fmt::println("\n  " COLOR_GREEN "[LC -> HB]" COLOR_RESET " {} = {: .6e}  (T = {:.4f}, amplitude -> 0)",
-                                m_sys->m_parameter_name, alpha_curr, T_curr);
+                            fmt::println("\n  " COLOR_GREEN "[LC -> HB]" COLOR_RESET " {} = {: .6e}  (T = {:.4f}, amplitude -> 0)", m_sys->m_parameter_name, alpha_curr, T_curr);
                         }
                         break;
                     }
@@ -2085,20 +2062,15 @@ namespace TWIST::Local
 
                 // Detect & locate codim-1 limit-cycle bifurcations cleanly BEFORE adapting mesh (so prev & next share grid)
                 const bool lpc_cross = (prev_pt.tangent[N2 - 1] * next_pt.tangent[N2 - 1] < 0.0);
-                const bool pd_cross = cfg.compute_floquet && (m_prev_psi_pd * m_psi_pd <= 0.0) &&
-                                      (std::abs(m_prev_psi_pd) > 1e-12 || std::abs(m_psi_pd) > 1e-12);
-                const bool ns_cross = cfg.compute_floquet && (m_n_unstable_complex != prev_unst_cx) &&
-                                      (m_prev_psi_ns * m_psi_ns <= 0.0) &&
-                                      (m_psi_ns < 0.99 || m_prev_psi_ns < 0.99);
+                const bool pd_cross = cfg.compute_floquet && (m_prev_psi_pd * m_psi_pd <= 0.0) && (std::abs(m_prev_psi_pd) > 1e-12 || std::abs(m_psi_pd) > 1e-12);
+                const bool ns_cross = cfg.compute_floquet && (m_n_unstable_complex != prev_unst_cx) && (m_prev_psi_ns * m_psi_ns <= 0.0) && (m_psi_ns < 0.99 || m_prev_psi_ns < 0.99);
 
                 auto try_insert_bif = [&](const int bif_kind, const double ds_actual) {
                     LimitCyclePoint bif_pt;
                     if (locateBifurcationByBrent(prev_pt, next_pt, ds_actual, bif_kind, cfg, bif_pt)) {
                         branch_dst.pushBack(bif_pt);
                         if (show_progress) {
-                            fmt::println("\n  " COLOR_GREEN "[{}]" COLOR_RESET " {} = {: .6e}  (T = {:.5f}, triv = {:.2e})",
-                                bif_type_short(bif_pt.stype), m_sys->m_parameter_name,
-                                bif_pt.p[m_pindex], bif_pt.T, bif_pt.trivial_err);
+                            fmt::println("\n  " COLOR_GREEN "[{}]" COLOR_RESET " {} = {: .6e}  (T = {:.5f}, triv = {:.2e})", bif_type_short(bif_pt.stype), m_sys->m_parameter_name, bif_pt.p[m_pindex], bif_pt.T, bif_pt.trivial_err);
                         }
                     }
                 };
@@ -2129,8 +2101,7 @@ namespace TWIST::Local
                     bar->update(alpha_curr, fmt::format(" | {: .6e} | {:4d} | {:.3e} | T={:.3e} | unst={:d} |", alpha_curr, (int)m_nnodes, std::abs(ds), T_curr, m_n_unstable));
                 }
                 else if (show_progress && cfg.verbose) {
-                    fmt::println("  step {:4d}: {}={: .6e}  T={: .6e}  N={:3d}  unst={:d}  triv={:.2e}",
-                        (int)branch_dst.count - 1, m_sys->m_parameter_name, alpha_curr, T_curr, (int)m_nnodes, m_n_unstable, m_trivial_err);
+                    fmt::println("  step {:4d}: {}={: .6e}  T={: .6e}  N={:3d}  unst={:d}  triv={:.2e}", (int)branch_dst.count - 1, m_sys->m_parameter_name, alpha_curr, T_curr, (int)m_nnodes, m_n_unstable, m_trivial_err);
                 }
 
                 // Check bounds

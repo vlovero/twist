@@ -80,10 +80,7 @@ extern "C" void *_ReturnAddress(void);
 #ifdef __cplusplus
 extern "C" void *__cdecl _alloca(size_t);
 #endif
-__declspec(naked) static void *_ReturnAddress(void)
-{
-    __asm mov eax, [ebp + 4] __asm ret
-}
+__declspec(naked) static void *_ReturnAddress(void){ __asm mov eax, [ebp + 4] __asm ret }
 #define _ReturnAddress() (_alloca(1), _ReturnAddress())
 #endif
 #else
@@ -145,12 +142,15 @@ static local_object *local_search(HMODULE hModule)
 {
     local_object *pobject;
 
-    if (hModule == NULL)
+    if (hModule == NULL) {
         return NULL;
+    }
 
-    for (pobject = &first_object; pobject; pobject = pobject->next)
-        if (pobject->hModule == hModule)
+    for (pobject = &first_object; pobject; pobject = pobject->next) {
+        if (pobject->hModule == hModule) {
             return pobject;
+        }
+    }
 
     return NULL;
 }
@@ -160,22 +160,25 @@ static BOOL local_add(HMODULE hModule)
     local_object *pobject;
     local_object *nobject;
 
-    if (hModule == NULL)
+    if (hModule == NULL) {
         return TRUE;
+    }
 
     pobject = local_search(hModule);
 
     /* Do not add object again if it's already on the list */
-    if (pobject != NULL)
+    if (pobject != NULL) {
         return TRUE;
+    }
 
     for (pobject = &first_object; pobject->next; pobject = pobject->next)
         ;
 
     nobject = (local_object *)MyAlloc(sizeof(local_object));
 
-    if (!nobject)
+    if (!nobject) {
         return FALSE;
+    }
 
     pobject->next = nobject;
     nobject->next = NULL;
@@ -189,18 +192,22 @@ static void local_rem(HMODULE hModule)
 {
     local_object *pobject;
 
-    if (hModule == NULL)
+    if (hModule == NULL) {
         return;
+    }
 
     pobject = local_search(hModule);
 
-    if (pobject == NULL)
+    if (pobject == NULL) {
         return;
+    }
 
-    if (pobject->next)
+    if (pobject->next) {
         pobject->next->previous = pobject->previous;
-    if (pobject->previous)
+    }
+    if (pobject->previous) {
         pobject->previous->next = pobject->next;
+    }
 
     MyFree(pobject);
 }
@@ -223,8 +230,9 @@ static void save_err_str(const char *str, DWORD dwMessageId)
      */
     pos = 0;
     error_buffer[pos++] = '"';
-    for (i = 0; i < sizeof(error_buffer) - 5 && str[i] != '\0'; i++)
+    for (i = 0; i < sizeof(error_buffer) - 5 && str[i] != '\0'; i++) {
         error_buffer[pos++] = str[i];
+    }
     error_buffer[pos++] = '"';
     error_buffer[pos++] = ':';
     error_buffer[pos++] = ' ';
@@ -234,13 +242,15 @@ static void save_err_str(const char *str, DWORD dwMessageId)
 
     /* When FormatMessageA() fails it returns zero and does not touch buffer
      * so add trailing null byte */
-    if (ret == 0)
+    if (ret == 0) {
         error_buffer[pos] = '\0';
+    }
 
     if (pos > 1) {
         /* POSIX says the string must not have trailing <newline> */
-        if (error_buffer[pos - 2] == '\r' && error_buffer[pos - 1] == '\n')
+        if (error_buffer[pos - 2] == '\r' && error_buffer[pos - 1] == '\n') {
             error_buffer[pos - 2] = '\0';
+        }
     }
 
     error_occurred = TRUE;
@@ -274,17 +284,21 @@ static UINT MySetErrorMode(UINT uMode)
 
     if (!failed && SetThreadErrorModePtr == NULL) {
         kernel32 = GetModuleHandleA("Kernel32.dll");
-        if (kernel32 != NULL)
+        if (kernel32 != NULL) {
             SetThreadErrorModePtr = (BOOL(WINAPI *)(DWORD, DWORD *))(void (*)(void))GetProcAddress(kernel32, "SetThreadErrorMode");
-        if (SetThreadErrorModePtr == NULL)
+        }
+        if (SetThreadErrorModePtr == NULL) {
             failed = TRUE;
+        }
     }
 
     if (!failed) {
-        if (!SetThreadErrorModePtr(uMode, &oldMode))
+        if (!SetThreadErrorModePtr(uMode, &oldMode)) {
             return 0;
-        else
+        }
+        else {
             return oldMode;
+        }
     }
     else {
         return SetErrorMode(uMode);
@@ -302,24 +316,28 @@ static HMODULE MyGetModuleHandleFromAddress(const void *addr)
 
     if (!failed && GetModuleHandleExAPtr == NULL) {
         kernel32 = GetModuleHandleA("Kernel32.dll");
-        if (kernel32 != NULL)
+        if (kernel32 != NULL) {
             GetModuleHandleExAPtr = (BOOL(WINAPI *)(DWORD, LPCSTR, HMODULE *))(void (*)(void))GetProcAddress(kernel32, "GetModuleHandleExA");
-        if (GetModuleHandleExAPtr == NULL)
+        }
+        if (GetModuleHandleExAPtr == NULL) {
             failed = TRUE;
+        }
     }
 
     if (!failed) {
         /* If GetModuleHandleExA is available use it with GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */
-        if (!GetModuleHandleExAPtr(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &hModule))
+        if (!GetModuleHandleExAPtr(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &hModule)) {
             return NULL;
+        }
     }
     else {
         /* To get HMODULE from address use undocumented hack from https://stackoverflow.com/a/2396380
          * The HMODULE of a DLL is the same value as the module's base address.
          */
         sLen = VirtualQuery(addr, &info, sizeof(info));
-        if (sLen != sizeof(info))
+        if (sLen != sizeof(info)) {
             return NULL;
+        }
         hModule = (HMODULE)info.AllocationBase;
     }
 
@@ -335,14 +353,16 @@ static BOOL MyEnumProcessModules(HANDLE hProcess, HMODULE *lphModule, DWORD cb, 
     HMODULE kernel32;
     HMODULE psapi;
 
-    if (failed)
+    if (failed) {
         return FALSE;
+    }
 
     if (EnumProcessModulesPtr == NULL) {
         /* Windows 7 and newer versions have K32EnumProcessModules in Kernel32.dll which is always pre-loaded */
         kernel32 = GetModuleHandleA("Kernel32.dll");
-        if (kernel32 != NULL)
+        if (kernel32 != NULL) {
             EnumProcessModulesPtr = (BOOL(WINAPI *)(HANDLE, HMODULE *, DWORD, LPDWORD))(void (*)(void))GetProcAddress(kernel32, "K32EnumProcessModules");
+        }
 
         /* Windows Vista and older version have EnumProcessModules in Psapi.dll which needs to be loaded */
         if (EnumProcessModulesPtr == NULL) {
@@ -352,8 +372,9 @@ static BOOL MyEnumProcessModules(HANDLE hProcess, HMODULE *lphModule, DWORD cb, 
             MySetErrorMode(uMode);
             if (psapi != NULL) {
                 EnumProcessModulesPtr = (BOOL(WINAPI *)(HANDLE, HMODULE *, DWORD, LPDWORD))(void (*)(void))GetProcAddress(psapi, "EnumProcessModules");
-                if (EnumProcessModulesPtr == NULL)
+                if (EnumProcessModulesPtr == NULL) {
                     FreeLibrary(psapi);
+                }
             }
         }
 
@@ -390,8 +411,9 @@ void *dlopen(const char *file, int mode)
          */
         hModule = GetModuleHandleA(NULL);
 
-        if (!hModule)
+        if (!hModule) {
             save_err_str("(null)", GetLastError());
+        }
     }
     else {
         HANDLE hCurrentProc;
@@ -400,8 +422,9 @@ void *dlopen(const char *file, int mode)
         size_t i, len;
 
         for (len = 0;; len++) {
-            if (file[len] == '\0')
+            if (file[len] == '\0') {
                 break;
+            }
         }
 
         if (len >= sizeof(lpFileName)) {
@@ -411,17 +434,20 @@ void *dlopen(const char *file, int mode)
         else {
             /* MSDN says backslashes *must* be used instead of forward slashes. */
             for (i = 0; i < len; i++) {
-                if (file[i] == '/')
+                if (file[i] == '/') {
                     lpFileName[i] = '\\';
-                else
+                }
+                else {
                     lpFileName[i] = file[i];
+                }
             }
             lpFileName[len] = '\0';
 
             hCurrentProc = GetCurrentProcess();
 
-            if (MyEnumProcessModules(hCurrentProc, NULL, 0, &dwProcModsBefore) == 0)
+            if (MyEnumProcessModules(hCurrentProc, NULL, 0, &dwProcModsBefore) == 0) {
                 dwProcModsBefore = 0;
+            }
 
             /* POSIX says the search path is implementation-defined.
              * LOAD_WITH_ALTERED_SEARCH_PATH is used to make it behave more closely
@@ -434,8 +460,9 @@ void *dlopen(const char *file, int mode)
                 save_err_str(lpFileName, GetLastError());
             }
             else {
-                if (MyEnumProcessModules(hCurrentProc, NULL, 0, &dwProcModsAfter) == 0)
+                if (MyEnumProcessModules(hCurrentProc, NULL, 0, &dwProcModsAfter) == 0) {
                     dwProcModsAfter = 0;
+                }
 
                 /* If the object was loaded with RTLD_LOCAL, add it to list of local
                  * objects, so that its symbols cannot be retrieved even if the handle for
@@ -475,18 +502,21 @@ int dlclose(void *handle)
     error_occurred = FALSE;
 
     /* dlopen(NULL, ...) does not call LoadLibrary(), so do not call FreeLibrary(). */
-    if (hModule == GetModuleHandleA(NULL))
+    if (hModule == GetModuleHandleA(NULL)) {
         return 0;
+    }
 
     ret = FreeLibrary(hModule);
 
     /* If the object was loaded with RTLD_LOCAL, remove it from list of local
      * objects.
      */
-    if (ret)
+    if (ret) {
         local_rem(hModule);
-    else
+    }
+    else {
         save_err_ptr_str(handle, GetLastError());
+    }
 
     /* dlclose's return value in inverted in relation to FreeLibrary's. */
     ret = !ret;
@@ -538,8 +568,9 @@ dlsym(void *handle, const char *name)
     if (handle != RTLD_NEXT) {
         symbol = GetProcAddress((HMODULE)handle, name);
 
-        if (symbol != NULL)
+        if (symbol != NULL) {
             goto end;
+        }
     }
 
     /* If the handle for the original program file is passed, also search
@@ -566,12 +597,14 @@ dlsym(void *handle, const char *name)
                     for (i = 0; i < dwSize / sizeof(HMODULE); i++) {
                         if (handle == RTLD_NEXT && hCaller) {
                             /* Next modules can be used for RTLD_NEXT */
-                            if (hCaller == modules[i])
+                            if (hCaller == modules[i]) {
                                 hCaller = NULL;
+                            }
                             continue;
                         }
-                        if (local_search(modules[i]))
+                        if (local_search(modules[i])) {
                             continue;
+                        }
                         symbol = GetProcAddress(modules[i], name);
                         if (symbol != NULL) {
                             MyFree(modules);
@@ -590,8 +623,9 @@ dlsym(void *handle, const char *name)
 
 end:
     if (symbol == NULL) {
-        if (!dwMessageId)
+        if (!dwMessageId) {
             dwMessageId = ERROR_PROC_NOT_FOUND;
+        }
         save_err_str(name, dwMessageId);
     }
 
@@ -602,8 +636,9 @@ DLFCN_EXPORT
 char *dlerror(void)
 {
     /* If this is the second consecutive call to dlerror, return NULL */
-    if (!error_occurred)
+    if (!error_occurred) {
         return NULL;
+    }
 
     /* POSIX says that invoking dlerror( ) a second time, immediately following
      * a prior invocation, shall result in NULL being returned.
@@ -625,27 +660,33 @@ static BOOL get_image_section(HMODULE module, int index, void **ptr, DWORD *size
 
     dosHeader = (IMAGE_DOS_HEADER *)module;
 
-    if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+    if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE) {
         return FALSE;
+    }
 
     ntHeaders = (IMAGE_NT_HEADERS *)((BYTE *)dosHeader + dosHeader->e_lfanew);
 
-    if (ntHeaders->Signature != IMAGE_NT_SIGNATURE)
+    if (ntHeaders->Signature != IMAGE_NT_SIGNATURE) {
         return FALSE;
+    }
 
     optionalHeader = &ntHeaders->OptionalHeader;
 
-    if (optionalHeader->Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
+    if (optionalHeader->Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC) {
         return FALSE;
+    }
 
-    if (index < 0 || index >= IMAGE_NUMBEROF_DIRECTORY_ENTRIES || (DWORD)index >= optionalHeader->NumberOfRvaAndSizes)
+    if (index < 0 || index >= IMAGE_NUMBEROF_DIRECTORY_ENTRIES || (DWORD)index >= optionalHeader->NumberOfRvaAndSizes) {
         return FALSE;
+    }
 
-    if (optionalHeader->DataDirectory[index].Size == 0 || optionalHeader->DataDirectory[index].VirtualAddress == 0)
+    if (optionalHeader->DataDirectory[index].Size == 0 || optionalHeader->DataDirectory[index].VirtualAddress == 0) {
         return FALSE;
+    }
 
-    if (size != NULL)
+    if (size != NULL) {
         *size = optionalHeader->DataDirectory[index].Size;
+    }
 
     *ptr = (void *)((BYTE *)module + optionalHeader->DataDirectory[index].VirtualAddress);
 
@@ -664,21 +705,24 @@ static const char *get_export_symbol_name(HMODULE module, IMAGE_EXPORT_DIRECTORY
     USHORT *functionNameOrdinalsIndexes = (USHORT *)(base + (DWORD)ied->AddressOfNameOrdinals);
 
     for (i = 0; i < ied->NumberOfFunctions; i++) {
-        if ((void *)(base + functionAddressesOffsets[i]) > addr || candidateAddr >= (void *)(base + functionAddressesOffsets[i]))
+        if ((void *)(base + functionAddressesOffsets[i]) > addr || candidateAddr >= (void *)(base + functionAddressesOffsets[i])) {
             continue;
+        }
 
         candidateAddr = (void *)(base + functionAddressesOffsets[i]);
         candidateIndex = i;
     }
 
-    if (candidateIndex == -1)
+    if (candidateIndex == -1) {
         return NULL;
+    }
 
     *func_address = candidateAddr;
 
     for (i = 0; i < ied->NumberOfNames; i++) {
-        if (functionNameOrdinalsIndexes[i] == candidateIndex)
+        if (functionNameOrdinalsIndexes[i] == candidateIndex) {
             return (const char *)(base + functionNamesOffsets[i]);
+        }
     }
 
     return NULL;
@@ -689,14 +733,16 @@ static BOOL is_valid_address(const void *addr)
     MEMORY_BASIC_INFORMATION info;
     size_t result;
 
-    if (addr == NULL)
+    if (addr == NULL) {
         return FALSE;
+    }
 
     /* check valid pointer */
     result = VirtualQuery(addr, &info, sizeof(info));
 
-    if (result != sizeof(info) || info.AllocationBase == NULL || info.State == MEM_FREE || info.State == MEM_RESERVE || info.Protect == 0 || info.Protect == PAGE_NOACCESS)
+    if (result != sizeof(info) || info.AllocationBase == NULL || info.State == MEM_FREE || info.State == MEM_RESERVE || info.Protect == 0 || info.Protect == PAGE_NOACCESS) {
         return FALSE;
+    }
 
     return TRUE;
 }
@@ -804,8 +850,9 @@ static void *get_address_from_import_address_table(void *iat, DWORD iat_size, co
     return NULL;
 #endif
 
-    if (!is_valid_address(ptr) || ptr < (BYTE *)iat || ptr > (BYTE *)iat + iat_size)
+    if (!is_valid_address(ptr) || ptr < (BYTE *)iat || ptr > (BYTE *)iat + iat_size) {
         return NULL;
+    }
 
     return *(void **)ptr;
 }
@@ -823,22 +870,26 @@ static BOOL fill_info(const void *addr, Dl_info *info)
     /* Get module of the specified address */
     hModule = MyGetModuleHandleFromAddress(addr);
 
-    if (hModule == NULL)
+    if (hModule == NULL) {
         return FALSE;
+    }
 
     dwSize = GetModuleFileNameA(hModule, module_filename, sizeof(module_filename));
 
-    if (dwSize == 0 || dwSize == sizeof(module_filename))
+    if (dwSize == 0 || dwSize == sizeof(module_filename)) {
         return FALSE;
+    }
 
     info->dli_fname = module_filename;
     info->dli_fbase = (void *)hModule;
 
     /* Find function name and function address in module's export table */
-    if (get_image_section(hModule, IMAGE_DIRECTORY_ENTRY_EXPORT, (void **)&ied, NULL))
+    if (get_image_section(hModule, IMAGE_DIRECTORY_ENTRY_EXPORT, (void **)&ied, NULL)) {
         info->dli_sname = get_export_symbol_name(hModule, ied, addr, &funcAddress);
-    else
+    }
+    else {
         info->dli_sname = NULL;
+    }
 
     info->dli_saddr = info->dli_sname == NULL ? NULL : funcAddress != NULL ? funcAddress : (void *)addr;
 
@@ -848,11 +899,13 @@ static BOOL fill_info(const void *addr, Dl_info *info)
 DLFCN_EXPORT
 int dladdr(const void *addr, Dl_info *info)
 {
-    if (info == NULL)
+    if (info == NULL) {
         return 0;
+    }
 
-    if (!is_valid_address(addr))
+    if (!is_valid_address(addr)) {
         return 0;
+    }
 
     if (is_import_thunk(addr)) {
         void *iat;
@@ -862,8 +915,9 @@ int dladdr(const void *addr, Dl_info *info)
         /* Get module of the import thunk address */
         hModule = MyGetModuleHandleFromAddress(addr);
 
-        if (hModule == NULL)
+        if (hModule == NULL) {
             return 0;
+        }
 
         if (!get_image_section(hModule, IMAGE_DIRECTORY_ENTRY_IAT, &iat, &iatSize)) {
             /* Fallback for cases where the iat is not defined,
@@ -871,11 +925,13 @@ int dladdr(const void *addr, Dl_info *info)
             IMAGE_IMPORT_DESCRIPTOR *iid;
             DWORD iidSize;
 
-            if (!get_image_section(hModule, IMAGE_DIRECTORY_ENTRY_IMPORT, (void **)&iid, &iidSize))
+            if (!get_image_section(hModule, IMAGE_DIRECTORY_ENTRY_IMPORT, (void **)&iid, &iidSize)) {
                 return 0;
+            }
 
-            if (iid == NULL || iid->Characteristics == 0 || iid->FirstThunk == 0)
+            if (iid == NULL || iid->Characteristics == 0 || iid->FirstThunk == 0) {
                 return 0;
+            }
 
             iat = (void *)((BYTE *)hModule + (DWORD)iid->FirstThunk);
             /* We assume that in this case iid and iat's are in linear order */
@@ -884,12 +940,14 @@ int dladdr(const void *addr, Dl_info *info)
 
         addr = get_address_from_import_address_table(iat, iatSize, addr);
 
-        if (!is_valid_address(addr))
+        if (!is_valid_address(addr)) {
             return 0;
+        }
     }
 
-    if (!fill_info(addr, info))
+    if (!fill_info(addr, info)) {
         return 0;
+    }
 
     return 1;
 }

@@ -1,10 +1,10 @@
 #include "benchmark/benchmark.h"
-#include "linalg.h"
-#include <vector>
-#include <random>
-#include <algorithm>
 #include "fmt/core.h"
+#include "linalg.h"
 #include "omp.h"
+#include <algorithm>
+#include <random>
+#include <vector>
 
 extern "C" void dggev3_(const char *jobvl, const char *jobvr, const int *n, double *a, const int *lda, double *b, const int *ldb, double *alphar, double *alphai, double *beta, double *vl, const int *ldvl, double *vr, const int *ldvr, double *work, const int *lwork, int *info);
 extern "C" void dggev_(const char *jobvl, const char *jobvr, const int *n, double *a, const int *lda, double *b, const int *ldb, double *alphar, double *alphai, double *beta, double *vl, const int *ldvl, double *vr, const int *ldvr, double *work, const int *lwork, int *info);

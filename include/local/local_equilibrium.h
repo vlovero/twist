@@ -14,21 +14,21 @@ namespace TWIST::Local
         int m_pindex = 0;
         int m_pmask[1] = { 0 };
 
-        double *m_curr = nullptr;    // m_nsys + 1: [y, alpha]
-        double *m_prev = nullptr;    // m_nsys + 1
-        double *m_trial = nullptr;   // m_nsys + 1
-        double *m_tangent = nullptr; // m_nsys + 1
-        double *m_tang_old = nullptr;// m_nsys + 1
-        double *m_p = nullptr;       // m_np
-        double *m_wr = nullptr;      // m_nsys
-        double *m_wi = nullptr;      // m_nsys
-        double *m_vl = nullptr;      // m_nsys * m_nsys
-        double *m_vr = nullptr;      // m_nsys * m_nsys
-        double *m_work = nullptr;    // flat workspace for Newton, dgeev, dgesdd, refine, lyap
+        double *m_curr = nullptr;     // m_nsys + 1: [y, alpha]
+        double *m_prev = nullptr;     // m_nsys + 1
+        double *m_trial = nullptr;    // m_nsys + 1
+        double *m_tangent = nullptr;  // m_nsys + 1
+        double *m_tang_old = nullptr; // m_nsys + 1
+        double *m_p = nullptr;        // m_np
+        double *m_wr = nullptr;       // m_nsys
+        double *m_wi = nullptr;       // m_nsys
+        double *m_vl = nullptr;       // m_nsys * m_nsys
+        double *m_vr = nullptr;       // m_nsys * m_nsys
+        double *m_work = nullptr;     // flat workspace for Newton, dgeev, dgesdd, refine, lyap
         ptrdiff_t m_work_size = 0;
         ptrdiff_t m_dgeev_lwork = 0;
         ptrdiff_t m_dgesdd_lwork = 0;
-        int *m_ipiv = nullptr;       // 8 * (3 * m_nsys + 2)
+        int *m_ipiv = nullptr; // 8 * (3 * m_nsys + 2)
         int m_det_sign = 1;
 
         EquilibriumContinuer() = default;
@@ -63,25 +63,10 @@ namespace TWIST::Local
         void exportPoint(EquilibriumPoint &out_pt, const LocalBifType stype = LocalBifType::regular) const;
 
         // High-level branch continuation driver
-        void continueDirection(
-            const EquilibriumPoint &start_pt,
-            const double ds_init,
-            const LocalContinuationConfig &cfg,
-            EquilibriumBranch &out_branch,
-            const bool show_progress = true
-        );
+        void continueDirection(const EquilibriumPoint &start_pt, const double ds_init, const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress = true);
 
-        void run(
-            const EquilibriumPoint &start_pt,
-            const LocalContinuationConfig &cfg,
-            EquilibriumBranch &out_branch,
-            const bool show_progress = true
-        );
+        void run(const EquilibriumPoint &start_pt, const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress = true);
 
-        void runFromStart(
-            const LocalContinuationConfig &cfg,
-            EquilibriumBranch &out_branch,
-            const bool show_progress = true
-        );
+        void runFromStart(const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress = true);
     };
 } // namespace TWIST::Local

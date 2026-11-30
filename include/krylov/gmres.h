@@ -56,17 +56,17 @@ namespace Krylov
 
         const size_t m = (size_t)restart;
         const size_t ldh = m + 1;
-        double *V = work;                      // (m + 1) * n
-        double *Z = V + (m + 1) * n;           // m * n
-        double *H = Z + m * n;                 // (m + 1) * m
-        double *cs = H + (m + 1) * m;          // m
-        double *sn = cs + m;                   // m
-        double *g = sn + m;                    // m + 1
-        double *y = g + (m + 1);               // m
-        double *h_corr = y + m;                // m
-        double *r = h_corr + m;                // n
-        double *w = r + n;                     // n
-        double *w_w = w + n;                   // n
+        double *V = work;             // (m + 1) * n
+        double *Z = V + (m + 1) * n;  // m * n
+        double *H = Z + m * n;        // (m + 1) * m
+        double *cs = H + (m + 1) * m; // m
+        double *sn = cs + m;          // m
+        double *g = sn + m;           // m + 1
+        double *y = g + (m + 1);      // m
+        double *h_corr = y + m;       // m
+        double *r = h_corr + m;       // n
+        double *w = r + n;            // n
+        double *w_w = w + n;          // n
 
         auto w_dot = [n, weights](const RP(double) u, const RP(double) v) -> double {
             double acc = 0.0;
@@ -101,8 +101,12 @@ namespace Krylov
         }
         else {
             if (detail::invoke_with_tol(A, x, w, n, -1.0) != 0) {
-                if (niters) *niters = 0;
-                if (own_work) free(work);
+                if (niters) {
+                    *niters = 0;
+                }
+                if (own_work) {
+                    free(work);
+                }
                 return -3;
             }
             for (size_t i = 0; i < n; i++) {
@@ -118,8 +122,12 @@ namespace Krylov
         }
 
         if (beta <= atol || beta <= target_tol) {
-            if (niters) *niters = 0;
-            if (own_work) free(work);
+            if (niters) {
+                *niters = 0;
+            }
+            if (own_work) {
+                free(work);
+            }
             return 0;
         }
 
@@ -143,13 +151,21 @@ namespace Krylov
                 memset(hj, 0, ldh * sizeof(double));
 
                 if (detail::invoke_with_tol(M, vj, zj, n, -1.0) != 0) {
-                    if (niters) *niters = total_iters;
-                    if (own_work) free(work);
+                    if (niters) {
+                        *niters = total_iters;
+                    }
+                    if (own_work) {
+                        free(work);
+                    }
                     return -2;
                 }
                 if (detail::invoke_with_tol(A, zj, w, n, -1.0) != 0) {
-                    if (niters) *niters = total_iters;
-                    if (own_work) free(work);
+                    if (niters) {
+                        *niters = total_iters;
+                    }
+                    if (own_work) {
+                        free(work);
+                    }
                     return -3;
                 }
 
@@ -250,8 +266,12 @@ namespace Krylov
 
             // Recompute true residual
             if (detail::invoke_with_tol(A, x, w, n, -1.0) != 0) {
-                if (niters) *niters = total_iters;
-                if (own_work) free(work);
+                if (niters) {
+                    *niters = total_iters;
+                }
+                if (own_work) {
+                    free(work);
+                }
                 return -3;
             }
             for (size_t q = 0; q < n; q++) {
@@ -286,20 +306,32 @@ namespace Krylov
 
     inline KrylovMethod parseKrylovMethod(const char *name)
     {
-        if (!name) return KrylovMethod::GMRES;
-        if (strcmp(name, "fgmres") == 0 || strcmp(name, "FGMRES") == 0) return KrylovMethod::FGMRES;
-        if (strcmp(name, "lgmres") == 0 || strcmp(name, "LGMRES") == 0) return KrylovMethod::LGMRES;
-        if (strcmp(name, "gcrodr") == 0 || strcmp(name, "GCRODR") == 0 || strcmp(name, "fgcrodr") == 0) return KrylovMethod::GCRODR;
+        if (!name) {
+            return KrylovMethod::GMRES;
+        }
+        if (strcmp(name, "fgmres") == 0 || strcmp(name, "FGMRES") == 0) {
+            return KrylovMethod::FGMRES;
+        }
+        if (strcmp(name, "lgmres") == 0 || strcmp(name, "LGMRES") == 0) {
+            return KrylovMethod::LGMRES;
+        }
+        if (strcmp(name, "gcrodr") == 0 || strcmp(name, "GCRODR") == 0 || strcmp(name, "fgcrodr") == 0) {
+            return KrylovMethod::GCRODR;
+        }
         return KrylovMethod::GMRES;
     }
 
     inline const char *krylovMethodName(KrylovMethod m)
     {
         switch (m) {
-        case KrylovMethod::GMRES: return "gmres";
-        case KrylovMethod::FGMRES: return "fgmres";
-        case KrylovMethod::LGMRES: return "lgmres";
-        case KrylovMethod::GCRODR: return "gcrodr";
+        case KrylovMethod::GMRES:
+            return "gmres";
+        case KrylovMethod::FGMRES:
+            return "fgmres";
+        case KrylovMethod::LGMRES:
+            return "lgmres";
+        case KrylovMethod::GCRODR:
+            return "gcrodr";
         }
         return "gmres";
     }
@@ -311,11 +343,14 @@ namespace Krylov
         size_t cap_n = 0;
         size_t cap_k = 0;
         bool has_c_valid = false;
-        double *U = nullptr; // cap_n * cap_k
-        double *C = nullptr; // cap_n * cap_k
+        double *U = nullptr;   // cap_n * cap_k
+        double *C = nullptr;   // cap_n * cap_k
         double *tmp = nullptr; // cap_n * cap_k (for subspace rotation)
 
-        ~GmresRecycleState() { freeBuffers(); }
+        ~GmresRecycleState()
+        {
+            freeBuffers();
+        }
 
         void clear()
         {
@@ -361,9 +396,18 @@ namespace Krylov
 
         void freeBuffers()
         {
-            if (U) { free(U); U = nullptr; }
-            if (C) { free(C); C = nullptr; }
-            if (tmp) { free(tmp); tmp = nullptr; }
+            if (U) {
+                free(U);
+                U = nullptr;
+            }
+            if (C) {
+                free(C);
+                C = nullptr;
+            }
+            if (tmp) {
+                free(tmp);
+                tmp = nullptr;
+            }
             n = 0;
             k = 0;
             cap_n = 0;
@@ -383,10 +427,7 @@ namespace Krylov
     // Flexible GMRES with optional inexact Krylov relaxation (FGMRES), LGMRES error augmentation,
     // and FGCRO-DR harmonic Ritz subspace recycling (Parks et al. / Carvalho et al.).
     template <typename A_Op_t, typename M_Op_t>
-    int fgmres(A_Op_t &A, M_Op_t &M, size_t n, RP(double) x, const RP(double) b, const double *weights,
-               RP(double) work, int restart, int maxiter, double rtol, double atol, int *niters,
-               KrylovMethod method, GmresRecycleState *rec, int k_rec, bool recompute_rec_c,
-               double base_local_rtol, bool verbose = false, bool verify_residual = true)
+    int fgmres(A_Op_t &A, M_Op_t &M, size_t n, RP(double) x, const RP(double) b, const double *weights, RP(double) work, int restart, int maxiter, double rtol, double atol, int *niters, KrylovMethod method, GmresRecycleState *rec, int k_rec, bool recompute_rec_c, double base_local_rtol, bool verbose = false, bool verify_residual = true)
     {
         if (method == KrylovMethod::GMRES) {
             return gmres(A, M, n, x, b, weights, work, restart, maxiter, rtol, atol, niters, verbose, verify_residual);
@@ -405,19 +446,19 @@ namespace Krylov
 
         const size_t m = (size_t)restart;
         const size_t ldh = m + 1;
-        double *V = work;                      // (m + 1) * n
-        double *Z = V + (m + 1) * n;           // m * n
-        double *H = Z + m * n;                 // (m + 1) * m
-        double *H_orig = H + (m + 1) * m;      // (m + 1) * m
-        double *cs = H_orig + (m + 1) * m;     // m
-        double *sn = cs + m;                   // m
-        double *g = sn + m;                    // m + 1
-        double *y = g + (m + 1);               // m
-        double *h_corr = y + m;                // m
-        double *r = h_corr + m;                // n
-        double *w = r + n;                     // n
-        double *w_w = w + n;                   // n
-        double *dx_acc = w_w + n;              // n (LGMRES cycle update)
+        double *V = work;                  // (m + 1) * n
+        double *Z = V + (m + 1) * n;       // m * n
+        double *H = Z + m * n;             // (m + 1) * m
+        double *H_orig = H + (m + 1) * m;  // (m + 1) * m
+        double *cs = H_orig + (m + 1) * m; // m
+        double *sn = cs + m;               // m
+        double *g = sn + m;                // m + 1
+        double *y = g + (m + 1);           // m
+        double *h_corr = y + m;            // m
+        double *r = h_corr + m;            // n
+        double *w = r + n;                 // n
+        double *w_w = w + n;               // n
+        double *dx_acc = w_w + n;          // n (LGMRES cycle update)
         double *small_buf = dx_acc + n;
 
         auto w_dot = [n, weights](const RP(double) u, const RP(double) v) -> double {
@@ -460,8 +501,12 @@ namespace Krylov
         }
         else {
             if (detail::invoke_with_tol(A, x, w, n, base_local_rtol) != 0) {
-                if (niters) *niters = 0;
-                if (own_work) free(work);
+                if (niters) {
+                    *niters = 0;
+                }
+                if (own_work) {
+                    free(work);
+                }
                 return -3;
             }
             for (size_t i = 0; i < n; i++) {
@@ -474,8 +519,12 @@ namespace Krylov
         const double target_tol = std::max(atol, rtol * beta0);
 
         if (beta <= atol || beta <= target_tol) {
-            if (niters) *niters = 0;
-            if (own_work) free(work);
+            if (niters) {
+                *niters = 0;
+            }
+            if (own_work) {
+                free(work);
+            }
             return 0;
         }
 
@@ -535,8 +584,12 @@ namespace Krylov
                 dgemv("N", (int)n, (int)kc, -1.0, rec->C, (int)ld_rec, alpha_u, 1, 1.0, r, 1);
                 beta = w_norm(r);
                 if (beta <= atol || beta <= target_tol) {
-                    if (niters) *niters = 0;
-                    if (own_work) free(work);
+                    if (niters) {
+                        *niters = 0;
+                    }
+                    if (own_work) {
+                        free(work);
+                    }
                     return 0;
                 }
             }
@@ -550,12 +603,8 @@ namespace Krylov
         while (total_iters < maxiter) {
             const size_t k_cur = (method == KrylovMethod::GCRODR && rec != nullptr && kr > 0) ? std::min<size_t>(rec->k, (size_t)kr) : 0;
             const int k_lgm = (method == KrylovMethod::LGMRES && rec != nullptr && kr > 0) ? std::min<int>((int)rec->k, std::max(0, restart - 2)) : 0;
-            const int cycle_dim = (method == KrylovMethod::GCRODR && k_cur > 0)
-                ? std::max(2, restart - (int)k_cur)
-                : restart;
-            const int m_arn = (method == KrylovMethod::LGMRES && k_lgm > 0)
-                ? std::max(2, cycle_dim - k_lgm)
-                : cycle_dim;
+            const int cycle_dim = (method == KrylovMethod::GCRODR && k_cur > 0) ? std::max(2, restart - (int)k_cur) : restart;
+            const int m_arn = (method == KrylovMethod::LGMRES && k_lgm > 0) ? std::max(2, cycle_dim - k_lgm) : cycle_dim;
 
             double *B_mat = small_buf; // k_cur * cycle_dim (col-major, ld = k_cur)
             if (k_cur > 0) {
@@ -592,14 +641,22 @@ namespace Krylov
                 }
                 else {
                     if (detail::invoke_with_tol(M, vj, zj, n, iter_tol) != 0) {
-                        if (niters) *niters = total_iters;
-                        if (own_work) free(work);
+                        if (niters) {
+                            *niters = total_iters;
+                        }
+                        if (own_work) {
+                            free(work);
+                        }
                         return -2;
                     }
                 }
                 if (detail::invoke_with_tol(A, zj, w, n, iter_tol) != 0) {
-                    if (niters) *niters = total_iters;
-                    if (own_work) free(work);
+                    if (niters) {
+                        *niters = total_iters;
+                    }
+                    if (own_work) {
+                        free(work);
+                    }
                     return -3;
                 }
 
@@ -739,7 +796,9 @@ namespace Krylov
                     const size_t ld_rec = rec->cap_n;
                     if (rec->k < (size_t)kr) {
                         double *dst = &rec->U[rec->k * ld_rec];
-                        for (size_t q = 0; q < n; q++) dst[q] = dx_acc[q] * inv_nrm;
+                        for (size_t q = 0; q < n; q++) {
+                            dst[q] = dx_acc[q] * inv_nrm;
+                        }
                         rec->k++;
                     }
                     else {
@@ -747,7 +806,9 @@ namespace Krylov
                             memcpy(&rec->U[c * ld_rec], &rec->U[(c + 1) * ld_rec], n * sizeof(double));
                         }
                         double *dst = &rec->U[(rec->k - 1) * ld_rec];
-                        for (size_t q = 0; q < n; q++) dst[q] = dx_acc[q] * inv_nrm;
+                        for (size_t q = 0; q < n; q++) {
+                            dst[q] = dx_acc[q] * inv_nrm;
+                        }
                     }
                 }
             }
@@ -763,16 +824,16 @@ namespace Krylov
                 // Layout in scratch vectors (small (ktot+1) x ktot dense ops, O(100^3))
                 double *G_full = B_mat + k_cur * (size_t)cycle_dim + k_cur;
                 double *d_scale = G_full + ld_g * ktot;
-                double *S_ov = d_scale + k_cur;                 // (rows_g * ktot) = V_hat^T W Z_hat
-                double *M_A = S_ov + ld_g * ktot;               // ktot * ktot = G^T G
-                double *M_B = M_A + ld_sq * ktot;               // ktot * ktot = G^T S_ov
+                double *S_ov = d_scale + k_cur;   // (rows_g * ktot) = V_hat^T W Z_hat
+                double *M_A = S_ov + ld_g * ktot; // ktot * ktot = G^T G
+                double *M_B = M_A + ld_sq * ktot; // ktot * ktot = G^T S_ov
                 double *alphar = M_B + ld_sq * ktot;
                 double *alphai = alphar + ktot;
                 double *beta_ev = alphai + ktot;
-                double *vr = beta_ev + ktot;                    // ktot * ktot
-                double *P_mat = vr + ld_sq * ktot;              // ktot * kr
-                double *T_mat = P_mat + ld_sq * (size_t)kr;     // rows_g * kr
-                double *tau_qr = T_mat + ld_g * (size_t)kr;     // kr
+                double *vr = beta_ev + ktot;                // ktot * ktot
+                double *P_mat = vr + ld_sq * ktot;          // ktot * kr
+                double *T_mat = P_mat + ld_sq * (size_t)kr; // rows_g * kr
+                double *tau_qr = T_mat + ld_g * (size_t)kr; // kr
                 double *lap_work = tau_qr + kr;
 
                 for (size_t i = 0; i < k_cur; i++) {
@@ -799,7 +860,9 @@ namespace Krylov
                     const double sc_z = (col < k_cur) ? d_scale[col] : 1.0;
                     const double *zw = zc;
                     if (weights != nullptr) {
-                        for (size_t q = 0; q < n; q++) w_w[q] = weights[q] * zc[q];
+                        for (size_t q = 0; q < n; q++) {
+                            w_w[q] = weights[q] * zc[q];
+                        }
                         zw = w_w;
                     }
                     if (k_cur > 0) {
@@ -822,31 +885,38 @@ namespace Krylov
                 dggev3("N", "V", ik, M_A, ik, M_B, ik, alphar, alphai, beta_ev, nullptr, 1, vr, ik, ev_work_vec.data(), lwork_ev, &info_ev);
 
                 if (info_ev == 0) {
-                    struct EvIdx { double mag; size_t idx; bool is_conj; };
+                    struct EvIdx
+                    {
+                        double mag;
+                        size_t idx;
+                        bool is_conj;
+                    };
                     std::vector<EvIdx> order;
                     order.reserve(ktot);
-                    for (size_t i = 0; i < ktot; ) {
+                    for (size_t i = 0; i < ktot;) {
                         const bool cplx = (std::abs(alphai[i]) > 1e-14 && i + 1 < ktot);
                         const double den = std::abs(beta_ev[i]);
                         const double mag = (den > 1e-14) ? (std::hypot(alphar[i], alphai[i]) / den) : 1e300;
                         order.push_back({ mag, i, cplx });
                         i += cplx ? 2 : 1;
                     }
-                    std::sort(order.begin(), order.end(), [](const EvIdx &a, const EvIdx &b) {
-                        return a.mag < b.mag;
-                    });
+                    std::sort(order.begin(), order.end(), [](const EvIdx &a, const EvIdx &b) { return a.mag < b.mag; });
 
                     size_t k_sel = 0;
                     const size_t k_target = std::min((size_t)kr, ktot);
                     for (const EvIdx &ev : order) {
                         const size_t need = ev.is_conj ? 2 : 1;
-                        if (k_sel + need > k_target) continue;
+                        if (k_sel + need > k_target) {
+                            continue;
+                        }
                         memcpy(&P_mat[k_sel * ktot], &vr[ev.idx * ktot], ktot * sizeof(double));
                         if (ev.is_conj) {
                             memcpy(&P_mat[(k_sel + 1) * ktot], &vr[(ev.idx + 1) * ktot], ktot * sizeof(double));
                         }
                         k_sel += need;
-                        if (k_sel >= k_target) break;
+                        if (k_sel >= k_target) {
+                            break;
+                        }
                     }
 
                     if (k_sel > 0) {
@@ -902,8 +972,12 @@ namespace Krylov
 
             // Recompute exact true residual with base_local_rtol
             if (detail::invoke_with_tol(A, x, w, n, base_local_rtol) != 0) {
-                if (niters) *niters = total_iters;
-                if (own_work) free(work);
+                if (niters) {
+                    *niters = total_iters;
+                }
+                if (own_work) {
+                    free(work);
+                }
                 return -3;
             }
             for (size_t q = 0; q < n; q++) {

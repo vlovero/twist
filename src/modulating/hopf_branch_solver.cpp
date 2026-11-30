@@ -52,13 +52,21 @@ namespace TWIST
 
         size_t find_interval(const double *tau, size_t nt, double t)
         {
-            if (t <= tau[0]) return 0;
-            if (t >= tau[nt]) return nt - 1;
+            if (t <= tau[0]) {
+                return 0;
+            }
+            if (t >= tau[nt]) {
+                return nt - 1;
+            }
             size_t lo = 0, hi = nt;
             while (lo + 1 < hi) {
                 size_t mid = lo + (hi - lo) / 2;
-                if (tau[mid] <= t) lo = mid;
-                else hi = mid;
+                if (tau[mid] <= t) {
+                    lo = mid;
+                }
+                else {
+                    hi = mid;
+                }
             }
             return lo;
         }
@@ -92,11 +100,8 @@ namespace TWIST
     void HopfTimingStats::printSummary(double wall_total) const
     {
         const double inv = (wall_total > 0.0) ? (100.0 / wall_total) : 0.0;
-        const double accounted = t_residual + t_condense_factor + t_condense_rhs_p + t_precond_update
-                               + t_gmres_total + t_stage_recover + t_adapt + t_phase
-                               + t_tangent + t_amp + t_serialize;
-        fmt::println("\n=== Hopf Timing Summary (wall = {:.3f} s, accounted = {:.3f} s [{:.1f}%]) ===",
-            wall_total, accounted, accounted * inv);
+        const double accounted = t_residual + t_condense_factor + t_condense_rhs_p + t_precond_update + t_gmres_total + t_stage_recover + t_adapt + t_phase + t_tangent + t_amp + t_serialize;
+        fmt::println("\n=== Hopf Timing Summary (wall = {:.3f} s, accounted = {:.3f} s [{:.1f}%]) ===", wall_total, accounted, accounted * inv);
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "residual", t_residual, t_residual * inv);
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "condense_factor", t_condense_factor, t_condense_factor * inv);
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "condense_rhs_p", t_condense_rhs_p, t_condense_rhs_p * inv);
@@ -113,8 +118,7 @@ namespace TWIST
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "tangent", t_tangent, t_tangent * inv);
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "amplitude", t_amp, t_amp * inv);
         fmt::println("  {:24s}: {:8.3f} s ({:5.1f}%)", "serialize", t_serialize, t_serialize * inv);
-        fmt::println("  Counters: newton_iters={}, gmres_iters={}, richardson_sweeps={}, local_gmres={}, failed_steps={}",
-            n_newton_iters, n_gmres_iters, n_richardson_sweeps, n_local_gmres_fallbacks, n_failed_steps);
+        fmt::println("  Counters: newton_iters={}, gmres_iters={}, richardson_sweeps={}, local_gmres={}, failed_steps={}", n_newton_iters, n_gmres_iters, n_richardson_sweeps, n_local_gmres_fallbacks, n_failed_steps);
     }
 
     void HopfBranchSolver::resetTimingStats()
@@ -214,52 +218,175 @@ namespace TWIST
         m_handle = nullptr;
         m_owns_handle = false;
 
-        if (m_tau) { free(m_tau); m_tau = nullptr; }
-        if (m_dtau) { free(m_dtau); m_dtau = nullptr; }
-        if (m_slices) { delete[] m_slices; m_slices = nullptr; }
-        if (m_transfers) { delete[] m_transfers; m_transfers = nullptr; }
-        if (m_condensers) { delete[] m_condensers; m_condensers = nullptr; }
+        if (m_tau) {
+            free(m_tau);
+            m_tau = nullptr;
+        }
+        if (m_dtau) {
+            free(m_dtau);
+            m_dtau = nullptr;
+        }
+        if (m_slices) {
+            delete[] m_slices;
+            m_slices = nullptr;
+        }
+        if (m_transfers) {
+            delete[] m_transfers;
+            m_transfers = nullptr;
+        }
+        if (m_condensers) {
+            delete[] m_condensers;
+            m_condensers = nullptr;
+        }
         m_precond.freeBuffers();
         m_two_level_precond.freeBuffers();
         m_direct_precond.freeBuffers();
         m_direct_lag_count = 0;
 
-        if (m_end_offsets) { free(m_end_offsets); m_end_offsets = nullptr; }
-        if (m_stage_offsets) { free(m_stage_offsets); m_stage_offsets = nullptr; }
-        if (m_y_stages) { free(m_y_stages); m_y_stages = nullptr; }
-        if (m_y_prev_stages) { free(m_y_prev_stages); m_y_prev_stages = nullptr; }
-        if (m_p) { free(m_p); m_p = nullptr; }
-        if (m_y_ref_end) { free(m_y_ref_end); m_y_ref_end = nullptr; }
-        if (m_y_prev_end) { free(m_y_prev_end); m_y_prev_end = nullptr; }
-        if (m_g_space) { free(m_g_space); m_g_space = nullptr; }
-        if (m_g_time) { free(m_g_time); m_g_time = nullptr; }
-        if (m_tangent) { free(m_tangent); m_tangent = nullptr; }
-        if (m_tangent_stages) { free(m_tangent_stages); m_tangent_stages = nullptr; }
+        if (m_end_offsets) {
+            free(m_end_offsets);
+            m_end_offsets = nullptr;
+        }
+        if (m_stage_offsets) {
+            free(m_stage_offsets);
+            m_stage_offsets = nullptr;
+        }
+        if (m_y_stages) {
+            free(m_y_stages);
+            m_y_stages = nullptr;
+        }
+        if (m_y_prev_stages) {
+            free(m_y_prev_stages);
+            m_y_prev_stages = nullptr;
+        }
+        if (m_p) {
+            free(m_p);
+            m_p = nullptr;
+        }
+        if (m_y_ref_end) {
+            free(m_y_ref_end);
+            m_y_ref_end = nullptr;
+        }
+        if (m_y_prev_end) {
+            free(m_y_prev_end);
+            m_y_prev_end = nullptr;
+        }
+        if (m_g_space) {
+            free(m_g_space);
+            m_g_space = nullptr;
+        }
+        if (m_g_time) {
+            free(m_g_time);
+            m_g_time = nullptr;
+        }
+        if (m_tangent) {
+            free(m_tangent);
+            m_tangent = nullptr;
+        }
+        if (m_tangent_stages) {
+            free(m_tangent_stages);
+            m_tangent_stages = nullptr;
+        }
         m_tangent_stages_valid = false;
-        if (m_weights_end) { free(m_weights_end); m_weights_end = nullptr; }
-        if (m_weights_bord) { free(m_weights_bord); m_weights_bord = nullptr; }
+        if (m_weights_end) {
+            free(m_weights_end);
+            m_weights_end = nullptr;
+        }
+        if (m_weights_bord) {
+            free(m_weights_bord);
+            m_weights_bord = nullptr;
+        }
 
-        if (m_r_space) { free(m_r_space); m_r_space = nullptr; }
-        if (m_G) { free(m_G); m_G = nullptr; }
-        if (m_G_trial) { free(m_G_trial); m_G_trial = nullptr; }
-        if (m_y_trial) { free(m_y_trial); m_y_trial = nullptr; }
-        if (m_delta_stages) { free(m_delta_stages); m_delta_stages = nullptr; }
-        if (m_dk_rhs_stages) { free(m_dk_rhs_stages); m_dk_rhs_stages = nullptr; }
-        if (m_dk_p_stages) { free(m_dk_p_stages); m_dk_p_stages = nullptr; }
-        if (m_prop_stages) { free(m_prop_stages); m_prop_stages = nullptr; }
-        if (m_b_Y) { free(m_b_Y); m_b_Y = nullptr; }
-        if (m_J_Yp) { free(m_J_Yp); m_J_Yp = nullptr; }
-        if (m_J_win_swept) { free(m_J_win_swept); m_J_win_swept = nullptr; }
-        if (m_Minv_U) { free(m_Minv_U); m_Minv_U = nullptr; }
-        if (m_bord_rhs) { free(m_bord_rhs); m_bord_rhs = nullptr; }
-        if (m_bord_sol) { free(m_bord_sol); m_bord_sol = nullptr; }
-        if (m_gmres_work) { free(m_gmres_work); m_gmres_work = nullptr; m_gmres_work_cap = 0; }
-        if (m_stage_scratch) { free(m_stage_scratch); m_stage_scratch = nullptr; m_stage_scratch_cap = 0; }
-        if (m_win_idx) { free(m_win_idx); m_win_idx = nullptr; m_win_idx_cap = 0; }
-        if (m_win_slice_ptrs) { free(m_win_slice_ptrs); m_win_slice_ptrs = nullptr; }
-        if (m_win_buf) { free(m_win_buf); m_win_buf = nullptr; m_win_buf_cap = 0; }
-        if (m_direct_work) { free(m_direct_work); m_direct_work = nullptr; m_direct_work_cap = 0; }
-        if (m_direct_ipiv) { free(m_direct_ipiv); m_direct_ipiv = nullptr; m_direct_ipiv_cap = 0; }
+        if (m_r_space) {
+            free(m_r_space);
+            m_r_space = nullptr;
+        }
+        if (m_G) {
+            free(m_G);
+            m_G = nullptr;
+        }
+        if (m_G_trial) {
+            free(m_G_trial);
+            m_G_trial = nullptr;
+        }
+        if (m_y_trial) {
+            free(m_y_trial);
+            m_y_trial = nullptr;
+        }
+        if (m_delta_stages) {
+            free(m_delta_stages);
+            m_delta_stages = nullptr;
+        }
+        if (m_dk_rhs_stages) {
+            free(m_dk_rhs_stages);
+            m_dk_rhs_stages = nullptr;
+        }
+        if (m_dk_p_stages) {
+            free(m_dk_p_stages);
+            m_dk_p_stages = nullptr;
+        }
+        if (m_prop_stages) {
+            free(m_prop_stages);
+            m_prop_stages = nullptr;
+        }
+        if (m_b_Y) {
+            free(m_b_Y);
+            m_b_Y = nullptr;
+        }
+        if (m_J_Yp) {
+            free(m_J_Yp);
+            m_J_Yp = nullptr;
+        }
+        if (m_J_win_swept) {
+            free(m_J_win_swept);
+            m_J_win_swept = nullptr;
+        }
+        if (m_Minv_U) {
+            free(m_Minv_U);
+            m_Minv_U = nullptr;
+        }
+        if (m_bord_rhs) {
+            free(m_bord_rhs);
+            m_bord_rhs = nullptr;
+        }
+        if (m_bord_sol) {
+            free(m_bord_sol);
+            m_bord_sol = nullptr;
+        }
+        if (m_gmres_work) {
+            free(m_gmres_work);
+            m_gmres_work = nullptr;
+            m_gmres_work_cap = 0;
+        }
+        if (m_stage_scratch) {
+            free(m_stage_scratch);
+            m_stage_scratch = nullptr;
+            m_stage_scratch_cap = 0;
+        }
+        if (m_win_idx) {
+            free(m_win_idx);
+            m_win_idx = nullptr;
+            m_win_idx_cap = 0;
+        }
+        if (m_win_slice_ptrs) {
+            free(m_win_slice_ptrs);
+            m_win_slice_ptrs = nullptr;
+        }
+        if (m_win_buf) {
+            free(m_win_buf);
+            m_win_buf = nullptr;
+            m_win_buf_cap = 0;
+        }
+        if (m_direct_work) {
+            free(m_direct_work);
+            m_direct_work = nullptr;
+            m_direct_work_cap = 0;
+        }
+        if (m_direct_ipiv) {
+            free(m_direct_ipiv);
+            m_direct_ipiv = nullptr;
+            m_direct_ipiv_cap = 0;
+        }
 
         m_nt = 0;
         m_win_M = 0;
@@ -530,7 +657,9 @@ namespace TWIST
             const double wi = m_weights_end[i] * inv_dt0;
             psi_l2 += wi * std::norm(psi[i]);
         }
-        (void)w_s0; (void)nsub0; (void)s_x;
+        (void)w_s0;
+        (void)nsub0;
+        (void)s_x;
         psi_l2 = (psi_l2 > 0.0) ? std::sqrt(psi_l2) : 1.0;
 
         // Branch-switching tangent on endpoints:
@@ -708,9 +837,7 @@ namespace TWIST
                 arclen += w * tang_n[i] * dprev;
             }
         }
-        arclen += m_weights_bord[m_total_end + 0] * m_tangent[m_total_end + 0] * (c - m_c_prev)
-                + m_weights_bord[m_total_end + 1] * m_tangent[m_total_end + 1] * (T - m_T_prev)
-                + m_weights_bord[m_total_end + 2] * m_tangent[m_total_end + 2] * (alpha - m_alpha_prev) - ds;
+        arclen += m_weights_bord[m_total_end + 0] * m_tangent[m_total_end + 0] * (c - m_c_prev) + m_weights_bord[m_total_end + 1] * m_tangent[m_total_end + 1] * (T - m_T_prev) + m_weights_bord[m_total_end + 2] * m_tangent[m_total_end + 2] * (alpha - m_alpha_prev) - ds;
 
         Rp_out[0] = psi_sp;
         Rp_out[1] = psi_tm;
@@ -752,7 +879,7 @@ namespace TWIST
         double sum_factor = 0.0;
         double sum_rhs_p = 0.0;
 
-#pragma omp parallel for schedule(dynamic, 1) reduction(+:sum_factor, sum_rhs_p)
+#pragma omp parallel for schedule(dynamic, 1) reduction(+ : sum_factor, sum_rhs_p)
         for (size_t n = 0; n < m_nt; n++) {
             const SpatialSlice *sl = &m_slices[n];
             const size_t ns = sl->n_space;
@@ -770,8 +897,8 @@ namespace TWIST
             const size_t tid = (size_t)omp_get_thread_num();
             double *tbuf = m_stage_scratch + tid * m_stage_scratch_stride;
             const size_t K = (G != nullptr) ? 4 : 3;
-            double *rhs_batch = tbuf;                         // K * m_st * ns
-            double *dk_batch = rhs_batch + K * m_st * ns;     // K * m_st * ns
+            double *rhs_batch = tbuf;                     // K * m_st * ns
+            double *dk_batch = rhs_batch + K * m_st * ns; // K * m_st * ns
             double *y_in = dk_batch + K * m_st * ns;
             double *dp_s = y_in + ns;
             double *mass_tmp = dp_s + ns;
@@ -922,10 +1049,7 @@ namespace TWIST
                     m_two_level_precond.update(m_nt, M, ws_arr, we_arr, m_slices, m_st, m_y_stages, m_dtau, m_T, m_p, true);
                 }
                 else if (m_precond_mode == PrecondMode::DirectLagged) {
-                    const bool need_refresh = !m_direct_precond.isReady()
-                        || (m_direct_precond.nt() != m_nt)
-                        || (m_direct_precond.numWindows() != M)
-                        || (m_direct_lag_count >= m_direct_lag_max);
+                    const bool need_refresh = !m_direct_precond.isReady() || (m_direct_precond.nt() != m_nt) || (m_direct_precond.numWindows() != M) || (m_direct_lag_count >= m_direct_lag_max);
                     if (need_refresh) {
                         bool direct_fast = true;
                         if (const char *ev = std::getenv("TWIST_HOPF_DIRECT_FAST")) {
@@ -998,12 +1122,8 @@ namespace TWIST
     int HopfBranchSolver::ensureGmresWorkspace(size_t sys_dim, int requested_subspace_dim)
     {
         const size_t clamped_dim = std::min<size_t>((size_t)std::max(1, requested_subspace_dim), std::max<size_t>(1, sys_dim));
-        const int eff_restart = (clamped_dim > (size_t)std::numeric_limits<int>::max())
-            ? std::numeric_limits<int>::max()
-            : static_cast<int>(clamped_dim);
-        const size_t needed_gmres = (m_outer_krylov_method == Krylov::KrylovMethod::GMRES)
-            ? Krylov::gmres_lwork(sys_dim, eff_restart)
-            : Krylov::fgmres_lwork(sys_dim, eff_restart, m_outer_recycle_k);
+        const int eff_restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(clamped_dim);
+        const size_t needed_gmres = (m_outer_krylov_method == Krylov::KrylovMethod::GMRES) ? Krylov::gmres_lwork(sys_dim, eff_restart) : Krylov::fgmres_lwork(sys_dim, eff_restart, m_outer_recycle_k);
         if (m_gmres_work_cap < needed_gmres) {
             m_gmres_work = (double *)realloc(m_gmres_work, needed_gmres * sizeof(double));
             m_gmres_work_cap = needed_gmres;
@@ -1247,11 +1367,7 @@ namespace TWIST
             }
 
             double rhs_p_win[3] = { rhs_p[0], rhs_p[1], rhs_p[2] };
-            double D_tilde[9] = {
-                0.0, 0.0, w0 * row3_p[0],
-                0.0, 0.0, w1 * row3_p[1],
-                0.0, 0.0, w2 * row3_p[2]
-            };
+            double D_tilde[9] = { 0.0, 0.0, w0 * row3_p[0], 0.0, 0.0, w1 * row3_p[1], 0.0, 0.0, w2 * row3_p[2] };
             for (size_t w = 0; w < M; w++) {
                 for (size_t r_idx = 0; r_idx < 3; r_idx++) {
                     rhs_p_win[r_idx] -= vt_g_win[3 * w + r_idx];
@@ -1448,10 +1564,7 @@ namespace TWIST
             const bool use_pc = (M >= 2);
             const bool use_bdf2 = (m_precond_mode == PrecondMode::SchurBDF2);
             if (use_pc) {
-                const bool need_pc_build =
-                    (m_precond_mode == PrecondMode::TwoLevel) ? (!m_two_level_precond.isReady() || m_two_level_precond.nt() != m_nt || m_two_level_precond.numWindows() != M) :
-                    (m_precond_mode == PrecondMode::DirectLagged) ? (!m_direct_precond.isReady() || m_direct_precond.nt() != m_nt || m_direct_precond.numWindows() != M) :
-                    (m_precond.nt() != M);
+                const bool need_pc_build = (m_precond_mode == PrecondMode::TwoLevel) ? (!m_two_level_precond.isReady() || m_two_level_precond.nt() != m_nt || m_two_level_precond.numWindows() != M) : (m_precond_mode == PrecondMode::DirectLagged) ? (!m_direct_precond.isReady() || m_direct_precond.nt() != m_nt || m_direct_precond.numWindows() != M) : (m_precond.nt() != M);
                 if (need_pc_build) {
                     const double t_pu0 = omp_get_wtime();
                     if (m_precond_mode == PrecondMode::TwoLevel) {
@@ -1504,10 +1617,7 @@ namespace TWIST
             double p_scale[3] = { 1.0, 1.0, 1.0 };
             for (size_t q = 0; q < 3; q++) {
                 double *Jq = &J_win_end[q * W_end];
-                const double norm2_sq = win_dot(Jq, Jq)
-                    + D_tilde[q * 3 + 0] * D_tilde[q * 3 + 0]
-                    + D_tilde[q * 3 + 1] * D_tilde[q * 3 + 1]
-                    + D_tilde[q * 3 + 2] * D_tilde[q * 3 + 2];
+                const double norm2_sq = win_dot(Jq, Jq) + D_tilde[q * 3 + 0] * D_tilde[q * 3 + 0] + D_tilde[q * 3 + 1] * D_tilde[q * 3 + 1] + D_tilde[q * 3 + 2] * D_tilde[q * 3 + 2];
                 const double col_norm = std::sqrt(std::max(0.0, norm2_sq));
                 p_scale[q] = 1.0 / std::clamp(col_norm, 1e-8, 1e8);
                 if (p_scale[q] != 1.0) {
@@ -1612,11 +1722,7 @@ namespace TWIST
                 }
 
                 if (s3_w_ok) {
-                    double rhs3[3] = {
-                        rp[0] - win_dot(&V_win_lumped[0 * W_end], zY),
-                        rp[1] - win_dot(&V_win_lumped[1 * W_end], zY),
-                        rp[2] - win_dot(&V_win_lumped[2 * W_end], zY)
-                    };
+                    double rhs3[3] = { rp[0] - win_dot(&V_win_lumped[0 * W_end], zY), rp[1] - win_dot(&V_win_lumped[1 * W_end], zY), rp[2] - win_dot(&V_win_lumped[2 * W_end], zY) };
                     int info_s = 0;
                     dgetrs("N", 3, 1, S3_win, 3, ipiv_w, rhs3, 3, &info_s);
                     zp[0] = rhs3[0];
@@ -1646,11 +1752,7 @@ namespace TWIST
             const int try_max = (M == 1 && W_end <= 1024) ? std::min(maxiter, 60) : maxiter;
             const int restart = ensureGmresWorkspace(W_tot, hopf_outer_gmres_subspace_dim);
             const bool need_rec_recompute = m_rec_c_stale || (m_last_rec_row3 != row3_Y);
-            const int status = Krylov::fgmres(
-                A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work,
-                restart, try_max, rtol_win, 1e-13, &niters,
-                m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol,
-                verbose, verify_res);
+            const int status = Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
             m_rec_c_stale = false;
             m_last_rec_row3 = row3_Y;
             m_timing.n_gmres_iters += (size_t)niters;
@@ -1720,11 +1822,7 @@ namespace TWIST
             m_timing.t_precond_update += omp_get_wtime() - t_pu0;
         }
         double S3[9]; // column-major 3x3
-        double D3[9] = {
-            0.0, 0.0, w0 * row3_p[0],
-            0.0, 0.0, w1 * row3_p[1],
-            0.0, 0.0, w2 * row3_p[2]
-        };
+        double D3[9] = { 0.0, 0.0, w0 * row3_p[0], 0.0, 0.0, w1 * row3_p[1], 0.0, 0.0, w2 * row3_p[2] };
 
         for (size_t q = 0; q < 3; q++) {
             const double *Uq = &m_J_Yp[q * N_end];
@@ -1907,10 +2005,7 @@ namespace TWIST
                 }
             }
             for (size_t q = 0; q < m_total_stages; q++) {
-                m_delta_stages[q] = m_dk_rhs_stages[q] + m_prop_stages[q]
-                    - dc * m_dk_p_stages[0 * m_total_stages + q]
-                    - dT * m_dk_p_stages[1 * m_total_stages + q]
-                    - dalpha * m_dk_p_stages[2 * m_total_stages + q];
+                m_delta_stages[q] = m_dk_rhs_stages[q] + m_prop_stages[q] - dc * m_dk_p_stages[0 * m_total_stages + q] - dT * m_dk_p_stages[1 * m_total_stages + q] - dalpha * m_dk_p_stages[2 * m_total_stages + q];
             }
             m_timing.t_stage_recover += omp_get_wtime() - t_sr0;
             TWIST_MARK_END("hopf_stage_recover");
@@ -1977,8 +2072,7 @@ namespace TWIST
             m_last_delta_norm = damp * delta_norm;
 
             if (verbose) {
-                fmt::println("  [HopfNewton] iter {:2d} | |R|={:.3e} | |dz|={:.3e} | damp={:.3f} | gmres={:3d} | c={:.6f} T={:.6f} alpha={:.6f}",
-                    iter + 1, norm_res, damp * delta_norm, damp, gmres_iters, c, T, alpha);
+                fmt::println("  [HopfNewton] iter {:2d} | |R|={:.3e} | |dz|={:.3e} | damp={:.3f} | gmres={:3d} | c={:.6f} T={:.6f} alpha={:.6f}", iter + 1, norm_res, damp * delta_norm, damp, gmres_iters, c, T, alpha);
             }
 
             if (norm_res < tol || damp * delta_norm < tol) {
@@ -2000,10 +2094,7 @@ namespace TWIST
         const double cf_before = m_timing.t_condense_factor;
         const double cr_before = m_timing.t_condense_rhs_p;
         if (!m_condensed_fresh) {
-            const bool pc_ready =
-                (m_precond_mode == PrecondMode::TwoLevel) ? m_two_level_precond.isReady() :
-                (m_precond_mode == PrecondMode::DirectLagged) ? m_direct_precond.isReady() :
-                (m_precond.nt() != 0);
+            const bool pc_ready = (m_precond_mode == PrecondMode::TwoLevel) ? m_two_level_precond.isReady() : (m_precond_mode == PrecondMode::DirectLagged) ? m_direct_precond.isReady() : (m_precond.nt() != 0);
             const bool need_pc = !pc_ready || (m_last_delta_norm >= 1e-3);
             assembleCondensedSystem(nullptr, need_pc);
         }
@@ -2032,10 +2123,7 @@ namespace TWIST
         }
 
         // Preserve branch orientation <z_new, z_prev> > 0
-        double dot_prev = endpointDot(m_tangent, sol_Y)
-                        + m_weights_bord[m_total_end + 0] * m_tangent[m_total_end + 0] * sol_p[0]
-                        + m_weights_bord[m_total_end + 1] * m_tangent[m_total_end + 1] * sol_p[1]
-                        + m_weights_bord[m_total_end + 2] * m_tangent[m_total_end + 2] * sol_p[2];
+        double dot_prev = endpointDot(m_tangent, sol_Y) + m_weights_bord[m_total_end + 0] * m_tangent[m_total_end + 0] * sol_p[0] + m_weights_bord[m_total_end + 1] * m_tangent[m_total_end + 1] * sol_p[1] + m_weights_bord[m_total_end + 2] * m_tangent[m_total_end + 2] * sol_p[2];
         const double sgn = (dot_prev >= 0.0) ? 1.0 : -1.0;
 
         memcpy(m_tangent, sol_Y, m_total_end * sizeof(double));
@@ -2073,12 +2161,11 @@ namespace TWIST
 
         free(zero_Y);
         free(sol_Y);
-        const double inner_time = (m_timing.t_gmres_total - gmres_before)
-                                + (m_timing.t_precond_update - pu_before)
-                                + (m_timing.t_condense_factor - cf_before)
-                                + (m_timing.t_condense_rhs_p - cr_before);
+        const double inner_time = (m_timing.t_gmres_total - gmres_before) + (m_timing.t_precond_update - pu_before) + (m_timing.t_condense_factor - cf_before) + (m_timing.t_condense_rhs_p - cr_before);
         const double dt_tang = (omp_get_wtime() - t0) - inner_time;
-        if (dt_tang > 0.0) m_timing.t_tangent += dt_tang;
+        if (dt_tang > 0.0) {
+            m_timing.t_tangent += dt_tang;
+        }
         TWIST_MARK_END("hopf_tangent");
     }
 
@@ -2292,9 +2379,7 @@ namespace TWIST
                         }
                     }
                 }
-                bool need_sp = (adapt_dt_tol >= 0.05 && sl.nnodes >= 10)
-                    ? (std::abs((ptrdiff_t)n_opt - (ptrdiff_t)sl.nnodes) > 1)
-                    : (n_opt != sl.nnodes);
+                bool need_sp = (adapt_dt_tol >= 0.05 && sl.nnodes >= 10) ? (std::abs((ptrdiff_t)n_opt - (ptrdiff_t)sl.nnodes) > 1) : (n_opt != sl.nnodes);
                 if (!need_sp) {
                     double max_dt = 0.0;
                     for (size_t k = 0; k < std::min(n_opt, sl.nnodes); k++) {
@@ -2492,9 +2577,7 @@ namespace TWIST
                         }
                     }
                 }
-                bool need_sp = (adapt_dt_tol >= 0.05 && sl.nnodes >= 10)
-                    ? (std::abs((ptrdiff_t)n_opt - (ptrdiff_t)sl.nnodes) > 1)
-                    : (n_opt != sl.nnodes);
+                bool need_sp = (adapt_dt_tol >= 0.05 && sl.nnodes >= 10) ? (std::abs((ptrdiff_t)n_opt - (ptrdiff_t)sl.nnodes) > 1) : (n_opt != sl.nnodes);
                 if (!need_sp) {
                     double max_dt = 0.0;
                     for (size_t k = 0; k < std::min(n_opt, sl.nnodes); k++) {
@@ -2520,7 +2603,9 @@ namespace TWIST
 
         if (verbose) {
             size_t mx_n = 0;
-            for (size_t n = 0; n < nt_new; n++) mx_n = std::max(mx_n, nnodes_new[n]);
+            for (size_t n = 0; n < nt_new; n++) {
+                mx_n = std::max(mx_n, nnodes_new[n]);
+            }
             fmt::println("  [Adapt] Nt: {} -> {}, max(Nx): {} -> {}", m_nt, nt_new, maxSpatialNodes(), mx_n);
         }
 
@@ -2582,17 +2667,25 @@ namespace TWIST
         // Re-orthonormalize g_space, g_time, tangent on adapted grid
         const double gs_n = endpointNorm(m_g_space);
         if (gs_n > 0.0) {
-            for (size_t i = 0; i < m_total_end; i++) m_g_space[i] /= gs_n;
+            for (size_t i = 0; i < m_total_end; i++) {
+                m_g_space[i] /= gs_n;
+            }
         }
         const double proj_ts = endpointDot(m_g_space, m_g_time);
-        for (size_t i = 0; i < m_total_end; i++) m_g_time[i] -= proj_ts * m_g_space[i];
+        for (size_t i = 0; i < m_total_end; i++) {
+            m_g_time[i] -= proj_ts * m_g_space[i];
+        }
         const double gt_n = endpointNorm(m_g_time);
         if (gt_n > 0.0) {
-            for (size_t i = 0; i < m_total_end; i++) m_g_time[i] /= gt_n;
+            for (size_t i = 0; i < m_total_end; i++) {
+                m_g_time[i] /= gt_n;
+            }
         }
         const double tn_n = borderedNorm(m_tangent);
         if (tn_n > 0.0) {
-            for (size_t i = 0; i < m_total_end + 3; i++) m_tangent[i] /= tn_n;
+            for (size_t i = 0; i < m_total_end + 3; i++) {
+                m_tangent[i] /= tn_n;
+            }
         }
 
         // Polish on adapted mesh to restore converged solution after re-interpolation
@@ -2832,7 +2925,9 @@ namespace TWIST
         ::serialize<double, 3>(group, "kymograph", kymo.data(), { (hsize_t)(m_nt + 1), (hsize_t)nx_kymo, (hsize_t)m_node });
         m_serialization_file.flush(H5F_SCOPE_GLOBAL);
         const double dt_ser = (omp_get_wtime() - t0) - (m_timing.t_amp - amp_before);
-        if (dt_ser > 0.0) m_timing.t_serialize += dt_ser;
+        if (dt_ser > 0.0) {
+            m_timing.t_serialize += dt_ser;
+        }
         TWIST_MARK_END("hopf_serialize");
     }
 

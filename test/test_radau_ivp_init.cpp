@@ -13,7 +13,13 @@
 #include <cstring>
 #include <vector>
 
-#define CHECK(cond) do { if (!(cond)) { fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); std::exit(1); } } while(0)
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); \
+            std::exit(1);                                                   \
+        }                                                                   \
+    } while (0)
 
 namespace
 {
@@ -63,9 +69,15 @@ namespace
         const double sps = p[4];
 
         const double df1_dv = -3.0 * v * v + 2.0 * (1.0 + alpha) * v - alpha;
-        out[0] = 0.0;                  out[1] = sps;                out[2] = 0.0;
-        out[3] = -sps * df1_dv / FHN_D; out[4] = sps * c / FHN_D;   out[5] = sps / FHN_D;
-        out[6] = sps * eps / c;        out[7] = 0.0;                out[8] = -sps * eps * gamma / c;
+        out[0] = 0.0;
+        out[1] = sps;
+        out[2] = 0.0;
+        out[3] = -sps * df1_dv / FHN_D;
+        out[4] = sps * c / FHN_D;
+        out[5] = sps / FHN_D;
+        out[6] = sps * eps / c;
+        out[7] = 0.0;
+        out[8] = -sps * eps * gamma / c;
     }
 
     void fhn_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
@@ -137,9 +149,15 @@ namespace
         const double df1_dw = -omega - 2.0 * v * w;
         const double df2_dv = omega - 2.0 * v * w;
         const double df2_dw = growth - v * v - 3.0 * w * w;
-        out[0] = 0.0;                   out[1] = sps;                out[2] = 0.0;
-        out[3] = -sps * df1_dv / MFG_D; out[4] = sps * c / MFG_D;    out[5] = -sps * df1_dw / MFG_D;
-        out[6] = sps * df2_dv / c;      out[7] = 0.0;                out[8] = sps * df2_dw / c;
+        out[0] = 0.0;
+        out[1] = sps;
+        out[2] = 0.0;
+        out[3] = -sps * df1_dv / MFG_D;
+        out[4] = sps * c / MFG_D;
+        out[5] = -sps * df1_dw / MFG_D;
+        out[6] = sps * df2_dv / c;
+        out[7] = 0.0;
+        out[8] = sps * df2_dw / c;
     }
 
     void mfg_pjac(const double *, const double *, const int *, const int nparam, double *out)
@@ -250,7 +268,9 @@ namespace
                     for (int it = 0; it < 12; it++) {
                         for (size_t j = 0; j < st; j++) {
                             std::vector<double> dy(ns);
-                            for (size_t i = 0; i < ns; i++) dy[i] = y_st[j * ns + i] - y0[i];
+                            for (size_t i = 0; i < ns; i++) {
+                                dy[i] = y_st[j * ns + i] - y0[i];
+                            }
                             sl_cur.applyMass(dy.data(), &res[j * ns], 1.0, 0.0, mwork.data());
                         }
                         for (size_t l = 0; l < st; l++) {
@@ -263,13 +283,21 @@ namespace
                             }
                         }
                         double nr = 0.0;
-                        for (double val : res) nr += val * val;
-                        if (std::sqrt(nr) < 1e-13) break;
+                        for (double val : res) {
+                            nr += val * val;
+                        }
+                        if (std::sqrt(nr) < 1e-13) {
+                            break;
+                        }
 
                         condenser.factor(&sl_cur, st, y_st.data(), p, dt, true);
-                        for (size_t i = 0; i < st * ns; i++) rhs[i] = -res[i];
+                        for (size_t i = 0; i < st * ns; i++) {
+                            rhs[i] = -res[i];
+                        }
                         condenser.solveLocalStages(rhs.data(), dk.data(), true, 1e-13);
-                        for (size_t i = 0; i < st * ns; i++) y_st[i] += dk[i];
+                        for (size_t i = 0; i < st * ns; i++) {
+                            y_st[i] += dk[i];
+                        }
                     }
 
                     // Check algebraic DAE residual (v_xi = L * r, periodic BCs) immediately after mesh transfer
@@ -399,9 +427,7 @@ namespace
             TWIST::RadauIVPInitializer init;
             init.initFromODEProfile(fhn_func, fhn_fjac, fhn_pjac, 2, diff, L, p, 5, 600, x_ode.data(), y_ode.data(), 500.0, cfg);
             const TWIST::RadauIVPResult r = init.run();
-            fmt::println("[Test 3a] FHN from c0=0.25: converged={} steps={}({}) remeshes={} nx={}..{} t={:.2f} c={:.8f} |R_sp|={:.3e} wall={:.3f}s",
-                r.converged_steady, r.steps_accepted, r.steps_rejected, r.num_remeshes,
-                r.min_nnodes_used, r.max_nnodes_used, r.final_time, r.wave_speed, r.final_res_space, r.wall_seconds);
+            fmt::println("[Test 3a] FHN from c0=0.25: converged={} steps={}({}) remeshes={} nx={}..{} t={:.2f} c={:.8f} |R_sp|={:.3e} wall={:.3f}s", r.converged_steady, r.steps_accepted, r.steps_rejected, r.num_remeshes, r.min_nnodes_used, r.max_nnodes_used, r.final_time, r.wave_speed, r.final_res_space, r.wall_seconds);
             CHECK(r.converged_steady);
             CHECK(r.final_res_space < 1e-7);
 
@@ -436,8 +462,7 @@ namespace
             TWIST::RadauIVPInitializer init;
             init.initFromODEProfile(fhn_func, fhn_fjac, fhn_pjac, 2, diff, L, p, 5, 600, x_ode.data(), y_ode.data(), 500.0, cfg);
             const TWIST::RadauIVPResult r = init.run();
-            fmt::println("[Test 3b] FHN dG(1) from c0=0.70: converged={} steps={} t={:.2f} c={:.8f} |c-c_ref|={:.3e}",
-                r.converged_steady, r.steps_accepted, r.final_time, r.wave_speed, std::abs(r.wave_speed - c_ref));
+            fmt::println("[Test 3b] FHN dG(1) from c0=0.70: converged={} steps={} t={:.2f} c={:.8f} |c-c_ref|={:.3e}", r.converged_steady, r.steps_accepted, r.final_time, r.wave_speed, std::abs(r.wave_speed - c_ref));
             CHECK(r.converged_steady);
             CHECK(std::abs(r.wave_speed - c_ref) < 1e-5);
         }
@@ -487,8 +512,7 @@ namespace
             TWIST::RadauIVPInitializer init;
             init.initFromODEProfile(fhn_func, fhn_fjac, fhn_pjac, 2, diff, L, p, 5, 600, x_ode.data(), y_ode.data(), 500.0, cfg);
             const TWIST::RadauIVPResult r = init.run();
-            fmt::println("[Test 4a AMR refine] converged={} nx_range={}..{} final_nx={} remeshes={} wall={:.3f}s",
-                r.converged_steady, r.min_nnodes_used, r.max_nnodes_used, r.nnodes_final, r.num_remeshes, r.wall_seconds);
+            fmt::println("[Test 4a AMR refine] converged={} nx_range={}..{} final_nx={} remeshes={} wall={:.3f}s", r.converged_steady, r.min_nnodes_used, r.max_nnodes_used, r.nnodes_final, r.num_remeshes, r.wall_seconds);
             CHECK(r.converged_steady);
         }
 
@@ -508,7 +532,9 @@ namespace
             std::vector<double> y_pts(npts * 3);
             std::vector<double> xi_pts(npts);
             for (size_t q = 0; q < npts; q++) {
-                if (q == npts - 1) xi_pts[q] = 1.0;
+                if (q == npts - 1) {
+                    xi_pts[q] = 1.0;
+                }
                 else {
                     const size_t k = q / (ncol + 1);
                     const size_t s = q % (ncol + 1);
@@ -532,8 +558,7 @@ namespace
             TWIST::RadauIVPInitializer init;
             init.initFromDAEProfile(fhn_func, fhn_fjac, fhn_pjac, 3, diff, L, p, 5, nn_over, t_over.data(), y_pts.data(), 0.4, cfg);
             const TWIST::RadauIVPResult r = init.run();
-            fmt::println("[Test 4b AMR coarsen] start_nx={} -> final_nx={} (range {}..{}), remeshes={}, converged={}",
-                nn_over, r.nnodes_final, r.min_nnodes_used, r.max_nnodes_used, r.num_remeshes, r.converged_steady);
+            fmt::println("[Test 4b AMR coarsen] start_nx={} -> final_nx={} (range {}..{}), remeshes={}, converged={}", nn_over, r.nnodes_final, r.min_nnodes_used, r.max_nnodes_used, r.num_remeshes, r.converged_steady);
             CHECK(r.converged_steady);
             CHECK(r.num_remeshes >= 1);
             CHECK(r.nnodes_final < nn_over);
@@ -606,7 +631,9 @@ namespace
                         for (size_t j = 0; j <= s; j++) {
                             double lj = 1.0;
                             for (size_t l = 0; l <= s; l++) {
-                                if (l != j) lj *= (theta - nodes[l]) / (nodes[j] - nodes[l]);
+                                if (l != j) {
+                                    lj *= (theta - nodes[l]) / (nodes[j] - nodes[l]);
+                                }
                             }
                             v += lj * yk[j * m + 0];
                         }
@@ -650,14 +677,15 @@ namespace
         for (size_t j = 0; j <= s; j++) {
             double lj = 1.0;
             for (size_t l = 0; l <= s; l++) {
-                if (l != j) lj *= (th_mid - nodes[l]) / (nodes[j] - nodes[l]);
+                if (l != j) {
+                    lj *= (th_mid - nodes[l]) / (nodes[j] - nodes[l]);
+                }
             }
             v_mid += lj * Y[k_mid * (s + 1) * m + j * m + 0];
         }
         const double v_edge = Y[0];
 
-        fmt::println("[Test 5 centerWave] avg1={:.8f} avg2={:.8f} |avg1-avg2|={:.3e} v(0)={:.4f} v(0.5)={:.4f} |R_sp|={:.3e}",
-            avg_first, avg_second, half_diff, v_edge, v_mid, rel_rsp);
+        fmt::println("[Test 5 centerWave] avg1={:.8f} avg2={:.8f} |avg1-avg2|={:.3e} v(0)={:.4f} v(0.5)={:.4f} |R_sp|={:.3e}", avg_first, avg_second, half_diff, v_edge, v_mid, rel_rsp);
         CHECK(half_diff < 1e-12);
         CHECK(rel_rsp < 1e-6);
         CHECK(std::abs(v_mid) > std::abs(v_edge) + 1e-2);

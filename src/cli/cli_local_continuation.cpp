@@ -25,8 +25,7 @@ namespace
         for (char &ch : lower) {
             ch = (char)std::tolower((unsigned char)ch);
         }
-        return (lower.size() >= 3 && lower.compare(lower.size() - 3, 3, ".h5") == 0) ||
-               (lower.size() >= 5 && lower.compare(lower.size() - 5, 5, ".hdf5") == 0);
+        return (lower.size() >= 3 && lower.compare(lower.size() - 3, 3, ".h5") == 0) || (lower.size() >= 5 && lower.compare(lower.size() - 5, 5, ".hdf5") == 0);
     }
 
     int find_param_index(const TWIST::Local::LocalODESystem &sys, const std::string &name)
@@ -53,10 +52,7 @@ namespace
         out_has_idx = true;
     }
 
-    std::string build_default_output_path(
-        const TWIST::Local::LocalODESystem &sys,
-        const std::string &prefix,
-        const std::string &tag)
+    std::string build_default_output_path(const TWIST::Local::LocalODESystem &sys, const std::string &prefix, const std::string &tag)
     {
         std::filesystem::path dir = prefix.empty() ? std::filesystem::path(".cache/local_continuation") : std::filesystem::path(prefix);
         std::string stem = sys.m_name + "-" + sys.m_parameter_set + "-" + sys.m_parameter_name;
@@ -171,8 +167,7 @@ int LocalContinuationArgs::run()
         // Apply --init-state override
         if (!init_state.empty()) {
             if ((ptrdiff_t)init_state.size() != sys.m_nsys) {
-                fmt::println(stderr, COLOR_RED "ERROR: --init-state expected {} values for model '{}', got {}." COLOR_RESET,
-                    sys.m_nsys, sys.m_name, init_state.size());
+                fmt::println(stderr, COLOR_RED "ERROR: --init-state expected {} values for model '{}', got {}." COLOR_RESET, sys.m_nsys, sys.m_name, init_state.size());
                 return 1;
             }
             sys.overrideInitialState(init_state.data(), (ptrdiff_t)init_state.size());
@@ -242,10 +237,7 @@ int LocalContinuationArgs::run()
 
         const bool show_progress = !quiet;
         if (show_progress) {
-            fmt::println("Model: {} ({})  dim={}  mode={}  param={} (init={:.6g}, range=[{:.6g}, {:.6g}])",
-                sys.m_name, sys.m_parameter_set, sys.m_nsys,
-                (mode == TWIST::Local::LocalMode::twave ? "twave" : "ode"),
-                sys.m_parameter_name, p0, cfg.parmin, cfg.parmax);
+            fmt::println("Model: {} ({})  dim={}  mode={}  param={} (init={:.6g}, range=[{:.6g}, {:.6g}])", sys.m_name, sys.m_parameter_set, sys.m_nsys, (mode == TWIST::Local::LocalMode::twave ? "twave" : "ode"), sys.m_parameter_name, p0, cfg.parmin, cfg.parmax);
         }
 
         std::vector<TWIST::Local::EquilibriumBranch> eq_branches;
@@ -346,14 +338,15 @@ int LocalContinuationArgs::run()
                     return 1;
                 }
                 int idx = has_from_idx ? from_idx : 0;
-                if (idx < 0) idx += (int)src_br.count;
+                if (idx < 0) {
+                    idx += (int)src_br.count;
+                }
                 idx = std::max(0, std::min((int)src_br.count - 1, idx));
                 const auto &pt = src_br.pts[idx];
 
                 if (pt.stype == TWIST::Local::LocalBifType::hopf && pt.omega > 1e-12) {
                     if (show_progress) {
-                        fmt::println("\n[lc_0] Switching to limit cycles from {}[{}] (HB at {}={:.6g})...",
-                            from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
+                        fmt::println("\n[lc_0] Switching to limit cycles from {}[{}] (HB at {}={:.6g})...", from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
                     }
                     if (lc_solver.initFromHopf(pt, cfg)) {
                         TWIST::Local::LimitCycleBranch lc0;
@@ -367,8 +360,7 @@ int LocalContinuationArgs::run()
                 }
                 else {
                     if (show_progress) {
-                        fmt::println("\n[eq_0] Continuing equilibria from {}[{}] ({}={:.6g})...",
-                            from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
+                        fmt::println("\n[eq_0] Continuing equilibria from {}[{}] ({}={:.6g})...", from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
                     }
                     TWIST::Local::EquilibriumBranch eq0;
                     eq0.name = "eq_0";
@@ -387,7 +379,9 @@ int LocalContinuationArgs::run()
                     return 1;
                 }
                 int idx = has_from_idx ? from_idx : ((int)src_br.count - 1);
-                if (idx < 0) idx += (int)src_br.count;
+                if (idx < 0) {
+                    idx += (int)src_br.count;
+                }
                 idx = std::max(0, std::min((int)src_br.count - 1, idx));
                 const auto &pt = src_br.pts[idx];
 
@@ -397,8 +391,7 @@ int LocalContinuationArgs::run()
                 lc0.parent_index = idx;
                 if (pt.stype == TWIST::Local::LocalBifType::periodDoubling && pt.has_pd_info) {
                     if (show_progress) {
-                        fmt::println("\n[lc_0] Switching to 2T cycles from {}[{}] (PD at {}={:.6g})...",
-                            from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
+                        fmt::println("\n[lc_0] Switching to 2T cycles from {}[{}] (PD at {}={:.6g})...", from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex]);
                     }
                     if (lc_solver.initFromPD(pt, cfg)) {
                         lc_solver.continueBranch(cfg, lc0, false, show_progress);
@@ -408,8 +401,7 @@ int LocalContinuationArgs::run()
                 }
                 else {
                     if (show_progress) {
-                        fmt::println("\n[lc_0] Continuing limit cycles from {}[{}] ({}={:.6g}, T={:.6g})...",
-                            from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex], pt.T);
+                        fmt::println("\n[lc_0] Continuing limit cycles from {}[{}] ({}={:.6g}, T={:.6g})...", from_branch, idx, sys.m_parameter_name, pt.p[sys.m_pindex], pt.T);
                     }
                     if (lc_solver.initFromLimitCyclePoint(pt, cfg)) {
                         lc_solver.continueBranch(cfg, lc0, (cfg.forward && cfg.backward), show_progress);
@@ -452,9 +444,7 @@ int LocalContinuationArgs::run()
                 if (task.bif_type == TWIST::Local::LocalBifType::hopf && sys.m_nsys >= 2) {
                     const std::string br_name = fmt::format("lc_{}", lc_branches.size());
                     if (show_progress) {
-                        fmt::println(COLOR_CYAN "\n[{}] Hopf branch switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET,
-                            br_name, task.src_branch_name, task.src_pt_idx,
-                            sys.m_parameter_name, bif_pt.p[sys.m_pindex], (2.0 * M_PI) / bif_pt.omega);
+                        fmt::println(COLOR_CYAN "\n[{}] Hopf branch switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET, br_name, task.src_branch_name, task.src_pt_idx, sys.m_parameter_name, bif_pt.p[sys.m_pindex], (2.0 * M_PI) / bif_pt.omega);
                     }
                     if (lc_solver.initFromHopf(bif_pt, cfg)) {
                         TWIST::Local::LimitCycleBranch lc_br;
@@ -466,8 +456,7 @@ int LocalContinuationArgs::run()
                         lc_branches.push_back(std::move(lc_br));
                     }
                     else if (show_progress) {
-                        fmt::println(COLOR_YELLOW "  WARNING: Could not initialize limit cycle from HB at {}={:.6g}" COLOR_RESET,
-                            sys.m_parameter_name, bif_pt.p[sys.m_pindex]);
+                        fmt::println(COLOR_YELLOW "  WARNING: Could not initialize limit cycle from HB at {}={:.6g}" COLOR_RESET, sys.m_parameter_name, bif_pt.p[sys.m_pindex]);
                     }
                 }
                 else if (task.bif_type == TWIST::Local::LocalBifType::branchPoint) {
@@ -477,9 +466,7 @@ int LocalContinuationArgs::run()
                         // Guard against stepping slightly into an already-explored zero step
                         const std::string br_name = fmt::format("eq_{}", eq_branches.size());
                         if (show_progress) {
-                            fmt::println(COLOR_CYAN "\n[{}] Branch Point switch from {}[{}] ({}={:.6g})..." COLOR_RESET,
-                                br_name, task.src_branch_name, task.src_pt_idx,
-                                sys.m_parameter_name, bif_pt.p[sys.m_pindex]);
+                            fmt::println(COLOR_CYAN "\n[{}] Branch Point switch from {}[{}] ({}={:.6g})..." COLOR_RESET, br_name, task.src_branch_name, task.src_pt_idx, sys.m_parameter_name, bif_pt.p[sys.m_pindex]);
                         }
                         TWIST::Local::EquilibriumPoint bp_seed = bif_pt;
                         memcpy(bp_seed.tangent, sec_tang.data(), (size_t)m1 * sizeof(double));
@@ -509,9 +496,7 @@ int LocalContinuationArgs::run()
                 const auto &pd_pt = src->pts[task.src_pt_idx];
                 const std::string br_name = fmt::format("lc_{}", lc_branches.size());
                 if (show_progress) {
-                    fmt::println(COLOR_CYAN "\n[{}] Period-doubling 2T switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET,
-                        br_name, task.src_branch_name, task.src_pt_idx,
-                        sys.m_parameter_name, pd_pt.p[sys.m_pindex], 2.0 * pd_pt.T);
+                    fmt::println(COLOR_CYAN "\n[{}] Period-doubling 2T switch from {}[{}] ({}={:.6g}, T0={:.6g})..." COLOR_RESET, br_name, task.src_branch_name, task.src_pt_idx, sys.m_parameter_name, pd_pt.p[sys.m_pindex], 2.0 * pd_pt.T);
                 }
                 if (lc_solver.initFromPD(pd_pt, cfg)) {
                     TWIST::Local::LimitCycleBranch lc_br;
@@ -532,14 +517,7 @@ int LocalContinuationArgs::run()
             std::filesystem::create_directories(out_parent);
         }
 
-        TWIST::Local::LocalHDF5Archive::write(
-            out_path,
-            sys,
-            eq_branches.empty() ? nullptr : eq_branches.data(),
-            (ptrdiff_t)eq_branches.size(),
-            lc_branches.empty() ? nullptr : lc_branches.data(),
-            (ptrdiff_t)lc_branches.size()
-        );
+        TWIST::Local::LocalHDF5Archive::write(out_path, sys, eq_branches.empty() ? nullptr : eq_branches.data(), (ptrdiff_t)eq_branches.size(), lc_branches.empty() ? nullptr : lc_branches.data(), (ptrdiff_t)lc_branches.size());
 
         if (show_progress) {
             fmt::println("\nSaved local continuation archive -> {}", out_path);

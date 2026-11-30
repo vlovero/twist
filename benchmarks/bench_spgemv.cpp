@@ -1,9 +1,9 @@
 #include "benchmark/benchmark.h"
 #include "collocator.h"
 #include "linalg.h"
-#include <vector>
-#include <random>
 #include <algorithm>
+#include <random>
+#include <vector>
 
 void gemv_1(const sparse::RealCSCMatrix &A, const double beta, double *y, const double alpha, const double *x)
 {

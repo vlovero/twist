@@ -23,7 +23,7 @@
 
 typedef std::tuple<size_t, const double *, const double *, const double *, const double *, const double *> _method_t;
 constexpr std::array<_method_t, 17> GL_methods = {
-    _method_t{ 0, NULL, NULL, NULL, NULL, NULL },                                                                                                   // for easier indexing
+    _method_t{ 0, NULL, NULL, NULL, NULL, NULL },                                                                                                         // for easier indexing
     _method_t{ TWIST::GL1::c_nstages, &TWIST::GL1::c_A[0], &TWIST::GL1::c_b[0], &TWIST::GL1::c_c[0], &TWIST::GL1::c_P[0], &TWIST::GL1::c_chat[0] },       // GL1
     _method_t{ TWIST::GL2::c_nstages, &TWIST::GL2::c_A[0], &TWIST::GL2::c_b[0], &TWIST::GL2::c_c[0], &TWIST::GL2::c_P[0], &TWIST::GL2::c_chat[0] },       // GL2
     _method_t{ TWIST::GL3::c_nstages, &TWIST::GL3::c_A[0], &TWIST::GL3::c_b[0], &TWIST::GL3::c_c[0], &TWIST::GL3::c_P[0], &TWIST::GL3::c_chat[0] },       // GL3

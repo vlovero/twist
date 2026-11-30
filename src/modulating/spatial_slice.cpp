@@ -143,12 +143,30 @@ namespace TWIST
             free(D_gl);
             D_gl = nullptr;
         }
-        if (m_rows) { free(m_rows); m_rows = nullptr; }
-        if (m_cols) { free(m_cols); m_cols = nullptr; }
-        if (m_vals) { free(m_vals); m_vals = nullptr; }
-        if (dm_rows) { free(dm_rows); dm_rows = nullptr; }
-        if (dm_cols) { free(dm_cols); dm_cols = nullptr; }
-        if (dm_vals) { free(dm_vals); dm_vals = nullptr; }
+        if (m_rows) {
+            free(m_rows);
+            m_rows = nullptr;
+        }
+        if (m_cols) {
+            free(m_cols);
+            m_cols = nullptr;
+        }
+        if (m_vals) {
+            free(m_vals);
+            m_vals = nullptr;
+        }
+        if (dm_rows) {
+            free(dm_rows);
+            dm_rows = nullptr;
+        }
+        if (dm_cols) {
+            free(dm_cols);
+            dm_cols = nullptr;
+        }
+        if (dm_vals) {
+            free(dm_vals);
+            dm_vals = nullptr;
+        }
         m_nnz = 0;
         dm_nnz = 0;
     }
@@ -227,14 +245,20 @@ namespace TWIST
             for (size_t j = 0; j < n_basis; j++) {
                 double den = 1.0;
                 for (size_t q = 0; q < n_basis; q++) {
-                    if (q != j) den *= (nodes_gl[j] - nodes_gl[q]);
+                    if (q != j) {
+                        den *= (nodes_gl[j] - nodes_gl[q]);
+                    }
                 }
                 double num = 0.0;
                 for (size_t k = 0; k < n_basis; k++) {
-                    if (k == j) continue;
+                    if (k == j) {
+                        continue;
+                    }
                     double prod = 1.0;
                     for (size_t q = 0; q < n_basis; q++) {
-                        if (q != j && q != k) prod *= (th - nodes_gl[q]);
+                        if (q != j && q != k) {
+                            prod *= (th - nodes_gl[q]);
+                        }
                     }
                     num += prod;
                 }

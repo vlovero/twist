@@ -64,8 +64,14 @@ namespace TWIST::Local
 
     void EquilibriumContinuer::freeBuffers()
     {
-        if (m_curr) { free(m_curr); m_curr = nullptr; }
-        if (m_ipiv) { free(m_ipiv); m_ipiv = nullptr; }
+        if (m_curr) {
+            free(m_curr);
+            m_curr = nullptr;
+        }
+        if (m_ipiv) {
+            free(m_ipiv);
+            m_ipiv = nullptr;
+        }
         m_prev = nullptr;
         m_trial = nullptr;
         m_tangent = nullptr;
@@ -105,12 +111,7 @@ namespace TWIST::Local
 
         // Compute generous flat scratch size for all operations (Newton, SVD, dgeev, refine, lyapunov)
         const ptrdiff_t n_state_slots = 5 * (ptrdiff_t)n_aug + m_np + 2 * m + 2 * m * m;
-        const ptrdiff_t scratch_needed = std::max<ptrdiff_t>({
-            (ptrdiff_t)n_h * (ptrdiff_t)n_h + 6 * (ptrdiff_t)n_h + 4 * m * m + 16 * m,
-            m * m + m_dgeev_lwork,
-            m * n_aug + m + m * m + n_aug * n_aug + m_dgesdd_lwork,
-            10 * m * m + 36 * m
-        });
+        const ptrdiff_t scratch_needed = std::max<ptrdiff_t>({ (ptrdiff_t)n_h * (ptrdiff_t)n_h + 6 * (ptrdiff_t)n_h + 4 * m * m + 16 * m, m * m + m_dgeev_lwork, m * n_aug + m + m * m + n_aug * n_aug + m_dgesdd_lwork, 10 * m * m + 36 * m });
         m_work_size = scratch_needed;
 
         m_curr = (double *)calloc((size_t)(n_state_slots + m_work_size), sizeof(double));
@@ -302,8 +303,12 @@ namespace TWIST::Local
                 }
             }
         }
-        if (out_n_unstable) *out_n_unstable = n_unst;
-        if (out_n_unst_complex) *out_n_unst_complex = n_unst_cplx;
+        if (out_n_unstable) {
+            *out_n_unstable = n_unst;
+        }
+        if (out_n_unst_complex) {
+            *out_n_unst_complex = n_unst_cplx;
+        }
     }
 
     bool EquilibriumContinuer::computeTangent(const bool init_from_svd)
@@ -316,7 +321,7 @@ namespace TWIST::Local
 
         if (init_from_svd) {
             // Compute exact 1D nullspace of [J | fp] (m x (m+1)) via SVD
-            double *J_rect = m_work; // m * (m + 1) column-major
+            double *J_rect = m_work;           // m * (m + 1) column-major
             double *J_sq = J_rect + m * n_aug; // unused temp, just layout
             double *S = J_sq;
             double *U = S + m;
@@ -353,7 +358,9 @@ namespace TWIST::Local
             else {
                 for (int j = 0; j < n_aug; j++) {
                     if (std::abs(m_tangent[j]) > 1e-10) {
-                        if (m_tangent[j] < 0.0) flipTangent();
+                        if (m_tangent[j] < 0.0) {
+                            flipTangent();
+                        }
                         break;
                     }
                 }
@@ -473,7 +480,9 @@ namespace TWIST::Local
             return false;
         }
         if (norm_r < ftol) {
-            if (out_niters) *out_niters = 0;
+            if (out_niters) {
+                *out_niters = 0;
+            }
             computeTangent(false);
             computeSpectrum();
             return true;
@@ -532,7 +541,9 @@ namespace TWIST::Local
             m_p[m_pindex] = m_curr[m];
 
             if ((norm_r < ftol) || (damp * norm_dx < xtol)) {
-                if (out_niters) *out_niters = niter + 1;
+                if (out_niters) {
+                    *out_niters = niter + 1;
+                }
                 if (!computeTangent(false)) {
                     memcpy(m_curr, m_prev, (size_t)n_aug * sizeof(double));
                     m_p[m_pindex] = m_curr[m];
@@ -620,7 +631,9 @@ namespace TWIST::Local
             memset(rhs1, 0, (size_t)naug * sizeof(double));
             rhs1[m] = 1.0;
             dgetrf(naug, naug, Maug, naug, m_ipiv, &info);
-            if (info != 0) break;
+            if (info != 0) {
+                break;
+            }
             dgetrs("N", naug, 1, Maug, naug, m_ipiv, rhs1, naug, &info);
             const double g = rhs1[m];
             memcpy(v1, rhs1, (size_t)m * sizeof(double));
@@ -628,7 +641,9 @@ namespace TWIST::Local
             memset(rhs2, 0, (size_t)naug * sizeof(double));
             rhs2[m] = 1.0;
             dgetrf(naug, naug, MaugT, naug, ipivT, &info);
-            if (info != 0) break;
+            if (info != 0) {
+                break;
+            }
             dgetrs("N", naug, 1, MaugT, naug, ipivT, rhs2, naug, &info);
             memcpy(w1, rhs2, (size_t)m * sizeof(double));
 
@@ -681,11 +696,15 @@ namespace TWIST::Local
             }
             Mnewton[m * naug + m] = gp;
 
-            for (int i = 0; i < m; i++) rhs[i] = -f[i];
+            for (int i = 0; i < m; i++) {
+                rhs[i] = -f[i];
+            }
             rhs[m] = -g;
 
             dgetrf(naug, naug, Mnewton, naug, ipivN, &info);
-            if (info != 0) break;
+            if (info != 0) {
+                break;
+            }
             dgetrs("N", naug, 1, Mnewton, naug, ipivN, rhs, naug, &info);
 
             double norm_step = 0.0;
@@ -696,7 +715,9 @@ namespace TWIST::Local
             m_curr[m] += rhs[m];
             p_val = m_curr[m];
             norm_step = std::sqrt(norm_step + rhs[m] * rhs[m]);
-            if (!std::isfinite(norm_step)) break;
+            if (!std::isfinite(norm_step)) {
+                break;
+            }
 
             if (norm_step < 1e-10 && std::abs(g) < 1e-10 && norm2_vec(m, f) < 1e-10) {
                 memcpy(m_prev, m_curr, (size_t)naug * sizeof(double));
@@ -811,7 +832,9 @@ namespace TWIST::Local
             rhs[2 * m] = -(v0_phi - 1.0);
 
             dgetrf(n_ws, n_ws, M_ws, n_ws, m_ipiv, &info);
-            if (info != 0) break;
+            if (info != 0) {
+                break;
+            }
             dgetrs("N", n_ws, 1, M_ws, n_ws, m_ipiv, rhs, n_ws, &info);
 
             double norm_dx = 0.0;
@@ -823,7 +846,9 @@ namespace TWIST::Local
             m_curr[m] += rhs[2 * m];
             p_val = m_curr[m];
             norm_dx = std::sqrt(norm_dx + rhs[2 * m] * rhs[2 * m]);
-            if (!std::isfinite(norm_dx)) break;
+            if (!std::isfinite(norm_dx)) {
+                break;
+            }
 
             if (norm_dx < 1e-10) {
                 memcpy(m_prev, m_curr, (size_t)(m + 1) * sizeof(double));
@@ -875,7 +900,9 @@ namespace TWIST::Local
             v_im[i] = m_vr[(min_idx + 1) * m + i];
             norm_sq += v_re[i] * v_re[i] + v_im[i] * v_im[i];
         }
-        if (!(norm_sq > 0.0)) return false;
+        if (!(norm_sq > 0.0)) {
+            return false;
+        }
         const double nfac = 1.0 / std::sqrt(norm_sq);
         for (int i = 0; i < m; i++) {
             v_re[i] *= nfac;
@@ -977,7 +1004,9 @@ namespace TWIST::Local
             rhs[3 * m + 1] = -phase_val;
 
             dgetrf(n_h, n_h, M_h, n_h, m_ipiv, &info);
-            if (info != 0) break;
+            if (info != 0) {
+                break;
+            }
             dgetrs("N", n_h, 1, M_h, n_h, m_ipiv, rhs, n_h, &info);
 
             double norm_dx = 0.0;
@@ -991,7 +1020,9 @@ namespace TWIST::Local
             m_curr[m] += rhs[3 * m + 1];
             p_val = m_curr[m];
             norm_dx = std::sqrt(norm_dx + rhs[3 * m] * rhs[3 * m] + rhs[3 * m + 1] * rhs[3 * m + 1]);
-            if (!std::isfinite(norm_dx)) break;
+            if (!std::isfinite(norm_dx)) {
+                break;
+            }
 
             if (norm_dx < 1e-10) {
                 memcpy(m_prev, m_curr, (size_t)(m + 1) * sizeof(double));
@@ -1088,15 +1119,21 @@ namespace TWIST::Local
         }
 
         auto eval_B_real = [&](const double *base_x, const double *u, const double *v, double *out) {
-            for (int i = 0; i < n; i++) work_x[i] = base_x[i] + h * v[i];
+            for (int i = 0; i < n; i++) {
+                work_x[i] = base_x[i] + h * v[i];
+            }
             m_sys->evalFjac(work_x, m_p, J_p);
-            for (int i = 0; i < n; i++) work_x[i] = base_x[i] - h * v[i];
+            for (int i = 0; i < n; i++) {
+                work_x[i] = base_x[i] - h * v[i];
+            }
             m_sys->evalFjac(work_x, m_p, J_m);
             // Note: evalFjac outputs row-major J, so trans="T" computes J * u in column-major BLAS!
             dgemv("T", n, n, 1.0, J_p, n, u, 1, 0.0, out, 1);
             dgemv("T", n, n, -1.0, J_m, n, u, 1, 1.0, out, 1);
             const double inv2h = 0.5 / h;
-            for (int i = 0; i < n; i++) out[i] *= inv2h;
+            for (int i = 0; i < n; i++) {
+                out[i] *= inv2h;
+            }
         };
 
         auto eval_B_cplx = [&](const double *base_x, const cplx *u, const cplx *v, cplx *out) {
@@ -1123,11 +1160,15 @@ namespace TWIST::Local
         }
         eval_B_real(base_plus, w_uR, w_uR, w_BRR);
         eval_B_real(base_minus, w_uR, w_uR, w_BII);
-        for (int i = 0; i < n; i++) C_RRR[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        for (int i = 0; i < n; i++) {
+            C_RRR[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        }
 
         eval_B_real(base_plus, w_uI, w_uR, w_BRR);
         eval_B_real(base_minus, w_uI, w_uR, w_BII);
-        for (int i = 0; i < n; i++) C_IRR[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        for (int i = 0; i < n; i++) {
+            C_IRR[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        }
 
         for (int i = 0; i < n; i++) {
             base_plus[i] = m_curr[i] + h * w_uI[i];
@@ -1135,11 +1176,15 @@ namespace TWIST::Local
         }
         eval_B_real(base_plus, w_uR, w_uI, w_BRR);
         eval_B_real(base_minus, w_uR, w_uI, w_BII);
-        for (int i = 0; i < n; i++) C_RII[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        for (int i = 0; i < n; i++) {
+            C_RII[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        }
 
         eval_B_real(base_plus, w_uI, w_uI, w_BRR);
         eval_B_real(base_minus, w_uI, w_uI, w_BII);
-        for (int i = 0; i < n; i++) C_III[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        for (int i = 0; i < n; i++) {
+            C_III[i] = (w_BRR[i] - w_BII[i]) / (2.0 * h);
+        }
 
         cplx term1(0.0, 0.0);
         for (int i = 0; i < n; i++) {
@@ -1149,17 +1194,23 @@ namespace TWIST::Local
 
         // Term 2: -2 <p, B(q, J^{-1} B(q, q_bar))>
         eval_B_cplx(m_curr, q, q_bar, B_qqbar);
-        for (int i = 0; i < n; i++) invA_Bqqbar_real[i] = B_qqbar[i].real();
+        for (int i = 0; i < n; i++) {
+            invA_Bqqbar_real[i] = B_qqbar[i].real();
+        }
         m_sys->evalFjac(m_curr, m_p, A_real);
         dlatrn(n, A_real, n); // convert row-major to column-major!
         int info = 0;
         dgetrf(n, n, A_real, n, m_ipiv, &info);
         dgetrs("N", n, 1, A_real, n, m_ipiv, invA_Bqqbar_real, n, &info);
-        for (int i = 0; i < n; i++) invA_Bqqbar[i] = cplx(invA_Bqqbar_real[i], 0.0);
+        for (int i = 0; i < n; i++) {
+            invA_Bqqbar[i] = cplx(invA_Bqqbar_real[i], 0.0);
+        }
         eval_B_cplx(m_curr, q, invA_Bqqbar, B_q_invA);
 
         cplx term2(0.0, 0.0);
-        for (int i = 0; i < n; i++) term2 += std::conj(p_normed[i]) * B_q_invA[i];
+        for (int i = 0; i < n; i++) {
+            term2 += std::conj(p_normed[i]) * B_q_invA[i];
+        }
         term2 *= -2.0;
 
         // Term 3: <p, B(q_bar, (2i*w0 I - J)^{-1} B(q, q))>
@@ -1178,7 +1229,9 @@ namespace TWIST::Local
         eval_B_cplx(m_curr, q_bar, invM_Bqq, B_qbar_invM);
 
         cplx term3(0.0, 0.0);
-        for (int i = 0; i < n; i++) term3 += std::conj(p_normed[i]) * B_qbar_invM[i];
+        for (int i = 0; i < n; i++) {
+            term3 += std::conj(p_normed[i]) * B_qbar_invM[i];
+        }
 
         return (term1 + term2 + term3).real() / (2.0 * omega0);
     }
@@ -1324,7 +1377,9 @@ namespace TWIST::Local
                         }
                     }
                 }
-                if (best == std::numeric_limits<double>::max()) return false;
+                if (best == std::numeric_limits<double>::max()) {
+                    return false;
+                }
             }
             return true;
         };
@@ -1336,12 +1391,20 @@ namespace TWIST::Local
         }
         else if (bif_kind == 1) {
             // Evaluate det sign at a and b
-            if (!eval_scalar(0.0, fa)) return false;
-            if (!eval_scalar(1.0, fb)) return false;
+            if (!eval_scalar(0.0, fa)) {
+                return false;
+            }
+            if (!eval_scalar(1.0, fb)) {
+                return false;
+            }
         }
         else {
-            if (!eval_scalar(0.0, fa)) return false;
-            if (!eval_scalar(1.0, fb)) return false;
+            if (!eval_scalar(0.0, fa)) {
+                return false;
+            }
+            if (!eval_scalar(1.0, fb)) {
+                return false;
+            }
         }
         if (fa * fb > 0.0) {
             return false;
@@ -1359,7 +1422,9 @@ namespace TWIST::Local
             double fm = 0.0;
             if (!eval_scalar(s_mid, fm)) {
                 s_mid = 0.5 * (a + b);
-                if (!eval_scalar(s_mid, fm)) return false;
+                if (!eval_scalar(s_mid, fm)) {
+                    return false;
+                }
             }
             c_s = s_mid;
             fc = fm;
@@ -1378,8 +1443,7 @@ namespace TWIST::Local
         (void)c_s;
 
         // Polish at converged point if Hopf or LP
-        const LocalBifType st = (bif_kind == 0) ? LocalBifType::saddleNode
-                              : ((bif_kind == 1) ? LocalBifType::branchPoint : LocalBifType::hopf);
+        const LocalBifType st = (bif_kind == 0) ? LocalBifType::saddleNode : ((bif_kind == 1) ? LocalBifType::branchPoint : LocalBifType::hopf);
         exportPoint(out_pt, st);
         if (st == LocalBifType::hopf) {
             computeHopfNormalForm(out_pt);
@@ -1398,7 +1462,9 @@ namespace TWIST::Local
         memcpy(out_pt.wi, m_wi, (size_t)m_nsys * sizeof(double));
         int n_unst = 0;
         for (ptrdiff_t i = 0; i < m_nsys; i++) {
-            if (m_wr[i] > 0.0) n_unst++;
+            if (m_wr[i] > 0.0) {
+                n_unst++;
+            }
         }
         out_pt.n_unstable = n_unst;
         out_pt.stype = stype;
@@ -1433,13 +1499,7 @@ namespace TWIST::Local
         return (ds < 0.0 ? -mag : mag);
     }
 
-    void EquilibriumContinuer::continueDirection(
-        const EquilibriumPoint &start_pt,
-        const double ds_init,
-        const LocalContinuationConfig &cfg,
-        EquilibriumBranch &out_branch,
-        const bool show_progress
-    )
+    void EquilibriumContinuer::continueDirection(const EquilibriumPoint &start_pt, const double ds_init, const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress)
     {
         out_branch.clear();
         setState(start_pt.y, start_pt.p);
@@ -1603,15 +1663,11 @@ namespace TWIST::Local
             }
 
             if (detected.size() > 1) {
-                std::sort(detected.begin(), detected.end(), [](const BifCandidate &a, const BifCandidate &b) {
-                    return a.s_dist < b.s_dist;
-                });
+                std::sort(detected.begin(), detected.end(), [](const BifCandidate &a, const BifCandidate &b) { return a.s_dist < b.s_dist; });
             }
             for (auto &cand : detected) {
                 if (show_progress) {
-                    fmt::println("\n  " COLOR_GREEN "[{}]" COLOR_RESET " {} = {:.6e}{}",
-                        bif_type_short(cand.pt.stype), m_sys->m_parameter_name, cand.pt.p[m_pindex],
-                        cand.pt.has_hopf_info ? fmt::format("  (omega = {:.5f}, l1 = {:+.3e})", cand.pt.omega, cand.pt.l1) : "");
+                    fmt::println("\n  " COLOR_GREEN "[{}]" COLOR_RESET " {} = {:.6e}{}", bif_type_short(cand.pt.stype), m_sys->m_parameter_name, cand.pt.p[m_pindex], cand.pt.has_hopf_info ? fmt::format("  (omega = {:.5f}, l1 = {:+.3e})", cand.pt.omega, cand.pt.l1) : "");
                 }
                 out_branch.pushBackMove(std::move(cand.pt));
             }
@@ -1649,12 +1705,7 @@ namespace TWIST::Local
         signal(SIGINT, prev_sigint);
     }
 
-    void EquilibriumContinuer::run(
-        const EquilibriumPoint &start_pt,
-        const LocalContinuationConfig &cfg,
-        EquilibriumBranch &out_branch,
-        const bool show_progress
-    )
+    void EquilibriumContinuer::run(const EquilibriumPoint &start_pt, const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress)
     {
         const double ds_mag = (cfg.ds != 0.0) ? std::abs(cfg.ds) : std::max(1e-4, 0.01 * (cfg.parmax - cfg.parmin));
         const bool do_both = (cfg.forward == cfg.backward);
@@ -1685,11 +1736,7 @@ namespace TWIST::Local
         }
     }
 
-    void EquilibriumContinuer::runFromStart(
-        const LocalContinuationConfig &cfg,
-        EquilibriumBranch &out_branch,
-        const bool show_progress
-    )
+    void EquilibriumContinuer::runFromStart(const LocalContinuationConfig &cfg, EquilibriumBranch &out_branch, const bool show_progress)
     {
         setState(m_sys->m_y_init, m_sys->m_p_init);
         if (cfg.refine_init) {

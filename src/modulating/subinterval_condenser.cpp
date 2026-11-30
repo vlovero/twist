@@ -109,12 +109,8 @@ namespace TWIST
             if (max_t < 2) {
                 return false;
             }
-            const int inner_nt = (n_complex > 0)
-                ? choose_omp_threads<std::complex<double>>((ptrdiff_t)n_sub, flops_blk, min_thresh)
-                : choose_omp_threads<double>((ptrdiff_t)n_sub, flops_blk, min_thresh);
-            const double par_speedup = (n_real > 0 && n_complex > 0)
-                ? ((double)n_real + 4.0 * (double)n_complex) / 4.0
-                : (double)std::min<size_t>(n_trees, (size_t)max_t);
+            const int inner_nt = (n_complex > 0) ? choose_omp_threads<std::complex<double>>((ptrdiff_t)n_sub, flops_blk, min_thresh) : choose_omp_threads<double>((ptrdiff_t)n_sub, flops_blk, min_thresh);
+            const double par_speedup = (n_real > 0 && n_complex > 0) ? ((double)n_real + 4.0 * (double)n_complex) / 4.0 : (double)std::min<size_t>(n_trees, (size_t)max_t);
             return par_speedup >= 0.9 * (double)inner_nt;
         }
     } // namespace
@@ -134,12 +130,30 @@ namespace TWIST
             umfpack_di_free_symbolic(&m_umf_symbolic);
             m_umf_symbolic = nullptr;
         }
-        if (m_umf_Ap) { free(m_umf_Ap); m_umf_Ap = nullptr; }
-        if (m_umf_Ai) { free(m_umf_Ai); m_umf_Ai = nullptr; }
-        if (m_umf_Ax) { free(m_umf_Ax); m_umf_Ax = nullptr; }
-        if (m_umf_Wi) { free(m_umf_Wi); m_umf_Wi = nullptr; }
-        if (m_umf_W) { free(m_umf_W); m_umf_W = nullptr; }
-        if (m_umf_rhs) { free(m_umf_rhs); m_umf_rhs = nullptr; }
+        if (m_umf_Ap) {
+            free(m_umf_Ap);
+            m_umf_Ap = nullptr;
+        }
+        if (m_umf_Ai) {
+            free(m_umf_Ai);
+            m_umf_Ai = nullptr;
+        }
+        if (m_umf_Ax) {
+            free(m_umf_Ax);
+            m_umf_Ax = nullptr;
+        }
+        if (m_umf_Wi) {
+            free(m_umf_Wi);
+            m_umf_Wi = nullptr;
+        }
+        if (m_umf_W) {
+            free(m_umf_W);
+            m_umf_W = nullptr;
+        }
+        if (m_umf_rhs) {
+            free(m_umf_rhs);
+            m_umf_rhs = nullptr;
+        }
         m_umf_n = 0;
         m_umf_nnz = 0;
         m_umf_nnz_cap = 0;
@@ -676,7 +690,9 @@ namespace TWIST
                 memcpy(r_tilde, rj, n * sizeof(double));
                 for (size_t l = 0; l < j; l++) {
                     const double Ljl = rm.L_irk[j * st + l];
-                    if (Ljl == 0.0) continue;
+                    if (Ljl == 0.0) {
+                        continue;
+                    }
                     const double *vl = &v_stages[l * n];
                     for (size_t i = 0; i < n; i++) {
                         r_tilde[i] += Ljl * vl[i];
@@ -707,7 +723,9 @@ namespace TWIST
                 memset(nrj, 0, n * sizeof(double));
                 for (size_t l = 1; l < st; l++) {
                     const double djl = rm.L_irk_diff[j * st + l];
-                    if (djl == 0.0) continue;
+                    if (djl == 0.0) {
+                        continue;
+                    }
                     const double *vl = &v_stages[l * n];
                     for (size_t i = 0; i < n; i++) {
                         nrj[i] += djl * vl[i];
@@ -731,7 +749,9 @@ namespace TWIST
             memcpy(r_tilde, rj, block_len * sizeof(double));
             for (size_t l = 0; l < j; l++) {
                 const double Ljl = rm.L_irk[j * st + l];
-                if (Ljl == 0.0) continue;
+                if (Ljl == 0.0) {
+                    continue;
+                }
                 const double *vl = &v_stages[l * block_len];
                 for (size_t p = 0; p < block_len; p++) {
                     r_tilde[p] += Ljl * vl[p];
@@ -768,7 +788,9 @@ namespace TWIST
                 memset(nrj, 0, block_len * sizeof(double));
                 for (size_t l = 1; l < st; l++) {
                     const double djl = rm.L_irk_diff[j * st + l];
-                    if (djl == 0.0) continue;
+                    if (djl == 0.0) {
+                        continue;
+                    }
                     const double *vl = &v_stages[l * block_len];
                     for (size_t p = 0; p < block_len; p++) {
                         nrj[p] += djl * vl[p];
@@ -798,9 +820,7 @@ namespace TWIST
             m_umf_n = N_tot;
         }
 
-        const bool sig_changed = (m_umf_symbolic == nullptr) ||
-            (m_umf_sig_nnodes != slice->nnodes) || (m_umf_sig_node != m) ||
-            (m_umf_sig_ncol != ncol) || (m_umf_sig_st != st) || (m_umf_sig_mnnz != slice->m_nnz);
+        const bool sig_changed = (m_umf_symbolic == nullptr) || (m_umf_sig_nnodes != slice->nnodes) || (m_umf_sig_node != m) || (m_umf_sig_ncol != ncol) || (m_umf_sig_st != st) || (m_umf_sig_mnnz != slice->m_nnz);
 
         // Precompute T_GL^{-1} row helpers
         double sum_a_inv[ncol];
@@ -820,7 +840,11 @@ namespace TWIST
             top_node_corr += slice->c_b[i] * s_row;
         }
 
-        struct RowVal { int32_t r; double v; };
+        struct RowVal
+        {
+            int32_t r;
+            double v;
+        };
         RowVal entries[128];
 
         if (sig_changed) {
@@ -888,7 +912,9 @@ namespace TWIST
                             }
                             const double mass_fac = -slice->h[k] / dtau_T;
                             for (size_t nz = 0; nz < slice->m_nnz; nz++) {
-                                if ((size_t)slice->m_cols[nz] != c) continue;
+                                if ((size_t)slice->m_cols[nz] != c) {
+                                    continue;
+                                }
                                 const size_t r_m = (size_t)slice->m_rows[nz];
                                 const double mv = mass_fac * slice->m_vals[nz];
                                 for (size_t j = 0; j < st; j++) {
@@ -936,8 +962,12 @@ namespace TWIST
                 int32_t lo = lo0, hi = hi0;
                 while (lo < hi) {
                     const int32_t mid = lo + (hi - lo) / 2;
-                    if (m_umf_Ai[mid] < row) lo = mid + 1;
-                    else hi = mid;
+                    if (m_umf_Ai[mid] < row) {
+                        lo = mid + 1;
+                    }
+                    else {
+                        hi = mid;
+                    }
                 }
                 if (lo < hi0 && m_umf_Ai[lo] == row) {
                     m_umf_Ax[lo] += val;
@@ -983,7 +1013,9 @@ namespace TWIST
                             }
                             const double mass_fac = -slice->h[k] / dtau_T;
                             for (size_t nz = 0; nz < slice->m_nnz; nz++) {
-                                if ((size_t)slice->m_cols[nz] != c) continue;
+                                if ((size_t)slice->m_cols[nz] != c) {
+                                    continue;
+                                }
                                 const size_t r_m = (size_t)slice->m_rows[nz];
                                 const double mv = mass_fac * slice->m_vals[nz];
                                 for (size_t j = 0; j < st; j++) {
@@ -1504,9 +1536,7 @@ namespace TWIST
     {
         const size_t total = m_st * m_n_space;
         const size_t clamped_dim = std::min<size_t>((size_t)std::max(1, subinterval_local_gmres_subspace_dim), std::max<size_t>(1, total));
-        const int restart = (clamped_dim > (size_t)std::numeric_limits<int>::max())
-            ? std::numeric_limits<int>::max()
-            : static_cast<int>(clamped_dim);
+        const int restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(clamped_dim);
         const size_t lwork = Krylov::gmres_lwork(total, restart);
         if (m_gmres_work_cap < lwork) {
             m_gmres_work = (double *)realloc(m_gmres_work, lwork * sizeof(double));
@@ -1939,14 +1969,14 @@ namespace TWIST
 
         if (m_active_bgs) {
             ensureBatchWorkspace(K, n, st, 2 * K + 2 * block_len + 2 * st * n);
-            double *v_buf = m_cmat_buf;                       // st_block
-            double *res_buf = v_buf + st_block;               // st_block
-            double *corr_buf = res_buf + st_block;            // st_block
-            double *res_next = corr_buf + st_block;           // st_block
-            double *rhs_copy = res_next + st_block;           // st_block
-            double *b_ej_tmp = rhs_copy + st_block;           // 2 * block_len
-            double *col_rhs_norm = b_ej_tmp + 2 * block_len;  // K
-            double *col_prev_res = col_rhs_norm + K;          // K
+            double *v_buf = m_cmat_buf;                      // st_block
+            double *res_buf = v_buf + st_block;              // st_block
+            double *corr_buf = res_buf + st_block;           // st_block
+            double *res_next = corr_buf + st_block;          // st_block
+            double *rhs_copy = res_next + st_block;          // st_block
+            double *b_ej_tmp = rhs_copy + st_block;          // 2 * block_len
+            double *col_rhs_norm = b_ej_tmp + 2 * block_len; // K
+            double *col_prev_res = col_rhs_norm + K;         // K
 
             memcpy(rhs_copy, rhs_stages, st_block * sizeof(double));
             unsigned char col_active[K];
@@ -1961,7 +1991,9 @@ namespace TWIST
                 }
                 col_rhs_norm[j] = std::sqrt(sq);
                 col_active[j] = (col_rhs_norm[j] > 0.0) ? 1 : 0;
-                if (col_active[j]) any_active = true;
+                if (col_active[j]) {
+                    any_active = true;
+                }
             }
             if (!any_active) {
                 memset(dk_stages, 0, st_block * sizeof(double));
@@ -1975,7 +2007,9 @@ namespace TWIST
 
             any_active = false;
             for (size_t j = 0; j < K; j++) {
-                if (!col_active[j]) continue;
+                if (!col_active[j]) {
+                    continue;
+                }
                 double sq = 0.0;
                 for (size_t l = 0; l < st; l++) {
                     const double *col = &res_buf[l * block_len + j * n];
@@ -1997,7 +2031,9 @@ namespace TWIST
                 m_stat_richardson_sweeps += K;
                 applyBgsSweepBatch(K, res_buf, corr_buf, v_buf, res_next, b_ej_tmp);
                 for (size_t j = 0; j < K; j++) {
-                    if (!col_active[j]) continue;
+                    if (!col_active[j]) {
+                        continue;
+                    }
                     for (size_t l = 0; l < st; l++) {
                         double *dcol = &dk_stages[l * block_len + j * n];
                         const double *ccol = &corr_buf[l * block_len + j * n];
@@ -2009,7 +2045,9 @@ namespace TWIST
                 memcpy(res_buf, res_next, st_block * sizeof(double));
                 any_active = false;
                 for (size_t j = 0; j < K; j++) {
-                    if (!col_active[j]) continue;
+                    if (!col_active[j]) {
+                        continue;
+                    }
                     double sq = 0.0;
                     for (size_t l = 0; l < st; l++) {
                         const double *col = &res_buf[l * block_len + j * n];
@@ -2066,12 +2104,12 @@ namespace TWIST
         }
 
         ensureBatchWorkspace(K, n, st, 2 * K + 2 * st * n);
-        double *pc_work = m_cmat_buf;                        // 2 * st_block
-        double *res_buf = pc_work + 2 * st_block;            // st_block
-        double *corr_buf = res_buf + st_block;               // st_block
-        double *w_buf = corr_buf + st_block;                 // st_block
-        double *col_rhs_norm = w_buf + st_block;             // K
-        double *col_prev_res = col_rhs_norm + K;             // K
+        double *pc_work = m_cmat_buf;             // 2 * st_block
+        double *res_buf = pc_work + 2 * st_block; // st_block
+        double *corr_buf = res_buf + st_block;    // st_block
+        double *w_buf = corr_buf + st_block;      // st_block
+        double *col_rhs_norm = w_buf + st_block;  // K
+        double *col_prev_res = col_rhs_norm + K;  // K
 
         double *rhs_copy = col_prev_res + K; // st_block (we reserved 6*st_block total)
         memcpy(rhs_copy, rhs_stages, st_block * sizeof(double));
@@ -2090,7 +2128,9 @@ namespace TWIST
             }
             col_rhs_norm[j] = std::sqrt(sq);
             col_active[j] = (col_rhs_norm[j] > 0.0) ? 1 : 0;
-            if (col_active[j]) any_active = true;
+            if (col_active[j]) {
+                any_active = true;
+            }
         }
         if (!any_active) {
             return;
@@ -2099,7 +2139,9 @@ namespace TWIST
         applyDeltaStageOpBatch(K, dk_stages, res_buf, w_buf);
         any_active = false;
         for (size_t j = 0; j < K; j++) {
-            if (!col_active[j]) continue;
+            if (!col_active[j]) {
+                continue;
+            }
             double sq = 0.0;
             for (size_t l = 0; l < st; l++) {
                 const double *col = &res_buf[l * block_len + j * n];
@@ -2121,7 +2163,9 @@ namespace TWIST
             m_stat_richardson_sweeps += K;
             applyPrecondOnlyBatch(K, res_buf, corr_buf, pc_work, m_cmat_cbuf);
             for (size_t j = 0; j < K; j++) {
-                if (!col_active[j]) continue;
+                if (!col_active[j]) {
+                    continue;
+                }
                 for (size_t l = 0; l < st; l++) {
                     double *dcol = &dk_stages[l * block_len + j * n];
                     const double *ccol = &corr_buf[l * block_len + j * n];
@@ -2133,7 +2177,9 @@ namespace TWIST
             applyDeltaStageOpBatch(K, corr_buf, res_buf, w_buf);
             any_active = false;
             for (size_t j = 0; j < K; j++) {
-                if (!col_active[j]) continue;
+                if (!col_active[j]) {
+                    continue;
+                }
                 double sq = 0.0;
                 for (size_t l = 0; l < st; l++) {
                     const double *col = &res_buf[l * block_len + j * n];
@@ -2232,7 +2278,9 @@ namespace TWIST
                     double *dst_col = &rhs_chunk[slot * n];
 
                     for (size_t nz = 0; nz < m_slice->m_nnz; nz++) {
-                        if ((size_t)m_slice->m_cols[nz] != var_c) continue;
+                        if ((size_t)m_slice->m_cols[nz] != var_c) {
+                            continue;
+                        }
                         const size_t r = (size_t)m_slice->m_rows[nz];
                         const double scale_mv = hk * m_slice->m_vals[nz];
                         dst_col[stride_k + r] += scale_mv * m_slice->c_b[i_s];
@@ -2257,7 +2305,9 @@ namespace TWIST
             memset(e_vec, 0, K_full * sizeof(double));
             size_t slot = 0;
             auto flush_batch = [&](size_t ck) {
-                if (ck == 0) return;
+                if (ck == 0) {
+                    return;
+                }
                 const size_t block_len = n * ck;
                 for (size_t l = 1; l < st; l++) {
                     memcpy(&rhs_chunk[l * block_len], &rhs_chunk[0], block_len * sizeof(double));
@@ -2282,7 +2332,9 @@ namespace TWIST
                         break;
                     }
                 }
-                if (!nonzero) continue;
+                if (!nonzero) {
+                    continue;
+                }
 
                 m_cmat_cols[slot] = j;
                 memcpy(&rhs_chunk[slot * n], bw_tmp, n * sizeof(double));

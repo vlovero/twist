@@ -410,12 +410,15 @@ namespace SymEngine
     void CXXCodePrinter::bvisit(const Infty &x)
     {
         std::ostringstream s;
-        if (x.is_negative_infinity())
+        if (x.is_negative_infinity()) {
             s << "-INFINITY";
-        else if (x.is_positive_infinity())
+        }
+        else if (x.is_positive_infinity()) {
             s << "INFINITY";
-        else
+        }
+        else {
             std::ostringstream s;
+        }
         s << "Not supported: ";
         s << __PRETTY_FUNCTION__;
         throw SymEngineException(s.str());
@@ -595,10 +598,12 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
     auto trim = [](std::string_view in) -> std::string_view {
         auto left = in.begin();
         for (;; ++left) {
-            if (left == in.end())
+            if (left == in.end()) {
                 return std::string_view();
-            if (!isspace(*left))
+            }
+            if (!isspace(*left)) {
                 break;
+            }
         }
         auto right = in.end() - 1;
         for (; right > left && isspace(*right); --right)

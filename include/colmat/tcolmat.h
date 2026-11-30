@@ -1997,7 +1997,7 @@ namespace DEV
                     std::copy(V, &V[size() * nparam], m_V_mm);
                 }
 
-// go through and update each block
+                // go through and update each block
                 const int nt_upd = choose_omp_threads<data_t>(m_nblocks, (double)ncol * (8.0 * (double)node * (double)node + 60.0 * (double)node), 2.5e5);
 #pragma omp parallel for private(i, Yi, prowi) if (nt_upd > 1) num_threads(nt_upd)
                 for (i = 0; i < m_nblocks; i++) {
@@ -2147,9 +2147,15 @@ namespace DEV
                         // Also copy B and C if nparam > 0
                         const ptrdiff_t b_len = nparam * (bsize + node);
                         const ptrdiff_t c_len = bsize * nparam;
-                        for (ptrdiff_t q = 0; q < b_len; q++) m_partitions[i].B[q] = (data_t)src_parts[i].B[q];
-                        for (ptrdiff_t q = 0; q < c_len; q++) m_partitions[i].C[q] = (data_t)src_parts[i].C[q];
-                        for (ptrdiff_t q = 0; q < nparam * nparam; q++) m_partitions[i].D[q] = (data_t)src_parts[i].D[q];
+                        for (ptrdiff_t q = 0; q < b_len; q++) {
+                            m_partitions[i].B[q] = (data_t)src_parts[i].B[q];
+                        }
+                        for (ptrdiff_t q = 0; q < c_len; q++) {
+                            m_partitions[i].C[q] = (data_t)src_parts[i].C[q];
+                        }
+                        for (ptrdiff_t q = 0; q < nparam * nparam; q++) {
+                            m_partitions[i].D[q] = (data_t)src_parts[i].D[q];
+                        }
                     }
                     if (keep_mm) {
                         m_partitions_mm[i].fill(m_partitions[i]);

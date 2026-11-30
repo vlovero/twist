@@ -163,43 +163,18 @@ namespace TWIST::Local
 
     struct LocalHDF5Archive
     {
-        static void write(
-            const std::string &filepath,
-            const LocalODESystem &sys,
-            const EquilibriumBranch *eq_branches,
-            const ptrdiff_t n_eq,
-            const LimitCycleBranch *lc_branches,
-            const ptrdiff_t n_lc
-        );
+        static void write(const std::string &filepath, const LocalODESystem &sys, const EquilibriumBranch *eq_branches, const ptrdiff_t n_eq, const LimitCycleBranch *lc_branches, const ptrdiff_t n_lc);
 
         static LocalArchiveMetadata readMetadata(const std::string &filepath);
         static std::vector<LocalBifEntry> listBifurcations(const std::string &filepath);
 
-        static void loadEquilibriumBranch(
-            const std::string &filepath,
-            const std::string &branch_name,
-            EquilibriumBranch &out_branch
-        );
+        static void loadEquilibriumBranch(const std::string &filepath, const std::string &branch_name, EquilibriumBranch &out_branch);
 
-        static void loadLimitCycleBranch(
-            const std::string &filepath,
-            const std::string &branch_name,
-            LimitCycleBranch &out_branch
-        );
+        static void loadLimitCycleBranch(const std::string &filepath, const std::string &branch_name, LimitCycleBranch &out_branch);
 
-        static void loadEquilibriumPoint(
-            const std::string &filepath,
-            const std::string &branch_name,
-            const int index,
-            EquilibriumPoint &out_pt
-        );
+        static void loadEquilibriumPoint(const std::string &filepath, const std::string &branch_name, const int index, EquilibriumPoint &out_pt);
 
-        static void loadLimitCyclePoint(
-            const std::string &filepath,
-            const std::string &branch_name,
-            const int index,
-            LimitCyclePoint &out_pt
-        );
+        static void loadLimitCyclePoint(const std::string &filepath, const std::string &branch_name, const int index, LimitCyclePoint &out_pt);
 
         static void printSummary(const std::string &filepath);
     };

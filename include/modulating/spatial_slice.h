@@ -31,8 +31,8 @@ namespace TWIST
         size_t ndiff = 0;
         int *to_delete = nullptr;
         double *diff_coeffs = nullptr;
-        double *M = nullptr;       // column-major (transposed) M(c, L) matching Hopf::setup_M_and_D
-        double *dM_dc = nullptr;   // column-major dM/dc
+        double *M = nullptr;         // column-major (transposed) M(c, L) matching Hopf::setup_M_and_D
+        double *dM_dc = nullptr;     // column-major dM/dc
         double *A_gl_invT = nullptr; // (A_GL)^{-T}, size nstages * nstages
         double *D_gl = nullptr;      // cached (nstages+1) x (nstages+1) Lagrange differentiation matrix
 
@@ -90,8 +90,14 @@ namespace TWIST
         // Equidistributes a new mesh `out_t` (caller frees or pass realloc'd buffer) given pre-computed elementwise monitor `v_max` (length nnodes - 1) and `F_cum` (length nnodes).
         double *equidistributeMesh(const double *F_cum, const double *v_max, double theta, double err_exp, double geps, size_t min_nnodes, size_t max_nnodes, size_t &nnodes_opt, bool small_change) const;
 
-        size_t nSub() const { return nnodes > 0 ? nnodes - 1 : 0; }
-        size_t nPoints() const { return nnodes > 0 ? (nnodes - 1) * (nstages + 1) + 1 : 0; }
+        size_t nSub() const
+        {
+            return nnodes > 0 ? nnodes - 1 : 0;
+        }
+        size_t nPoints() const
+        {
+            return nnodes > 0 ? (nnodes - 1) * (nstages + 1) + 1 : 0;
+        }
     };
 
     struct SparseDenseOutputOp
@@ -102,7 +108,7 @@ namespace TWIST
         size_t dst_npts = 0;
         bool is_identity = false;
 
-        int *src_sub = nullptr;   // length dst_npts
+        int *src_sub = nullptr;    // length dst_npts
         double *weights = nullptr; // length dst_npts * (nstages + 1)
 
         SparseDenseOutputOp() = default;

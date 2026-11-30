@@ -1,6 +1,6 @@
 #include "benchmark/benchmark.h"
-#include "linalg.h"
 #include "collocator.h"
+#include "linalg.h"
 #include <algorithm>
 
 

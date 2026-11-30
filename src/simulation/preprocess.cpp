@@ -392,41 +392,7 @@ void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, 
     delete[] u;
 }
 
-void generate_initial_guess_radau(
-    func_t func_ode,
-    func_t fjac_ode,
-    func_t func,
-    func_t fjac,
-    pjac_t pjac,
-    const char *name,
-    const char *parameter_set,
-    const double L,
-    double *p,
-    const size_t np,
-    const size_t Nx_ode,
-    const size_t node_ode,
-    const RP(double) rest_state,
-    const double tf_ode,
-    const std::tuple<double, double, double> stim,
-    const std::vector<std::pair<int, double>> &diffusion,
-    const size_t st,
-    const size_t ncol,
-    const size_t min_nodes,
-    const size_t max_nodes,
-    const double geps,
-    const double steady_tol,
-    const double rtol,
-    const double atol,
-    const double max_time,
-    const int max_steps,
-    const double init_speed,
-    const bool allow_adapt,
-    const bool center_wave,
-    const bool display,
-    const bool refine_rest_state,
-    const bool stop_at_ode,
-    const bool verbose,
-    const bool quiet)
+void generate_initial_guess_radau(func_t func_ode, func_t fjac_ode, func_t func, func_t fjac, pjac_t pjac, const char *name, const char *parameter_set, const double L, double *p, const size_t np, const size_t Nx_ode, const size_t node_ode, const RP(double) rest_state, const double tf_ode, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, const size_t st, const size_t ncol, const size_t min_nodes, const size_t max_nodes, const double geps, const double steady_tol, const double rtol, const double atol, const double max_time, const int max_steps, const double init_speed, const bool allow_adapt, const bool center_wave, const bool display, const bool refine_rest_state, const bool stop_at_ode, const bool verbose, const bool quiet)
 {
     double *y_ode = (double *)malloc(Nx_ode * node_ode * sizeof(double));
     std::vector<double> x_ode{ linspace(0, L, Nx_ode) };
@@ -462,22 +428,16 @@ void generate_initial_guess_radau(
 
     if (!quiet) {
         if (res.converged_steady) {
-            fmt::println(COLOR_GREEN "[radau-ivp] Converged to steady traveling wave in {} steps ({} rejected), t={:.3f}, c={:.6f}, nx={} ({}..{}, {} remeshes), |R_sp|={:.3e}, wall={:.2f}s" COLOR_RESET,
-                res.steps_accepted, res.steps_rejected, res.final_time, res.wave_speed,
-                res.nnodes_final, res.min_nnodes_used, res.max_nnodes_used, res.num_remeshes,
-                res.final_res_space, res.wall_seconds);
+            fmt::println(COLOR_GREEN "[radau-ivp] Converged to steady traveling wave in {} steps ({} rejected), t={:.3f}, c={:.6f}, nx={} ({}..{}, {} remeshes), |R_sp|={:.3e}, wall={:.2f}s" COLOR_RESET, res.steps_accepted, res.steps_rejected, res.final_time, res.wave_speed, res.nnodes_final, res.min_nnodes_used, res.max_nnodes_used, res.num_remeshes, res.final_res_space, res.wall_seconds);
         }
         else if (res.wave_collapsed) {
-            fmt::println(COLOR_RED "[radau-ivp] Wave collapsed to a spatially uniform state at t={:.3f} after {} steps. Try adjusting --stim-amp, --stim-dur, or --time-ode." COLOR_RESET,
-                res.final_time, res.steps_accepted);
+            fmt::println(COLOR_RED "[radau-ivp] Wave collapsed to a spatially uniform state at t={:.3f} after {} steps. Try adjusting --stim-amp, --stim-dur, or --time-ode." COLOR_RESET, res.final_time, res.steps_accepted);
         }
         else if (res.interrupted) {
-            fmt::println(COLOR_YELLOW "[radau-ivp] Interrupted at t={:.3f} ({} steps). Saving best-residual profile (c={:.6f}, |R_sp|={:.3e})." COLOR_RESET,
-                res.final_time, res.steps_accepted, res.wave_speed, res.final_res_space);
+            fmt::println(COLOR_YELLOW "[radau-ivp] Interrupted at t={:.3f} ({} steps). Saving best-residual profile (c={:.6f}, |R_sp|={:.3e})." COLOR_RESET, res.final_time, res.steps_accepted, res.wave_speed, res.final_res_space);
         }
         else {
-            fmt::println(COLOR_YELLOW "[radau-ivp] Did not reach steady_tol ({:.2e}) by t={:.3f} ({} steps, |R_sp|={:.3e}). Model may be in a modulating/oscillatory regime; saving minimum-residual profile." COLOR_RESET,
-                steady_tol, res.final_time, res.steps_accepted, res.final_res_space);
+            fmt::println(COLOR_YELLOW "[radau-ivp] Did not reach steady_tol ({:.2e}) by t={:.3f} ({} steps, |R_sp|={:.3e}). Model may be in a modulating/oscillatory regime; saving minimum-residual profile." COLOR_RESET, steady_tol, res.final_time, res.steps_accepted, res.final_res_space);
         }
     }
 

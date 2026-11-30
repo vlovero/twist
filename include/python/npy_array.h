@@ -39,11 +39,7 @@ npy_array_t *_read_matrix(void *fp, reader_func read_func);
 #define _ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, N, ...) N
 
 #define SHAPE(...) .shape = { __VA_ARGS__ }, .ndim = _NARG(__VA_ARGS__)
-#define NPY_ARRAY_BUILDER(_data, _shape, ...)      \
-    &(npy_array_t)                                 \
-    {                                              \
-        .data = (char *)_data, _shape, __VA_ARGS__ \
-    }
+#define NPY_ARRAY_BUILDER(_data, _shape, ...) &(npy_array_t){ .data = (char *)_data, _shape, __VA_ARGS__ }
 
 #define NPY_DTYPE_FLOAT16 .typechar = 'f', .elem_size = 2
 #define NPY_DTYPE_FLOAT32 .typechar = 'f', .elem_size = 4

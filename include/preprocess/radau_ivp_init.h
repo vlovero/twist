@@ -10,19 +10,19 @@ namespace TWIST
 {
     struct RadauIVPConfig
     {
-        size_t st = 3;                 // Radau IIA stages: 2 (dG1), 3 (dG2), 4 (dG3)
-        size_t ncol = 8;               // Spatial GL collocation stages (1..16)
-        size_t min_nodes = 20;         // Minimum spatial mesh nodes during AMR
-        size_t max_nodes = 150;        // Maximum spatial mesh nodes during AMR
-        double geps = 1e-7;            // Spatial AMR global error tolerance
-        double rtol = 1e-3;            // Temporal relative tolerance
-        double atol = 1e-6;            // Temporal absolute tolerance
-        double steady_tol = 1e-6;      // Steady-state convergence tolerance
-        double max_time = 0.0;         // <= 0 selects automatic cap max(200 * tf_ode, 1e5)
-        int max_steps = 2000;          // Maximum accepted Radau steps
-        double init_speed = 0.0;       // <= 0 selects L / tf_ode
-        bool allow_adapt = true;       // Enable spatial AMR with upwind DG flux
-        bool center_wave = false;      // Translate wave so first- and second-half spatial averages match
+        size_t st = 3;            // Radau IIA stages: 2 (dG1), 3 (dG2), 4 (dG3)
+        size_t ncol = 8;          // Spatial GL collocation stages (1..16)
+        size_t min_nodes = 20;    // Minimum spatial mesh nodes during AMR
+        size_t max_nodes = 150;   // Maximum spatial mesh nodes during AMR
+        double geps = 1e-7;       // Spatial AMR global error tolerance
+        double rtol = 1e-3;       // Temporal relative tolerance
+        double atol = 1e-6;       // Temporal absolute tolerance
+        double steady_tol = 1e-6; // Steady-state convergence tolerance
+        double max_time = 0.0;    // <= 0 selects automatic cap max(200 * tf_ode, 1e5)
+        int max_steps = 2000;     // Maximum accepted Radau steps
+        double init_speed = 0.0;  // <= 0 selects L / tf_ode
+        bool allow_adapt = true;  // Enable spatial AMR with upwind DG flux
+        bool center_wave = false; // Translate wave so first- and second-half spatial averages match
         bool verbose = false;
         bool quiet = false;
     };
@@ -59,36 +59,10 @@ namespace TWIST
 
         // Initializes spatial GL-RK discretization and pre-adapted mesh M_0 from an ODE pulse (or arbitrary DAE/ODE profile).
         // `y_ode` has shape (Nx_ode x node_ode) on `x_ode` in [0, L].
-        void initFromODEProfile(
-            func_t func,
-            func_t fjac,
-            pjac_t pjac,
-            size_t node_ode,
-            const diffusion_t &diffusion,
-            double L,
-            const double *p_in,
-            size_t np,
-            size_t Nx_ode,
-            const double *x_ode,
-            const double *y_ode,
-            double tf_ode,
-            const RadauIVPConfig &cfg);
+        void initFromODEProfile(func_t func, func_t fjac, pjac_t pjac, size_t node_ode, const diffusion_t &diffusion, double L, const double *p_in, size_t np, size_t Nx_ode, const double *x_ode, const double *y_ode, double tf_ode, const RadauIVPConfig &cfg);
 
         // Initializes directly on a uniform mesh from a first-order DAE point-evaluator callback (useful for testing).
-        void initFromDAEProfile(
-            func_t func,
-            func_t fjac,
-            pjac_t pjac,
-            size_t node_dae,
-            const diffusion_t &diffusion,
-            double L,
-            const double *p_in,
-            size_t np,
-            size_t nnodes_init,
-            const double *t_init,
-            const double *y_dae_pts,
-            double c_init,
-            const RadauIVPConfig &cfg);
+        void initFromDAEProfile(func_t func, func_t fjac, pjac_t pjac, size_t node_dae, const diffusion_t &diffusion, double L, const double *p_in, size_t np, size_t nnodes_init, const double *t_init, const double *y_dae_pts, double c_init, const RadauIVPConfig &cfg);
 
         // Simulates co-moving IVP until steady traveling wave, collapse, or time/step limit.
         RadauIVPResult run();
@@ -106,9 +80,18 @@ namespace TWIST
         // for interactive visualization (`-d`). Caller frees `*x_out` and `*y_phys_out`.
         void exportPhysicalProfile(size_t npts_out, double **x_out, double **y_phys_out) const;
 
-        const SpatialSlice &slice() const { return m_slice; }
-        const double *stateEnd() const { return m_y_prev; }
-        double waveSpeed() const { return m_c; }
+        const SpatialSlice &slice() const
+        {
+            return m_slice;
+        }
+        const double *stateEnd() const
+        {
+            return m_y_prev;
+        }
+        double waveSpeed() const
+        {
+            return m_c;
+        }
 
         // Exposed for unit testing of step residual and bordered Newton solve.
         void evalStepResidual(const double *y_stages, double c_val, double dt, bool freeze_c, double *res_stages, double *psi_out) const;
@@ -149,26 +132,26 @@ namespace TWIST
         size_t m_mon_cap = 0;
 
         // State buffers (all sized to m_space_cap or m_st * m_space_cap)
-        double *m_y_prev = nullptr;      // Accepted solution at t_n on m_slice (length n_space)
-        double *m_y0 = nullptr;          // Upwind DG input Y_{n,0} on current mesh (length n_space)
-        double *m_y_stages = nullptr;    // Radau stages (length st * n_space)
-        double *m_y_trial = nullptr;     // Trial stages for line search (length st * n_space)
-        double *m_res_stages = nullptr;  // Step residual (length st * n_space)
-        double *m_res_trial = nullptr;   // Trial residual (length st * n_space)
-        double *m_rhs_batch = nullptr;   // Batched RHS [rhs, J_c] (length 2 * st * n_space)
-        double *m_dk_batch = nullptr;    // Batched solves [k_rhs, k_c] (length 2 * st * n_space)
-        double *m_kc_cached = nullptr;   // Cached k_c for Chord-Newton (length st * n_space)
-        double *m_yp_scratch = nullptr;  // Spatial evalResidual scratch (length n_space)
-        double *m_mass_tmp = nullptr;    // Scratch for mass diff (length n_space)
-        double *m_err_buf = nullptr;     // Temporal error scratch (length 2 * n_space)
-        double *m_v_phase = nullptr;     // Orthogonal freezing template (length n_space)
-        double *m_quad_weights = nullptr;// Positive quadrature weights (length n_space)
-        double *m_phys_weights = nullptr;// Physical-only quadrature weights (length n_space)
-        double *m_phys_mask = nullptr;   // 1 for physical vars, 0 for derivative vars (length node)
-        double *m_mon_F = nullptr;       // Cumulative monitor (length >= max_nodes + 1)
-        double *m_mon_v = nullptr;       // Element monitor (length >= max_nodes)
-        double *m_mon_vmax = nullptr;    // Max over stages monitor (length >= max_nodes)
-        double *m_mon_work = nullptr;    // Monitor scratch (length >= 2*node*ncol + ncol*ncol)
+        double *m_y_prev = nullptr;       // Accepted solution at t_n on m_slice (length n_space)
+        double *m_y0 = nullptr;           // Upwind DG input Y_{n,0} on current mesh (length n_space)
+        double *m_y_stages = nullptr;     // Radau stages (length st * n_space)
+        double *m_y_trial = nullptr;      // Trial stages for line search (length st * n_space)
+        double *m_res_stages = nullptr;   // Step residual (length st * n_space)
+        double *m_res_trial = nullptr;    // Trial residual (length st * n_space)
+        double *m_rhs_batch = nullptr;    // Batched RHS [rhs, J_c] (length 2 * st * n_space)
+        double *m_dk_batch = nullptr;     // Batched solves [k_rhs, k_c] (length 2 * st * n_space)
+        double *m_kc_cached = nullptr;    // Cached k_c for Chord-Newton (length st * n_space)
+        double *m_yp_scratch = nullptr;   // Spatial evalResidual scratch (length n_space)
+        double *m_mass_tmp = nullptr;     // Scratch for mass diff (length n_space)
+        double *m_err_buf = nullptr;      // Temporal error scratch (length 2 * n_space)
+        double *m_v_phase = nullptr;      // Orthogonal freezing template (length n_space)
+        double *m_quad_weights = nullptr; // Positive quadrature weights (length n_space)
+        double *m_phys_weights = nullptr; // Physical-only quadrature weights (length n_space)
+        double *m_phys_mask = nullptr;    // 1 for physical vars, 0 for derivative vars (length node)
+        double *m_mon_F = nullptr;        // Cumulative monitor (length >= max_nodes + 1)
+        double *m_mon_v = nullptr;        // Element monitor (length >= max_nodes)
+        double *m_mon_vmax = nullptr;     // Max over stages monitor (length >= max_nodes)
+        double *m_mon_work = nullptr;     // Monitor scratch (length >= 2*node*ncol + ncol*ncol)
 
         // Best-residual snapshot (for modulating / non-convergent fallback)
         bool m_converged_steady = false;

@@ -37,8 +37,9 @@ std::string formatWithCommas(long long number)
 {
     std::string number_str = std::to_string(number);
 
-    for (int i = number_str.length() - 3; i > 0; i -= 3)
+    for (int i = number_str.length() - 3; i > 0; i -= 3) {
         number_str.insert(i, ",");
+    }
 
     return number_str;
 }

@@ -22,32 +22,32 @@ namespace TWIST::Local
         int m_pmask2[2] = { 0, 0 };
         double *m_p_ext = nullptr; // m_np + 1 (last slot is period T)
 
-        double *m_t = nullptr;        // m_nnodes
-        double *m_h = nullptr;        // m_nblocks
-        double *m_curr = nullptr;     // m_npts_y + 2: [Y, T, alpha]
-        double *m_prev = nullptr;     // m_npts_y + 2
-        double *m_trial = nullptr;    // m_npts_y + 2
-        double *m_tangent = nullptr;  // m_npts_y + 2
-        double *m_tang_old = nullptr; // m_npts_y + 2
-        double *m_ypold = nullptr;    // m_npts_y (T_prev * f(Y_prev))
-        double *m_yp_work = nullptr;  // m_npts_y
-        double *m_V = nullptr;        // (m_npts_y + 2) * 2
-        double *m_rhs = nullptr;      // m_npts_y + 2
-        double *m_dx = nullptr;       // m_npts_y + 2
-        double *m_phase_dir = nullptr;// m_npts_y (unit L2 phase direction)
+        double *m_t = nullptr;         // m_nnodes
+        double *m_h = nullptr;         // m_nblocks
+        double *m_curr = nullptr;      // m_npts_y + 2: [Y, T, alpha]
+        double *m_prev = nullptr;      // m_npts_y + 2
+        double *m_trial = nullptr;     // m_npts_y + 2
+        double *m_tangent = nullptr;   // m_npts_y + 2
+        double *m_tang_old = nullptr;  // m_npts_y + 2
+        double *m_ypold = nullptr;     // m_npts_y (T_prev * f(Y_prev))
+        double *m_yp_work = nullptr;   // m_npts_y
+        double *m_V = nullptr;         // (m_npts_y + 2) * 2
+        double *m_rhs = nullptr;       // m_npts_y + 2
+        double *m_dx = nullptr;        // m_npts_y + 2
+        double *m_phase_dir = nullptr; // m_npts_y (unit L2 phase direction)
 
         // Floquet & periodic Schur buffers
-        double *m_mu_real = nullptr;       // m_nsys
-        double *m_mu_imag = nullptr;       // m_nsys
-        double *m_floq_AR = nullptr;       // m_nsys * m_nsys
-        double *m_floq_M = nullptr;        // m_nblocks * m_nsys * m_nsys
-        double *m_floq_Z = nullptr;        // m_nblocks * m_nsys * m_nsys
-        double **m_floq_M_ptrs = nullptr;  // m_nblocks
-        double **m_floq_Z_ptrs = nullptr;  // m_nblocks
+        double *m_mu_real = nullptr;      // m_nsys
+        double *m_mu_imag = nullptr;      // m_nsys
+        double *m_floq_AR = nullptr;      // m_nsys * m_nsys
+        double *m_floq_M = nullptr;       // m_nblocks * m_nsys * m_nsys
+        double *m_floq_Z = nullptr;       // m_nblocks * m_nsys * m_nsys
+        double **m_floq_M_ptrs = nullptr; // m_nblocks
+        double **m_floq_Z_ptrs = nullptr; // m_nblocks
         double *m_floq_schur_work = nullptr;
         ptrdiff_t m_floq_schur_cap = 0;
-        int *m_floq_ipiv = nullptr;        // m_nsys
-        int *m_floq_select = nullptr;      // m_nsys
+        int *m_floq_ipiv = nullptr;   // m_nsys
+        int *m_floq_select = nullptr; // m_nsys
 
         // Mesh adaptation scratch
         double *m_adapt_F = nullptr; // m_nnodes + 2
@@ -116,11 +116,6 @@ namespace TWIST::Local
 
         // Export & branch continuation driver
         void exportPoint(LimitCyclePoint &out_pt, const LocalBifType stype = LocalBifType::regular, const bool with_pd_mode = false);
-        void continueBranch(
-            const LocalContinuationConfig &cfg,
-            LimitCycleBranch &out_branch,
-            const bool allow_reverse = false,
-            const bool show_progress = true
-        );
+        void continueBranch(const LocalContinuationConfig &cfg, LimitCycleBranch &out_branch, const bool allow_reverse = false, const bool show_progress = true);
     };
 } // namespace TWIST::Local

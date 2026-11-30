@@ -118,34 +118,100 @@ namespace TWIST
         void setSerializationTarget(H5::H5File &file, const std::string &branch_group_path, int index);
 
         // Accessors
-        size_t nt() const { return m_nt; }
-        size_t st() const { return m_st; }
-        size_t node() const { return m_node; }
-        size_t spatialNStages() const { return m_spatial_nstages; }
+        size_t nt() const
+        {
+            return m_nt;
+        }
+        size_t st() const
+        {
+            return m_st;
+        }
+        size_t node() const
+        {
+            return m_node;
+        }
+        size_t spatialNStages() const
+        {
+            return m_spatial_nstages;
+        }
         size_t maxSpatialNodes() const;
-        size_t totalEndSize() const { return m_total_end; }
-        size_t totalStageSize() const { return m_total_stages; }
+        size_t totalEndSize() const
+        {
+            return m_total_end;
+        }
+        size_t totalStageSize() const
+        {
+            return m_total_stages;
+        }
 
-        double waveSpeed() const { return m_p ? m_p[0] : 0.0; }
-        double period() const { return m_T; }
-        double continuationParam() const { return m_p ? m_p[m_pmask[1]] : 0.0; }
-        int continuationParamIndex() const { return m_pmask[1]; }
+        double waveSpeed() const
+        {
+            return m_p ? m_p[0] : 0.0;
+        }
+        double period() const
+        {
+            return m_T;
+        }
+        double continuationParam() const
+        {
+            return m_p ? m_p[m_pmask[1]] : 0.0;
+        }
+        int continuationParamIndex() const
+        {
+            return m_pmask[1];
+        }
         double oscillationAmplitude() const;
         double solutionNormL2() const;
-        double tangentAlpha() const { return m_tangent ? m_tangent[m_total_end + 2] : 0.0; }
-        int lastNewtonIters() const { return m_last_newton_iters; }
+        double tangentAlpha() const
+        {
+            return m_tangent ? m_tangent[m_total_end + 2] : 0.0;
+        }
+        int lastNewtonIters() const
+        {
+            return m_last_newton_iters;
+        }
 
-        const SpatialSlice *slices() const { return m_slices; }
-        const SparseDenseOutputOp *transfers() const { return m_transfers; }
-        const SubintervalCondenser *condensers() const { return m_condensers; }
-        const double *yStages() const { return m_y_stages; }
-        const double *dtau() const { return m_dtau; }
-        const double *p() const { return m_p; }
-        void *libHandle() const { return m_handle; }
-        void setLibHandle(void *h) { m_handle = h; }
+        const SpatialSlice *slices() const
+        {
+            return m_slices;
+        }
+        const SparseDenseOutputOp *transfers() const
+        {
+            return m_transfers;
+        }
+        const SubintervalCondenser *condensers() const
+        {
+            return m_condensers;
+        }
+        const double *yStages() const
+        {
+            return m_y_stages;
+        }
+        const double *dtau() const
+        {
+            return m_dtau;
+        }
+        const double *p() const
+        {
+            return m_p;
+        }
+        void *libHandle() const
+        {
+            return m_handle;
+        }
+        void setLibHandle(void *h)
+        {
+            m_handle = h;
+        }
 
-        HopfTimingStats &timingStats() { return m_timing; }
-        const HopfTimingStats &timingStats() const { return m_timing; }
+        HopfTimingStats &timingStats()
+        {
+            return m_timing;
+        }
+        const HopfTimingStats &timingStats() const
+        {
+            return m_timing;
+        }
         void resetTimingStats();
         void collectCondenserStats();
 
@@ -199,17 +265,15 @@ namespace TWIST
         // Time-space grid
         size_t m_nt = 0;
         size_t m_st = 3;
-        double *m_tau = nullptr;   // length m_nt + 1
-        double *m_dtau = nullptr;  // length m_nt
+        double *m_tau = nullptr;  // length m_nt + 1
+        double *m_dtau = nullptr; // length m_nt
         SpatialSlice *m_slices = nullptr;
         SparseDenseOutputOp *m_transfers = nullptr;
         SubintervalCondenser *m_condensers = nullptr;
         RealSchurSpaceTimePrecond m_precond;
         TwoLevelTreePrecond m_two_level_precond;
         DirectTreePrecond m_direct_precond;
-        PrecondMode m_precond_mode = (std::getenv("TWIST_HOPF_PRECOND") != nullptr)
-            ? parsePrecondMode(std::getenv("TWIST_HOPF_PRECOND"))
-            : PrecondMode::DirectLagged;
+        PrecondMode m_precond_mode = (std::getenv("TWIST_HOPF_PRECOND") != nullptr) ? parsePrecondMode(std::getenv("TWIST_HOPF_PRECOND")) : PrecondMode::DirectLagged;
         int m_direct_lag_max = read_positive_int_env("TWIST_HOPF_DIRECT_LAG", 16);
         mutable int m_direct_lag_count = 0;
 
@@ -228,16 +292,16 @@ namespace TWIST
         double m_T_scale = 1.0;
         double m_alpha_prev = 0.0;
 
-        double *m_y_ref_end = nullptr;     // m_total_end (reference for phase conditions)
-        double *m_y_prev_end = nullptr;    // m_total_end (for pseudo-arclength)
-        double *m_g_space = nullptr;       // m_total_end (normalized spatial phase template)
-        double *m_g_time = nullptr;        // m_total_end (normalized orthogonalized temporal phase template)
-        double *m_tangent = nullptr;       // m_total_end + 3
-        double *m_tangent_stages = nullptr;// m_total_stages (full-stage tangent for exact predictor)
+        double *m_y_ref_end = nullptr;      // m_total_end (reference for phase conditions)
+        double *m_y_prev_end = nullptr;     // m_total_end (for pseudo-arclength)
+        double *m_g_space = nullptr;        // m_total_end (normalized spatial phase template)
+        double *m_g_time = nullptr;         // m_total_end (normalized orthogonalized temporal phase template)
+        double *m_tangent = nullptr;        // m_total_end + 3
+        double *m_tangent_stages = nullptr; // m_total_stages (full-stage tangent for exact predictor)
         bool m_tangent_stages_valid = false;
         int m_stage_pred_enabled = (std::getenv("TWIST_HOPF_STAGE_PRED") == nullptr || std::atoi(std::getenv("TWIST_HOPF_STAGE_PRED")) != 0) ? 1 : 0;
-        double *m_weights_end = nullptr;   // m_total_end (temporal * spatial quadrature weights)
-        double *m_weights_bord = nullptr;  // m_total_end + 3
+        double *m_weights_end = nullptr;  // m_total_end (temporal * spatial quadrature weights)
+        double *m_weights_bord = nullptr; // m_total_end + 3
 
         // Pre-allocated workspace for Newton + GMRES (zero alloc inside inner loops)
         double *m_r_space = nullptr;       // m_total_stages (stores R_space(Y_{n,l}))
@@ -273,9 +337,7 @@ namespace TWIST
         mutable size_t m_gmres_calls = 0;
         mutable size_t m_win_J_cached_M = 0;
         mutable bool m_win_J_cache_valid = false;
-        Krylov::KrylovMethod m_outer_krylov_method = (std::getenv("TWIST_HOPF_OUTER_SOLVER") != nullptr)
-            ? Krylov::parseKrylovMethod(std::getenv("TWIST_HOPF_OUTER_SOLVER"))
-            : Krylov::KrylovMethod::FGMRES;
+        Krylov::KrylovMethod m_outer_krylov_method = (std::getenv("TWIST_HOPF_OUTER_SOLVER") != nullptr) ? Krylov::parseKrylovMethod(std::getenv("TWIST_HOPF_OUTER_SOLVER")) : Krylov::KrylovMethod::FGMRES;
         int m_outer_recycle_k = read_positive_int_env("TWIST_HOPF_RECYCLE_K", 6);
         mutable Krylov::GmresRecycleState m_krylov_rec;
         mutable bool m_rec_c_stale = true;

@@ -1,7 +1,7 @@
 #include "cli/cli_solve.h"
 #include "H5File.h"
-#include "cli/load.h"
 #include "cli/colors.h"
+#include "cli/load.h"
 #include "collocator.h"
 #include "fmt/base.h"
 #include "indicators/progress_bar.hpp"

@@ -108,13 +108,7 @@ int PreprocessArgs::run()
         const size_t st = (method == PreprocessingMethods::RADAU_DG1) ? 2 : ((method == PreprocessingMethods::RADAU_DG3) ? 4 : 3);
         const double use_max_time = (max_time > 0.0) ? max_time : (tf_pde.has_value() ? tf_pde.value() : 0.0);
         OpenBLASThreadContext __openblas_context(1);
-        generate_initial_guess_radau(
-            func_ode, fjac_ode, func, fjac, pjac,
-            name.get_c_str(), parameter_set.c_str(), L, p.data(), p.size(),
-            Nx, node, rest_state.data(), tf_ode, { stim_time, stim_dur, stim_amp },
-            diffusion, st, ncol, min_nodes, max_nodes, geps, steady_tol,
-            rtol, atol, use_max_time, max_steps, init_speed, !no_adapt, center_wave,
-            display_start_and_end, refine_rest_state, stop_at_ode, verbose, quiet);
+        generate_initial_guess_radau(func_ode, fjac_ode, func, fjac, pjac, name.get_c_str(), parameter_set.c_str(), L, p.data(), p.size(), Nx, node, rest_state.data(), tf_ode, { stim_time, stim_dur, stim_amp }, diffusion, st, ncol, min_nodes, max_nodes, geps, steady_tol, rtol, atol, use_max_time, max_steps, init_speed, !no_adapt, center_wave, display_start_and_end, refine_rest_state, stop_at_ode, verbose, quiet);
     }
     else {
         generate_initial_guess(func_ode, fjac_ode, name.get_c_str(), parameter_set.c_str(), L, p.data(), Nx, node, rest_state.data(), tf_ode, tf_pde.value(), { stim_time, stim_dur, stim_amp }, diffusion, method, display_start_and_end, refine_rest_state, stop_at_ode);

@@ -3,8 +3,8 @@
 #include "fmt/core.h"
 #include "krylov/gmres.h"
 #include "linalg.h"
-#include "modulating/radau_dg.h"
 #include "modulating/coarse_tree_precond.h"
+#include "modulating/radau_dg.h"
 #include "modulating/spacetime_precond.h"
 #include "modulating/spatial_slice.h"
 #include "modulating/subinterval_condenser.h"
@@ -15,7 +15,13 @@
 #include <cstring>
 #include <vector>
 
-#define CHECK(cond) do { if (!(cond)) { fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); std::exit(1); } } while(0)
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); \
+            std::exit(1);                                                   \
+        }                                                                   \
+    } while (0)
 
 namespace
 {
@@ -63,9 +69,15 @@ namespace
         const double df2_dw = growth - v * v - 3.0 * w * w;
 
         // 3x3 row-major Jacobian
-        out[0] = 0.0;                  out[1] = sps;                  out[2] = 0.0;
-        out[3] = -sps * df1_dv / TEST_D; out[4] = sps * c / TEST_D;   out[5] = -sps * df1_dw / TEST_D;
-        out[6] = sps * df2_dv / c;     out[7] = 0.0;                  out[8] = sps * df2_dw / c;
+        out[0] = 0.0;
+        out[1] = sps;
+        out[2] = 0.0;
+        out[3] = -sps * df1_dv / TEST_D;
+        out[4] = sps * c / TEST_D;
+        out[5] = -sps * df1_dw / TEST_D;
+        out[6] = sps * df2_dv / c;
+        out[7] = 0.0;
+        out[8] = sps * df2_dw / c;
     }
 
     void test_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
@@ -268,7 +280,9 @@ namespace
             const TWIST::RadauDGMethod &rm = TWIST::getRadauDG(st);
             std::vector<double> errors;
             std::vector<size_t> nts = { 6, 12, 24 };
-            if (st == 4) nts = { 4, 8, 16 }; // dG(3) hits machine precision quickly!
+            if (st == 4) {
+                nts = { 4, 8, 16 }; // dG(3) hits machine precision quickly!
+            }
 
             for (size_t nt : nts) {
                 std::vector<TWIST::SpatialSlice> slices(nt);
@@ -356,23 +370,31 @@ namespace
                         const double dtT = dtau[n] * T;
                         for (size_t j = 0; j < st; j++) {
                             double *Gnj = &G[st_off[n] + j * ns];
-                            for (size_t i = 0; i < ns; i++) tmp[i] = yn[j * ns + i] - y_in[i];
+                            for (size_t i = 0; i < ns; i++) {
+                                tmp[i] = yn[j * ns + i] - y_in[i];
+                            }
                             slices[n].applyMass(tmp.data(), Gnj, 1.0, 0.0, mwork.data());
                             for (size_t l = 0; l < st; l++) {
                                 const double sc = -dtT * rm.A[j * st + l];
-                                for (size_t i = 0; i < ns; i++) Gnj[i] += sc * r_sp[l * ns + i];
+                                for (size_t i = 0; i < ns; i++) {
+                                    Gnj[i] += sc * r_sp[l * ns + i];
+                                }
                             }
                         }
                     }
 
                     const double rnorm = norm2(G.data(), total_stages);
-                    if (rnorm < 1e-13) break;
+                    if (rnorm < 1e-13) {
+                        break;
+                    }
 
                     for (size_t n = 0; n < nt; n++) {
                         const size_t ns = slices[n].n_space;
                         condensers[n].factor(&slices[n], st, &y_stages[st_off[n]], p, dtau[n] * T, true);
                         std::vector<double> rhs_n(st * ns), dk_n(st * ns);
-                        for (size_t i = 0; i < st * ns; i++) rhs_n[i] = -G[st_off[n] + i];
+                        for (size_t i = 0; i < st * ns; i++) {
+                            rhs_n[i] = -G[st_off[n] + i];
+                        }
                         condensers[n].solveLocalStages(rhs_n.data(), dk_n.data(), true);
                         memcpy(&b_Y[end_off[n]], &dk_n[(st - 1) * ns], ns * sizeof(double));
                     }
@@ -482,9 +504,15 @@ namespace
             };
             auto fj_unst = [](const double *, const double *pp, double *out) {
                 const double c = pp[0], gr = pp[1], om = pp[2], sps = pp[3];
-                out[0] = 0.0;              out[1] = sps;            out[2] = 0.0;
-                out[3] = -sps * gr / TEST_D; out[4] = sps * c / TEST_D; out[5] = sps * om / TEST_D;
-                out[6] = sps * om / c;     out[7] = 0.0;            out[8] = -sps * 2.0 / c;
+                out[0] = 0.0;
+                out[1] = sps;
+                out[2] = 0.0;
+                out[3] = -sps * gr / TEST_D;
+                out[4] = sps * c / TEST_D;
+                out[5] = sps * om / TEST_D;
+                out[6] = sps * om / c;
+                out[7] = 0.0;
+                out[8] = -sps * 2.0 / c;
             };
 
             std::vector<TWIST::SpatialSlice> slices(nt);
@@ -495,7 +523,9 @@ namespace
             for (size_t n = 0; n < nt; n++) {
                 const size_t nn = 10;
                 std::vector<double> t_sp(nn);
-                for (size_t i = 0; i < nn; i++) t_sp[i] = (double)i / (double)(nn - 1);
+                for (size_t i = 0; i < nn; i++) {
+                    t_sp[i] = (double)i / (double)(nn - 1);
+                }
                 slices[n].init(st == 3 ? 8 : 8, node, nn, t_sp.data(), +f_unst, +fj_unst, test_pjac, diff, 2.0 * L0);
                 slices[n].updateMassMatrices(p_unst[0], p_unst[3]);
             }
@@ -508,7 +538,9 @@ namespace
             std::vector<double> y_stages(nt * st * ns, 0.0), y_end(total_end, 0.0), weights_end(total_end);
             for (size_t n = 0; n < nt; n++) {
                 slices[n].fillQuadratureWeights(&weights_end[n * ns], true);
-                for (size_t i = 0; i < ns; i++) weights_end[n * ns + i] *= dtau[n];
+                for (size_t i = 0; i < ns; i++) {
+                    weights_end[n * ns + i] *= dtau[n];
+                }
                 condensers[n].factor(&slices[n], st, &y_stages[n * st * ns], p_unst, dtau[n] * T_unst, true);
             }
 
@@ -524,7 +556,9 @@ namespace
                 for (size_t n = 0; n < nt; n++) {
                     const size_t prev = (n + nt - 1) % nt;
                     condensers[n].applyCondensedC(&x[prev * ns], transfers[n], &y[n * ns], true);
-                    for (size_t i = 0; i < ns; i++) y[n * ns + i] = x[n * ns + i] - y[n * ns + i];
+                    for (size_t i = 0; i < ns; i++) {
+                        y[n * ns + i] = x[n * ns + i] - y[n * ns + i];
+                    }
                 }
                 return 0;
             };
@@ -687,7 +721,7 @@ namespace
             const size_t node = (case_id == 0) ? 3 : 9;
             const size_t ncol = (case_id == 0) ? 10 : 8;
             const size_t nnodes = 19;
-            const diffusion_t diff = (case_id == 0) ? diffusion_t{{0, TEST_D}} : diffusion_t{{0, 1e-3}, {3, 2e-3}};
+            const diffusion_t diff = (case_id == 0) ? diffusion_t{ { 0, TEST_D } } : diffusion_t{ { 0, 1e-3 }, { 3, 2e-3 } };
             std::vector<double> t(nnodes);
             for (size_t i = 0; i < nnodes; i++) {
                 t[i] = (double)i / (double)(nnodes - 1);
@@ -733,8 +767,12 @@ namespace
         const diffusion_t diff = { { 0, TEST_D } };
 
         std::vector<double> t(nnodes), t2(nnodes + 4);
-        for (size_t i = 0; i < nnodes; i++) t[i] = (double)i / (double)(nnodes - 1);
-        for (size_t i = 0; i < nnodes + 4; i++) t2[i] = (double)i / (double)(nnodes + 3);
+        for (size_t i = 0; i < nnodes; i++) {
+            t[i] = (double)i / (double)(nnodes - 1);
+        }
+        for (size_t i = 0; i < nnodes + 4; i++) {
+            t2[i] = (double)i / (double)(nnodes + 3);
+        }
 
         TWIST::SpatialSlice sl_prev, sl_cur;
         sl_prev.init(ncol, node, nnodes, t.data(), test_func, test_fjac, test_pjac, diff, 2.0 * L0);
@@ -813,8 +851,7 @@ namespace
                 max_cnonid_err = std::max(max_cnonid_err, std::abs(C_nonid[j * ns + i] - col_ref[i]));
             }
         }
-        fmt::println("[Test 7] factored DeltaJ condenser: batch={:.3e}, res={:.3e}, C_id err={:.3e}, C_nonid err={:.3e}",
-            max_batch_err, max_res_err, max_cid_err, max_cnonid_err);
+        fmt::println("[Test 7] factored DeltaJ condenser: batch={:.3e}, res={:.3e}, C_id err={:.3e}, C_nonid err={:.3e}", max_batch_err, max_res_err, max_cid_err, max_cnonid_err);
         CHECK(max_cid_err < 1e-12);
         CHECK(max_cnonid_err < 1e-12);
     }
@@ -829,7 +866,7 @@ namespace
         const double c = 0.8;
         const double T = 3.5;
         const double p[2] = { c, 0.2 };
-        const diffusion_t diff = {{0, TEST_D}};
+        const diffusion_t diff = { { 0, TEST_D } };
 
         std::vector<double> t_grid(nnodes);
         for (size_t i = 0; i < nnodes; i++) {
@@ -908,8 +945,7 @@ namespace
                 }
             }
             const double rel = std::sqrt(err2) / std::sqrt(rhs2);
-            fmt::println("[Test 8.{}] RealSchurSpaceTimePrecond parallel apply ({}) rel_res = {:.3e}",
-                cs, (cs == 0) ? "uniform" : "dtrevc3 non-uniform", rel);
+            fmt::println("[Test 8.{}] RealSchurSpaceTimePrecond parallel apply ({}) rel_res = {:.3e}", cs, (cs == 0) ? "uniform" : "dtrevc3 non-uniform", rel);
             CHECK(rel < 1e-11);
         }
     }
@@ -983,8 +1019,7 @@ namespace
         const double e3 = rel_w_err();
         CHECK(st3 == 0);
         CHECK(e3 < 1e-11);
-        fmt::println("[Test 9] GMRES CGS2/DGKS: it1={} (err={:.2e}), it2={} (err={:.2e}), it3={} (err={:.2e})",
-            it1, e1, it2, e2, it3, e3);
+        fmt::println("[Test 9] GMRES CGS2/DGKS: it1={} (err={:.2e}), it2={} (err={:.2e}), it3={} (err={:.2e})", it1, e1, it2, e2, it3, e3);
     }
 
     void verify_bgs_irk_and_umfpack_condenser()
@@ -1006,9 +1041,15 @@ namespace
             const double df1_dw = -4.0 - 2.0 * v * w;
             const double df2_dv = 3.0;
             const double df2_dw = -15.0 - 20.0 * w * w;
-            out[0] = 0.0;                 out[1] = sps;            out[2] = 0.0;
-            out[3] = -sps * df1_dv / TEST_D; out[4] = sps * c / TEST_D; out[5] = -sps * df1_dw / TEST_D;
-            out[6] = sps * df2_dv / c;    out[7] = 0.0;            out[8] = sps * df2_dw / c;
+            out[0] = 0.0;
+            out[1] = sps;
+            out[2] = 0.0;
+            out[3] = -sps * df1_dv / TEST_D;
+            out[4] = sps * c / TEST_D;
+            out[5] = -sps * df1_dw / TEST_D;
+            out[6] = sps * df2_dv / c;
+            out[7] = 0.0;
+            out[8] = sps * df2_dw / c;
         };
 
         std::vector<double> t(nnodes);
@@ -1048,7 +1089,9 @@ namespace
                     for (size_t i = 0; i < ns; i++) {
                         const double val = std::cos(0.17 * (double)(i + 1) + 0.6 * (double)(c + l));
                         rhs_batch[(l * K + c) * ns + i] = val;
-                        if (c == 0) rhs_1[l * ns + i] = val;
+                        if (c == 0) {
+                            rhs_1[l * ns + i] = val;
+                        }
                     }
                 }
             }
@@ -1100,9 +1143,7 @@ namespace
                         batch_diff = std::max(batch_diff, std::abs(dk_b[(l * K + 0) * ns + i] - dk_1[l * ns + i]));
                     }
                 }
-                fmt::println("[Test 10] st={} {}: rel_res={:.2e}, rel_sol_vs_umf={:.2e}, batch_diff={:.2e}, rich={}, lgmres={}",
-                    st, TWIST::localStageSolverModeName(mode), rel_res, rel_sol, batch_diff,
-                    cond.statRichardsonSweeps(), cond.statGmresFallbacks());
+                fmt::println("[Test 10] st={} {}: rel_res={:.2e}, rel_sol_vs_umf={:.2e}, batch_diff={:.2e}, rich={}, lgmres={}", st, TWIST::localStageSolverModeName(mode), rel_res, rel_sol, batch_diff, cond.statRichardsonSweeps(), cond.statGmresFallbacks());
                 CHECK(rel_res < 1e-10);
                 CHECK(rel_sol < 1e-10);
                 CHECK(batch_diff < 1e-10);
@@ -1183,8 +1224,7 @@ namespace
         const double rr_gc1 = rel_res(x_gc1, b1);
         const double rr_gc2 = rel_res(x_gc2, b2);
 
-        fmt::println("[Test 11] iters: gm={} (res={:.2e}), fgm={} (res={:.2e}), lgm=({},{}, res={:.2e}), gcrodr=({},{}, res1={:.2e}, res2={:.2e})",
-            nit_gm, rr_gm, nit_fgm, rr_fgm, nit_lgm1, nit_lgm2, rr_lgm2, nit_gc1, nit_gc2, rr_gc1, rr_gc2);
+        fmt::println("[Test 11] iters: gm={} (res={:.2e}), fgm={} (res={:.2e}), lgm=({},{}, res={:.2e}), gcrodr=({},{}, res1={:.2e}, res2={:.2e})", nit_gm, rr_gm, nit_fgm, rr_fgm, nit_lgm1, nit_lgm2, rr_lgm2, nit_gc1, nit_gc2, rr_gc1, rr_gc2);
         CHECK(st_gm == 0 && rr_gm < 1e-10);
         CHECK(st_fgm == 0 && rr_fgm < 1e-10);
         CHECK(st_lgm1 == 0 && st_lgm2 == 0 && rr_lgm2 < 1e-10);
@@ -1220,7 +1260,9 @@ namespace
                 u_exact[i] = std::cos(0.4 * (double)i + 0.3);
             }
             std::vector<size_t> offs(M + 1, 0);
-            for (size_t w = 0; w < M; w++) offs[w + 1] = offs[w] + dims[w];
+            for (size_t w = 0; w < M; w++) {
+                offs[w + 1] = offs[w] + dims[w];
+            }
             for (size_t w = 0; w < M; w++) {
                 const size_t prev = (w == 0) ? (M - 1) : (w - 1);
                 for (size_t r = 0; r < dims[w]; r++) {
@@ -1269,10 +1311,16 @@ namespace
         }
         std::vector<double> y_stages;
         size_t tot_stages = 0, W_end = 0;
-        for (size_t n = 0; n < nt; n++) tot_stages += st * slices[n].n_space;
-        for (size_t w = 0; w < M; w++) W_end += slices[w_end[w] - 1].n_space;
+        for (size_t n = 0; n < nt; n++) {
+            tot_stages += st * slices[n].n_space;
+        }
+        for (size_t w = 0; w < M; w++) {
+            W_end += slices[w_end[w] - 1].n_space;
+        }
         y_stages.resize(tot_stages);
-        for (size_t i = 0; i < tot_stages; i++) y_stages[i] = 0.2 * std::sin(0.15 * (double)i);
+        for (size_t i = 0; i < tot_stages; i++) {
+            y_stages[i] = 0.2 * std::sin(0.15 * (double)i);
+        }
 
         size_t soff = 0;
         for (size_t n = 0; n < nt; n++) {
@@ -1291,14 +1339,18 @@ namespace
         CHECK(dir_pc.isReady());
 
         std::vector<double> r(W_end), z_tl(W_end), z_dir(W_end);
-        for (size_t i = 0; i < W_end; i++) r[i] = std::sin(0.27 * (double)i + 0.1);
+        for (size_t i = 0; i < W_end; i++) {
+            r[i] = std::sin(0.27 * (double)i + 0.1);
+        }
         two_lvl.apply(r.data(), z_tl.data());
         dir_pc.apply(r.data(), z_dir.data());
 
         // Check DirectTreePrecond solves exact M-window linear system A_win * z_dir = r to < 1e-12
         std::vector<double> Az(W_end);
         std::vector<size_t> w_offs(M + 1, 0);
-        for (size_t w = 0; w < M; w++) w_offs[w + 1] = w_offs[w] + slices[w_end[w] - 1].n_space;
+        for (size_t w = 0; w < M; w++) {
+            w_offs[w + 1] = w_offs[w] + slices[w_end[w] - 1].n_space;
+        }
         for (size_t w = 0; w < M; w++) {
             const size_t prev_w = (w == 0) ? (M - 1) : (w - 1);
             const size_t e_prev = w_end[prev_w] - 1;
@@ -1327,7 +1379,9 @@ namespace
         // 3. Stage-tangent reconstruction matches applyCondensedCAllStages endpoints & residual
         const size_t ns0 = slices[0].n_space;
         std::vector<double> dk_p_all(tot_stages, 0.0), prop_all(tot_stages, 0.0), x_end(W_end, 0.0);
-        for (size_t i = 0; i < W_end; i++) x_end[i] = std::cos(0.19 * (double)i);
+        for (size_t i = 0; i < W_end; i++) {
+            x_end[i] = std::cos(0.19 * (double)i);
+        }
         // Solve stage-level tangent check on slice 0 via applyCondensedCAllStages vs applyCondensedC
         condensers[0].applyCondensedCAllStages(x_end.data(), transfers[0], prop_all.data(), true, 1e-12);
         std::vector<double> c_end(ns0);

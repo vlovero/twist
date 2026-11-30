@@ -36,22 +36,30 @@ void RELAPACK_dtrsyl(const char *tranA, const char *tranB, const int *isgn, cons
     const int transB = *tranB == 'T';
     const int ctransB = *tranB == 'C';
     *info = 0;
-    if (!transA && !ctransA && !notransA)
+    if (!transA && !ctransA && !notransA) {
         *info = -1;
-    else if (!transB && !ctransB && !notransB)
+    }
+    else if (!transB && !ctransB && !notransB) {
         *info = -2;
-    else if (*isgn != 1 && *isgn != -1)
+    }
+    else if (*isgn != 1 && *isgn != -1) {
         *info = -3;
-    else if (*m < 0)
+    }
+    else if (*m < 0) {
         *info = -4;
-    else if (*n < 0)
+    }
+    else if (*n < 0) {
         *info = -5;
-    else if (*ldA < std::max(1, *m))
+    }
+    else if (*ldA < std::max(1, *m)) {
         *info = -7;
-    else if (*ldB < std::max(1, *n))
+    }
+    else if (*ldB < std::max(1, *n)) {
         *info = -9;
-    else if (*ldC < std::max(1, *m))
+    }
+    else if (*ldC < std::max(1, *m)) {
         *info = -11;
+    }
     if (*info) {
         const int minfo = -*info;
         xerbla_("DTRSYL", &minfo);
@@ -97,8 +105,9 @@ static void RELAPACK_dtrsyl_rec(const char *tranA, const char *tranB, const int 
     if (*m > *n) {
         // Splitting
         int m1 = DREC_SPLIT(*m);
-        if (A[m1 + *ldA * (m1 - 1)])
+        if (A[m1 + *ldA * (m1 - 1)]) {
             m1++;
+        }
         const int m2 = *m - m1;
 
         // A_TL A_TR
@@ -120,8 +129,9 @@ static void RELAPACK_dtrsyl_rec(const char *tranA, const char *tranB, const int 
             // recusion(A_TL, B, C_T)
             RELAPACK_dtrsyl_rec(tranA, tranB, isgn, &m1, n, A_TL, ldA, B, ldB, C_T, ldC, scale2, info2);
             // apply scale
-            if (scale2[0] != 1)
+            if (scale2[0] != 1) {
                 dlascl_("G", iONE, iONE, ONE, scale2, &m2, n, C_B, ldC, info);
+            }
         }
         else {
             // recusion(A_TL, B, C_T)
@@ -131,15 +141,17 @@ static void RELAPACK_dtrsyl_rec(const char *tranA, const char *tranB, const int 
             // recusion(A_BR, B, C_B)
             RELAPACK_dtrsyl_rec(tranA, tranB, isgn, &m2, n, A_BR, ldA, B, ldB, C_B, ldC, scale2, info2);
             // apply scale
-            if (scale2[0] != 1)
+            if (scale2[0] != 1) {
                 dlascl_("G", iONE, iONE, ONE, scale2, &m1, n, C_B, ldC, info);
+            }
         }
     }
     else {
         // Splitting
         int n1 = DREC_SPLIT(*n);
-        if (B[n1 + *ldB * (n1 - 1)])
+        if (B[n1 + *ldB * (n1 - 1)]) {
             n1++;
+        }
         const int n2 = *n - n1;
 
         // B_TL B_TR
@@ -160,8 +172,9 @@ static void RELAPACK_dtrsyl_rec(const char *tranA, const char *tranB, const int 
             // recusion(A, B_BR, C_R)
             RELAPACK_dtrsyl_rec(tranA, tranB, isgn, m, &n2, A, ldA, B_BR, ldB, C_R, ldC, scale2, info2);
             // apply scale
-            if (scale2[0] != 1)
+            if (scale2[0] != 1) {
                 dlascl_("G", iONE, iONE, ONE, scale2, m, &n1, C_L, ldC, info);
+            }
         }
         else {
             // recusion(A, B_BR, C_R)
@@ -171,8 +184,9 @@ static void RELAPACK_dtrsyl_rec(const char *tranA, const char *tranB, const int 
             // recusion(A, B_TL, C_L)
             RELAPACK_dtrsyl_rec(tranA, tranB, isgn, m, &n1, A, ldA, B_TL, ldB, C_L, ldC, scale2, info2);
             // apply scale
-            if (scale2[0] != 1)
+            if (scale2[0] != 1) {
                 dlascl_("G", iONE, iONE, ONE, scale2, m, &n2, C_R, ldC, info);
+            }
         }
     }
 

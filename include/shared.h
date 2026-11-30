@@ -117,9 +117,7 @@ namespace TWIST
                     ++end;
                 }
                 if (*end == '\0') {
-                    return (val > std::numeric_limits<int>::max())
-                        ? std::numeric_limits<int>::max()
-                        : static_cast<int>(val);
+                    return (val > std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(val);
                 }
             }
         }

@@ -39,8 +39,14 @@ namespace TWIST
 
         void freeBuffers();
 
-        void setMode(LocalStageSolverMode mode) { m_mode = mode; }
-        LocalStageSolverMode mode() const { return m_mode; }
+        void setMode(LocalStageSolverMode mode)
+        {
+            m_mode = mode;
+        }
+        LocalStageSolverMode mode() const
+        {
+            return m_mode;
+        }
 
         // Factors element I_n on `slice` using the active local solver backend.
         void factor(const SpatialSlice *slice, size_t st, const double *y_stages, const double *p, double dtau_T, bool build_stage_jacs = true);
@@ -81,17 +87,48 @@ namespace TWIST
         // `param_index` is the index in `p[]` (e.g., 0 for c, pmask[1] for alpha).
         void evalSpatialParamDeriv(size_t stage_l, const double *y_stage, const double *p, int param_index, RP(double) out) const;
 
-        size_t nSpace() const { return m_n_space; }
-        size_t st() const { return m_st; }
-        const SpatialSlice *slice() const { return m_slice; }
-        const DEV::Matrix &avgJacobian() const { return m_avg_jac; }
-        double maxDeltaFjac() const { return m_max_delta_fjac; }
-        bool isActiveBgs() const { return m_active_bgs; }
-        bool isActiveUmfpack() const { return m_active_umf || (m_mode == LocalStageSolverMode::Umfpack); }
+        size_t nSpace() const
+        {
+            return m_n_space;
+        }
+        size_t st() const
+        {
+            return m_st;
+        }
+        const SpatialSlice *slice() const
+        {
+            return m_slice;
+        }
+        const DEV::Matrix &avgJacobian() const
+        {
+            return m_avg_jac;
+        }
+        double maxDeltaFjac() const
+        {
+            return m_max_delta_fjac;
+        }
+        bool isActiveBgs() const
+        {
+            return m_active_bgs;
+        }
+        bool isActiveUmfpack() const
+        {
+            return m_active_umf || (m_mode == LocalStageSolverMode::Umfpack);
+        }
 
-        size_t statRichardsonSweeps() const { return m_stat_richardson_sweeps; }
-        size_t statGmresFallbacks() const { return m_stat_gmres_fallbacks; }
-        void resetStats() const { m_stat_richardson_sweeps = 0; m_stat_gmres_fallbacks = 0; }
+        size_t statRichardsonSweeps() const
+        {
+            return m_stat_richardson_sweeps;
+        }
+        size_t statGmresFallbacks() const
+        {
+            return m_stat_gmres_fallbacks;
+        }
+        void resetStats() const
+        {
+            m_stat_richardson_sweeps = 0;
+            m_stat_gmres_fallbacks = 0;
+        }
 
     private:
         void ensureWorkspace(size_t n_space, size_t st);

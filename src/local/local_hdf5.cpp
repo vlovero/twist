@@ -50,23 +50,7 @@ namespace TWIST::Local
         return *this;
     }
 
-    EquilibriumPoint::EquilibriumPoint(EquilibriumPoint &&other) noexcept
-        : nsys(other.nsys),
-          np(other.np),
-          y(other.y),
-          p(other.p),
-          tangent(other.tangent),
-          wr(other.wr),
-          wi(other.wi),
-          n_unstable(other.n_unstable),
-          stype(other.stype),
-          has_hopf_info(other.has_hopf_info),
-          omega(other.omega),
-          l1(other.l1),
-          q_real(other.q_real),
-          q_imag(other.q_imag),
-          p_real(other.p_real),
-          p_imag(other.p_imag)
+    EquilibriumPoint::EquilibriumPoint(EquilibriumPoint &&other) noexcept : nsys(other.nsys), np(other.np), y(other.y), p(other.p), tangent(other.tangent), wr(other.wr), wi(other.wi), n_unstable(other.n_unstable), stype(other.stype), has_hopf_info(other.has_hopf_info), omega(other.omega), l1(other.l1), q_real(other.q_real), q_imag(other.q_imag), p_real(other.p_real), p_imag(other.p_imag)
     {
         other.y = nullptr;
         other.p = nullptr;
@@ -159,15 +143,42 @@ namespace TWIST::Local
 
     void EquilibriumPoint::freeBuffers()
     {
-        if (y) { free(y); y = nullptr; }
-        if (p) { free(p); p = nullptr; }
-        if (tangent) { free(tangent); tangent = nullptr; }
-        if (wr) { free(wr); wr = nullptr; }
-        if (wi) { free(wi); wi = nullptr; }
-        if (q_real) { free(q_real); q_real = nullptr; }
-        if (q_imag) { free(q_imag); q_imag = nullptr; }
-        if (p_real) { free(p_real); p_real = nullptr; }
-        if (p_imag) { free(p_imag); p_imag = nullptr; }
+        if (y) {
+            free(y);
+            y = nullptr;
+        }
+        if (p) {
+            free(p);
+            p = nullptr;
+        }
+        if (tangent) {
+            free(tangent);
+            tangent = nullptr;
+        }
+        if (wr) {
+            free(wr);
+            wr = nullptr;
+        }
+        if (wi) {
+            free(wi);
+            wi = nullptr;
+        }
+        if (q_real) {
+            free(q_real);
+            q_real = nullptr;
+        }
+        if (q_imag) {
+            free(q_imag);
+            q_imag = nullptr;
+        }
+        if (p_real) {
+            free(p_real);
+            p_real = nullptr;
+        }
+        if (p_imag) {
+            free(p_imag);
+            p_imag = nullptr;
+        }
         nsys = 0;
         np = 0;
         has_hopf_info = false;
@@ -221,30 +232,7 @@ namespace TWIST::Local
         return *this;
     }
 
-    LimitCyclePoint::LimitCyclePoint(LimitCyclePoint &&other) noexcept
-        : nsys(other.nsys),
-          np(other.np),
-          nstages(other.nstages),
-          nnodes(other.nnodes),
-          npts_y(other.npts_y),
-          nfloq(other.nfloq),
-          t(other.t),
-          h(other.h),
-          state_curr(other.state_curr),
-          ypold(other.ypold),
-          tangent(other.tangent),
-          p(other.p),
-          y_min(other.y_min),
-          y_max(other.y_max),
-          mu_real(other.mu_real),
-          mu_imag(other.mu_imag),
-          T(other.T),
-          norm_l2(other.norm_l2),
-          trivial_err(other.trivial_err),
-          n_unstable(other.n_unstable),
-          stype(other.stype),
-          has_pd_info(other.has_pd_info),
-          phi_pd(other.phi_pd)
+    LimitCyclePoint::LimitCyclePoint(LimitCyclePoint &&other) noexcept : nsys(other.nsys), np(other.np), nstages(other.nstages), nnodes(other.nnodes), npts_y(other.npts_y), nfloq(other.nfloq), t(other.t), h(other.h), state_curr(other.state_curr), ypold(other.ypold), tangent(other.tangent), p(other.p), y_min(other.y_min), y_max(other.y_max), mu_real(other.mu_real), mu_imag(other.mu_imag), T(other.T), norm_l2(other.norm_l2), trivial_err(other.trivial_err), n_unstable(other.n_unstable), stype(other.stype), has_pd_info(other.has_pd_info), phi_pd(other.phi_pd)
     {
         other.t = nullptr;
         other.h = nullptr;
@@ -355,8 +343,14 @@ namespace TWIST::Local
 
     void LimitCyclePoint::allocateFloquet(const ptrdiff_t in_nfloq)
     {
-        if (mu_real) { free(mu_real); mu_real = nullptr; }
-        if (mu_imag) { free(mu_imag); mu_imag = nullptr; }
+        if (mu_real) {
+            free(mu_real);
+            mu_real = nullptr;
+        }
+        if (mu_imag) {
+            free(mu_imag);
+            mu_imag = nullptr;
+        }
         nfloq = in_nfloq;
         if (nfloq > 0) {
             mu_real = (double *)calloc((size_t)nfloq, sizeof(double));
@@ -377,17 +371,50 @@ namespace TWIST::Local
 
     void LimitCyclePoint::freeBuffers()
     {
-        if (t) { free(t); t = nullptr; }
-        if (h) { free(h); h = nullptr; }
-        if (state_curr) { free(state_curr); state_curr = nullptr; }
-        if (ypold) { free(ypold); ypold = nullptr; }
-        if (tangent) { free(tangent); tangent = nullptr; }
-        if (p) { free(p); p = nullptr; }
-        if (y_min) { free(y_min); y_min = nullptr; }
-        if (y_max) { free(y_max); y_max = nullptr; }
-        if (mu_real) { free(mu_real); mu_real = nullptr; }
-        if (mu_imag) { free(mu_imag); mu_imag = nullptr; }
-        if (phi_pd) { free(phi_pd); phi_pd = nullptr; }
+        if (t) {
+            free(t);
+            t = nullptr;
+        }
+        if (h) {
+            free(h);
+            h = nullptr;
+        }
+        if (state_curr) {
+            free(state_curr);
+            state_curr = nullptr;
+        }
+        if (ypold) {
+            free(ypold);
+            ypold = nullptr;
+        }
+        if (tangent) {
+            free(tangent);
+            tangent = nullptr;
+        }
+        if (p) {
+            free(p);
+            p = nullptr;
+        }
+        if (y_min) {
+            free(y_min);
+            y_min = nullptr;
+        }
+        if (y_max) {
+            free(y_max);
+            y_max = nullptr;
+        }
+        if (mu_real) {
+            free(mu_real);
+            mu_real = nullptr;
+        }
+        if (mu_imag) {
+            free(mu_imag);
+            mu_imag = nullptr;
+        }
+        if (phi_pd) {
+            free(phi_pd);
+            phi_pd = nullptr;
+        }
         nsys = 0;
         np = 0;
         nnodes = 0;
@@ -400,13 +427,7 @@ namespace TWIST::Local
     // EquilibriumBranch & LimitCycleBranch
     // -------------------------------------------------------------------------
 
-    EquilibriumBranch::EquilibriumBranch(EquilibriumBranch &&other) noexcept
-        : name(std::move(other.name)),
-          parent_branch(std::move(other.parent_branch)),
-          parent_index(other.parent_index),
-          pts(other.pts),
-          count(other.count),
-          cap(other.cap)
+    EquilibriumBranch::EquilibriumBranch(EquilibriumBranch &&other) noexcept : name(std::move(other.name)), parent_branch(std::move(other.parent_branch)), parent_index(other.parent_index), pts(other.pts), count(other.count), cap(other.cap)
     {
         other.pts = nullptr;
         other.count = 0;
@@ -509,14 +530,7 @@ namespace TWIST::Local
         }
     }
 
-    LimitCycleBranch::LimitCycleBranch(LimitCycleBranch &&other) noexcept
-        : name(std::move(other.name)),
-          parent_branch(std::move(other.parent_branch)),
-          parent_index(other.parent_index),
-          nstages(other.nstages),
-          pts(other.pts),
-          count(other.count),
-          cap(other.cap)
+    LimitCycleBranch::LimitCycleBranch(LimitCycleBranch &&other) noexcept : name(std::move(other.name)), parent_branch(std::move(other.parent_branch)), parent_index(other.parent_index), nstages(other.nstages), pts(other.pts), count(other.count), cap(other.cap)
     {
         other.pts = nullptr;
         other.count = 0;
@@ -652,7 +666,9 @@ namespace TWIST::Local
     {
         std::string out;
         for (size_t i = 0; i < items.size(); i++) {
-            if (i > 0) out += '\n';
+            if (i > 0) {
+                out += '\n';
+            }
             out += items[i];
         }
         return out;
@@ -696,22 +712,15 @@ namespace TWIST::Local
     {
         auto parse_idx = [](const std::string &s) -> int {
             size_t pos = s.find('_');
-            if (pos == std::string::npos) return 0;
+            if (pos == std::string::npos) {
+                return 0;
+            }
             return std::atoi(s.c_str() + pos + 1);
         };
-        std::sort(names.begin(), names.end(), [&](const std::string &a, const std::string &b) {
-            return parse_idx(a) < parse_idx(b);
-        });
+        std::sort(names.begin(), names.end(), [&](const std::string &a, const std::string &b) { return parse_idx(a) < parse_idx(b); });
     }
 
-    void LocalHDF5Archive::write(
-        const std::string &filepath,
-        const LocalODESystem &sys,
-        const EquilibriumBranch *eq_branches,
-        const ptrdiff_t n_eq,
-        const LimitCycleBranch *lc_branches,
-        const ptrdiff_t n_lc
-    )
+    void LocalHDF5Archive::write(const std::string &filepath, const LocalODESystem &sys, const EquilibriumBranch *eq_branches, const ptrdiff_t n_eq, const LimitCycleBranch *lc_branches, const ptrdiff_t n_lc)
     {
         std::filesystem::path fpath(filepath);
         if (fpath.has_parent_path()) {
@@ -1073,7 +1082,9 @@ namespace TWIST::Local
             H5::Group bg = file.openGroup(fmt::format("branches/{}", bn));
             size_t cnt_s = 0;
             ::deserialize(bg, "count", cnt_s);
-            if (cnt_s == 0) continue;
+            if (cnt_s == 0) {
+                continue;
+            }
             double *p_vals = nullptr;
             int *stypes = nullptr;
             ::deserialize(bg, "p_values", p_vals);
@@ -1105,7 +1116,9 @@ namespace TWIST::Local
             H5::Group bg = file.openGroup(fmt::format("branches/{}", bn));
             size_t cnt_s = 0;
             ::deserialize(bg, "count", cnt_s);
-            if (cnt_s == 0) continue;
+            if (cnt_s == 0) {
+                continue;
+            }
             double *p_vals = nullptr, *T_vals = nullptr;
             int *stypes = nullptr;
             ::deserialize(bg, "p_values", p_vals);
@@ -1230,16 +1243,14 @@ namespace TWIST::Local
         H5::H5File file(filepath.c_str(), H5F_ACC_RDONLY);
 
         fmt::println(COLOR_CYAN "=== Local Continuation Archive: {} ===" COLOR_RESET, filepath);
-        fmt::println("Model        : {} (set: '{}', mode: {}, nsys = {})",
-            meta.name, meta.parameter_set, (meta.mode == LocalMode::ode) ? "ODE" : "twave-ODE", meta.nsys);
+        fmt::println("Model        : {} (set: '{}', mode: {}, nsys = {})", meta.name, meta.parameter_set, (meta.mode == LocalMode::ode) ? "ODE" : "twave-ODE", meta.nsys);
         fmt::println("Parameter    : {} (index {})", meta.parameter_name, meta.pindex);
         if (!meta.spec_path.empty()) {
             fmt::println("Spec         : {}", meta.spec_path);
         }
 
         auto print_branch_header = [&]() {
-            fmt::println("\n{:<10s} | {:<12s} | {:>6s} | {:>25s} | {:<16s} | {}",
-                "Branch", "Type", "Points", "Parameter Range", "Parent", "Bifurcations");
+            fmt::println("\n{:<10s} | {:<12s} | {:>6s} | {:>25s} | {:<16s} | {}", "Branch", "Type", "Points", "Parameter Range", "Parent", "Bifurcations");
             fmt::println("{:-<96s}", "");
         };
         print_branch_header();
@@ -1264,16 +1275,19 @@ namespace TWIST::Local
                 prange = fmt::format("[{:.4g}, {:.4g}]", *mn, *mx);
                 for (size_t i = 0; i < cnt_s; i++) {
                     if (stypes[i] != 0) {
-                        if (!bifs.empty()) bifs += ", ";
+                        if (!bifs.empty()) {
+                            bifs += ", ";
+                        }
                         bifs += fmt::format("{}@{} ({:.4g})", bif_type_short((LocalBifType)stypes[i]), i, p_vals[i]);
                     }
                 }
                 free(p_vals);
                 free(stypes);
             }
-            if (bifs.empty()) bifs = "-";
-            fmt::println("{:<10s} | {:<12s} | {:>6d} | {:>25s} | {:<16s} | {}",
-                bn, "Equilibrium", (int)cnt_s, prange, parent_str, bifs);
+            if (bifs.empty()) {
+                bifs = "-";
+            }
+            fmt::println("{:<10s} | {:<12s} | {:>6d} | {:>25s} | {:<16s} | {}", bn, "Equilibrium", (int)cnt_s, prange, parent_str, bifs);
         }
 
         for (const auto &bn : meta.lc_branch_names) {
@@ -1297,7 +1311,9 @@ namespace TWIST::Local
                 prange = fmt::format("[{:.4g}, {:.4g}]", *mn, *mx);
                 for (size_t i = 0; i < cnt_s; i++) {
                     if (stypes[i] != 0) {
-                        if (!bifs.empty()) bifs += ", ";
+                        if (!bifs.empty()) {
+                            bifs += ", ";
+                        }
                         bifs += fmt::format("{}@{} ({:.4g}, T={:.3g})", bif_type_short((LocalBifType)stypes[i]), i, p_vals[i], T_vals[i]);
                     }
                 }
@@ -1305,9 +1321,10 @@ namespace TWIST::Local
                 free(T_vals);
                 free(stypes);
             }
-            if (bifs.empty()) bifs = "-";
-            fmt::println("{:<10s} | {:<12s} | {:>6d} | {:>25s} | {:<16s} | {}",
-                bn, "Limit Cycle", (int)cnt_s, prange, parent_str, bifs);
+            if (bifs.empty()) {
+                bifs = "-";
+            }
+            fmt::println("{:<10s} | {:<12s} | {:>6d} | {:>25s} | {:<16s} | {}", bn, "Limit Cycle", (int)cnt_s, prange, parent_str, bifs);
         }
 
         std::vector<LocalBifEntry> bifs = listBifurcations(filepath);
@@ -1316,17 +1333,13 @@ namespace TWIST::Local
             for (const auto &b : bifs) {
                 if (b.stype == LocalBifType::hopf) {
                     const char *crit = (b.l1 < 0.0) ? "supercritical" : ((b.l1 > 0.0) ? "subcritical" : "degenerate");
-                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}  omega = {:.5f}  T0 = {:.5f}  l1 = {: .4e} ({})",
-                        b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val,
-                        b.omega, (b.omega > 0.0 ? 2.0 * M_PI / b.omega : 0.0), b.l1, crit);
+                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}  omega = {:.5f}  T0 = {:.5f}  l1 = {: .4e} ({})", b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val, b.omega, (b.omega > 0.0 ? 2.0 * M_PI / b.omega : 0.0), b.l1, crit);
                 }
                 else if (b.is_limit_cycle) {
-                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}  T = {:.5f}",
-                        b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val, b.period);
+                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}  T = {:.5f}", b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val, b.period);
                 }
                 else {
-                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}",
-                        b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val);
+                    fmt::println("  {:<8s} [{:>3d}]  {:<22s}  {} = {: .6e}", b.branch_name, b.index, bif_type_name(b.stype), meta.parameter_name, b.param_val);
                 }
             }
         }

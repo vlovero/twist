@@ -10,7 +10,13 @@
 #include <cstdlib>
 #include <vector>
 
-#define CHECK(cond) do { if (!(cond)) { fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); std::exit(1); } } while(0)
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fmt::println("FAILED: {} at {}:{}", #cond, __FILE__, __LINE__); \
+            std::exit(1);                                                   \
+        }                                                                   \
+    } while (0)
 
 namespace
 {
@@ -40,8 +46,10 @@ namespace
             M[0 * dim + 0] = factor_huge;
             M[1 * dim + 1] = 1.0;
             const double cs = std::cos(theta_step), sn = std::sin(theta_step);
-            M[2 * dim + 2] = cs;  M[3 * dim + 2] = -sn;
-            M[2 * dim + 3] = sn;  M[3 * dim + 3] = cs;
+            M[2 * dim + 2] = cs;
+            M[3 * dim + 2] = -sn;
+            M[2 * dim + 3] = sn;
+            M[3 * dim + 3] = cs;
             M[4 * dim + 4] = (n == 0) ? -flip_mag : flip_mag;
             // Mild mixing on remaining rows + exact zero algebraic block for rows >= 10
             for (size_t i = 5; i < 10; i++) {
@@ -49,7 +57,9 @@ namespace
             }
             // Add upper-triangular coupling so matrices aren't purely diagonal (avoiding 2x2 block at 2..3)
             for (size_t i = 0; i < 9; i++) {
-                if (i == 2) continue;
+                if (i == 2) {
+                    continue;
+                }
                 M[(i + 1) * dim + i] += 0.05 * std::sin((double)(n + 1) * (double)(i + 1));
             }
         }
@@ -95,7 +105,9 @@ namespace
         }
         auto closest_err = [&](std::complex<double> target) {
             double best = 1e30;
-            for (const auto &e : eigs) best = std::min(best, std::abs(e - target));
+            for (const auto &e : eigs) {
+                best = std::min(best, std::abs(e - target));
+            }
             return best;
         };
 
@@ -104,8 +116,7 @@ namespace
         const double err_ns = closest_err(std::complex<double>(std::cos(0.7), std::sin(0.7)));
         const double err_flip = closest_err(std::complex<double>(-0.8, 0.0));
 
-        fmt::println("[Test 1] Synthetic Periodic KS (|mu_max|=1e12): rel_err(1e12)={:.3e}, err(1)={:.3e}, err(NS)={:.3e}, err(-0.8)={:.3e}",
-            err_huge, err_one, err_ns, err_flip);
+        fmt::println("[Test 1] Synthetic Periodic KS (|mu_max|=1e12): rel_err(1e12)={:.3e}, err(1)={:.3e}, err(NS)={:.3e}, err(-0.8)={:.3e}", err_huge, err_one, err_ns, err_flip);
 
         CHECK(err_huge < 1e-12);
         CHECK(err_one < 1e-11);
@@ -134,9 +145,15 @@ namespace
     void ks_fjac(const double *, const double *p, double *out)
     {
         const double c = p[0], growth = p[1], decay_w = p[2], sps = p[3];
-        out[0] = 0.0;                  out[1] = sps;                out[2] = 0.0;
-        out[3] = -sps * growth / KS_D; out[4] = sps * c / KS_D;     out[5] = 0.0;
-        out[6] = 0.0;                  out[7] = 0.0;                out[8] = -sps * decay_w / c;
+        out[0] = 0.0;
+        out[1] = sps;
+        out[2] = 0.0;
+        out[3] = -sps * growth / KS_D;
+        out[4] = sps * c / KS_D;
+        out[5] = 0.0;
+        out[6] = 0.0;
+        out[7] = 0.0;
+        out[8] = -sps * decay_w / c;
     }
 
     void ks_pjac(const double *, const double *, const int *, const int, double *out)
@@ -169,7 +186,9 @@ namespace
         for (size_t n = 0; n < nt; n++) {
             const size_t nn = 10 + (n % 2); // varying spatial meshes across time!
             std::vector<double> t_sp(nn);
-            for (size_t i = 0; i < nn; i++) t_sp[i] = (double)i / (double)(nn - 1);
+            for (size_t i = 0; i < nn; i++) {
+                t_sp[i] = (double)i / (double)(nn - 1);
+            }
             slices[n].init(nstages, node, nn, t_sp.data(), ks_func, ks_fjac, ks_pjac, diff, 2.0 * L0);
             slices[n].updateMassMatrices(p[0], p[3]);
         }
@@ -198,14 +217,14 @@ namespace
             }
             condensers[0].applyCondensedC(v_alg.data(), transfers[0], v_out.data(), true);
             double max_alg_out = 0.0;
-            for (double val : v_out) max_alg_out = std::max(max_alg_out, std::abs(val));
+            for (double val : v_out) {
+                max_alg_out = std::max(max_alg_out, std::abs(val));
+            }
             fmt::println("[Test 2a] Pure algebraic mode ||C_0 v_alg||_inf = {:.3e}", max_alg_out);
             CHECK(max_alg_out < 1e-14);
         }
 
-        auto apply_op = [&](size_t n, const double *v_in, double *v_out) {
-            condensers[n].applyCondensedC(v_in, transfers[n], v_out, true);
-        };
+        auto apply_op = [&](size_t n, const double *v_in, double *v_out) { condensers[n].applyCondensedC(v_in, transfers[n], v_out, true); };
 
         Krylov::PeriodicKSResult res;
         Krylov::periodic_krylov_schur(apply_op, nt, dims.data(), weights.data(), 6, 16, res, 1e-11, true, 7, 80);
@@ -243,19 +262,22 @@ namespace
         }
         auto closest_err = [&](std::complex<double> target) {
             double best = 1e30;
-            for (const auto &e : eigs) best = std::min(best, std::abs(e - target));
+            for (const auto &e : eigs) {
+                best = std::min(best, std::abs(e - target));
+            }
             return best;
         };
 
         const double rel_err0 = closest_err(mu0_exact) / std::abs(mu0_exact);
         const double err1 = closest_err(mu1_exact);
-        fmt::println("[Test 2b] DAE Periodic KS (|mu_0|={:.3e}): rel_err(mu_0)={:.3e}, err(mu_1 ~ |1|)={:.3e}",
-            std::abs(mu0_exact), rel_err0, err1);
+        fmt::println("[Test 2b] DAE Periodic KS (|mu_0|={:.3e}): rel_err(mu_0)={:.3e}, err(mu_1 ~ |1|)={:.3e}", std::abs(mu0_exact), rel_err0, err1);
 
         CHECK(rel_err0 < 1e-11);
         CHECK(err1 < 1e-11);
 
-        for (size_t n = 0; n < nt; n++) free(weights[n]);
+        for (size_t n = 0; n < nt; n++) {
+            free(weights[n]);
+        }
     }
 } // namespace
 

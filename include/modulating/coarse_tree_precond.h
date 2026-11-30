@@ -21,7 +21,11 @@ namespace TWIST
         ~CyclicWindowTree();
 
         void freeBuffers();
-        void invalidate() { m_M = 0; m_ready = false; }
+        void invalidate()
+        {
+            m_M = 0;
+            m_ready = false;
+        }
 
         // Builds & factors the binary reduction tree from M column-major matrices B_w (dims[w] x dims[prev(w)]).
         void buildAndFactor(size_t M, const size_t *dims, const double *const *B_ptrs);
@@ -30,9 +34,18 @@ namespace TWIST
         // `f` and `u` may alias.
         void apply(const RP(double) f, RP(double) u) const;
 
-        bool isReady() const { return m_ready; }
-        size_t numWindows() const { return m_M; }
-        size_t totalDim() const { return m_total_dim; }
+        bool isReady() const
+        {
+            return m_ready;
+        }
+        size_t numWindows() const
+        {
+            return m_M;
+        }
+        size_t totalDim() const
+        {
+            return m_total_dim;
+        }
 
     private:
         struct TreeLevel
@@ -43,8 +56,8 @@ namespace TWIST
             size_t *in_dims = nullptr;
             size_t *even_offs = nullptr;
             size_t *odd_offs = nullptr;
-            double **B_in = nullptr;     // B_in[i]: in_dims[i] x in_dims[prev(i)]
-            double **B_prod = nullptr;   // B_prod[j]: in_dims[2*j+1] x in_dims[prev(2*j)]
+            double **B_in = nullptr;   // B_in[i]: in_dims[i] x in_dims[prev(i)]
+            double **B_prod = nullptr; // B_prod[j]: in_dims[2*j+1] x in_dims[prev(2*j)]
         };
 
         void resetLevels();
@@ -90,15 +103,22 @@ namespace TWIST
         void freeBuffers();
         void invalidate();
 
-        void update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end,
-                    const SpatialSlice *slices, size_t st, const double *y_stages,
-                    const double *dtau, double T, const double *p, bool smoother_bdf2 = true);
+        void update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end, const SpatialSlice *slices, size_t st, const double *y_stages, const double *dtau, double T, const double *p, bool smoother_bdf2 = true);
 
         void apply(const RP(double) r, RP(double) z) const;
 
-        bool isReady() const { return m_ready && m_tree.isReady(); }
-        size_t nt() const { return m_nt; }
-        size_t numWindows() const { return m_M; }
+        bool isReady() const
+        {
+            return m_ready && m_tree.isReady();
+        }
+        size_t nt() const
+        {
+            return m_nt;
+        }
+        size_t numWindows() const
+        {
+            return m_M;
+        }
 
     private:
         void ensureSliceStorage(size_t nt, size_t M);
@@ -109,7 +129,7 @@ namespace TWIST
         size_t m_C_end = 0;
         bool m_ready = false;
 
-        SpatialSlice *m_c_slices = nullptr;      // nt coarse spatial slices (nstages_c = 1)
+        SpatialSlice *m_c_slices = nullptr;       // nt coarse spatial slices (nstages_c = 1)
         SparseDenseOutputOp *m_R_slice = nullptr; // fine slice n -> coarse slice n (for state restriction)
         SparseDenseOutputOp *m_C_trans = nullptr; // coarse slice prev(n) -> coarse slice n
         size_t *m_sig_nnodes = nullptr;
@@ -117,8 +137,8 @@ namespace TWIST
         size_t *m_sig_cap = nullptr;
         size_t m_slice_cap = 0;
 
-        SparseDenseOutputOp *m_R_win = nullptr;   // fine window end w -> coarse window end w
-        SparseDenseOutputOp *m_P_win = nullptr;   // coarse window end w -> fine window end w
+        SparseDenseOutputOp *m_R_win = nullptr; // fine window end w -> coarse window end w
+        SparseDenseOutputOp *m_P_win = nullptr; // coarse window end w -> fine window end w
         size_t *m_win_fine_offs = nullptr;
         size_t *m_win_coarse_offs = nullptr;
         size_t *m_win_coarse_dims = nullptr;
@@ -138,9 +158,9 @@ namespace TWIST
         size_t m_rhs_c_cap = 0;
         std::complex<double> *m_crhs_buf = nullptr;
         size_t m_crhs_cap = 0;
-        double *m_C_pool = nullptr;              // nt coarse condensed matrices C_n^(c)
+        double *m_C_pool = nullptr; // nt coarse condensed matrices C_n^(c)
         size_t m_C_pool_cap = 0;
-        double *m_B_pool = nullptr;              // M coarse window product matrices B_w^(c)
+        double *m_B_pool = nullptr; // M coarse window product matrices B_w^(c)
         size_t m_B_pool_cap = 0;
         double **m_B_ptrs = nullptr;
         double *m_win_y_end = nullptr;
@@ -167,18 +187,24 @@ namespace TWIST
         void freeBuffers();
         void invalidate();
 
-        void update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end,
-                    const SpatialSlice *slices, const SubintervalCondenser *condensers,
-                    const SparseDenseOutputOp *transfers, bool fast_approx = true);
+        void update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end, const SpatialSlice *slices, const SubintervalCondenser *condensers, const SparseDenseOutputOp *transfers, bool fast_approx = true);
 
-        void remapSpatial(size_t nt, size_t M, const size_t *w_end,
-                          const SpatialSlice *old_end_slices, const SpatialSlice *new_slices);
+        void remapSpatial(size_t nt, size_t M, const size_t *w_end, const SpatialSlice *old_end_slices, const SpatialSlice *new_slices);
 
         void apply(const RP(double) r, RP(double) z) const;
 
-        bool isReady() const { return m_ready && m_tree.isReady(); }
-        size_t nt() const { return m_nt; }
-        size_t numWindows() const { return m_M; }
+        bool isReady() const
+        {
+            return m_ready && m_tree.isReady();
+        }
+        size_t nt() const
+        {
+            return m_nt;
+        }
+        size_t numWindows() const
+        {
+            return m_M;
+        }
 
     private:
         size_t m_nt = 0;

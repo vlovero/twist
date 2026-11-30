@@ -174,8 +174,7 @@ int HopfArgs::run()
             solver.solveNewton(0.0, 1e-10, 1e-4, 10, verbose);
             solver.computeTangent();
             solver.acceptStep();
-            fmt::println("Resumed modulating wave from '{}' index {} ({} = {:.6e}, T = {:.6f})",
-                resume_path, idx, param_name, solver.continuationParam(), solver.period());
+            fmt::println("Resumed modulating wave from '{}' index {} ({} = {:.6e}, T = {:.6f})", resume_path, idx, param_name, solver.continuationParam(), solver.period());
         }
         else {
             std::vector<std::string> branches = get_hopf_branch_names(h5file);
@@ -228,8 +227,7 @@ int HopfArgs::run()
             solver.solveNewton(0.0, 1e-10, 1e-4, 10, verbose);
             solver.computeTangent();
             solver.acceptStep();
-            fmt::println("Resumed modulating wave from '{}:/{}' index {} ({} = {:.6e}, T = {:.6f})",
-                resume_path, branch_path, idx, param_name, solver.continuationParam(), solver.period());
+            fmt::println("Resumed modulating wave from '{}:/{}' index {} ({} = {:.6e}, T = {:.6f})", resume_path, branch_path, idx, param_name, solver.continuationParam(), solver.period());
         }
     }
     else {
@@ -343,8 +341,7 @@ int HopfArgs::run()
             }
         }
 
-        fmt::println("Initialized from Hopf point {} ({} = {:.6e}, c = {:.6f}, omega = {:.6f}, T0 = {:.6f})",
-            sol_idx, param_name, col.p()[parnum], col.waveSpeed(), omega, (2.0 * M_PI) / omega);
+        fmt::println("Initialized from Hopf point {} ({} = {:.6e}, c = {:.6f}, omega = {:.6f}, T0 = {:.6f})", sol_idx, param_name, col.p()[parnum], col.waveSpeed(), omega, (2.0 * M_PI) / omega);
 
         solver.initFromHopfPoint(col, omega, psi.data(), (size_t)nt, (size_t)ncol_time, parnum);
         col.clearLibHandle();

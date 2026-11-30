@@ -41,7 +41,9 @@ namespace TWIST
         }
         if (m_sig_t) {
             for (size_t i = 0; i < m_slice_cap; i++) {
-                if (m_sig_t[i]) free(m_sig_t[i]);
+                if (m_sig_t[i]) {
+                    free(m_sig_t[i]);
+                }
             }
             free(m_sig_t);
             m_sig_t = nullptr;
@@ -214,8 +216,7 @@ namespace TWIST
         }
         m_total_end = total_end;
         const SpatialSlice *ref_src = slice_ptrs[best_slice];
-        bool ref_changed = nt_changed || (m_ref_sig_nnodes != ref_src->nnodes) ||
-            (m_ref_sig_t == nullptr) || (memcmp(m_ref_sig_t, ref_src->t, ref_src->nnodes * sizeof(double)) != 0);
+        bool ref_changed = nt_changed || (m_ref_sig_nnodes != ref_src->nnodes) || (m_ref_sig_t == nullptr) || (memcmp(m_ref_sig_t, ref_src->t, ref_src->nnodes * sizeof(double)) != 0);
         if (ref_changed) {
             m_ref_slice = *ref_src;
             m_n_ref = m_ref_slice.n_space;
@@ -234,8 +235,7 @@ namespace TWIST
             const SpatialSlice *sn = slice_ptrs[n];
             m_offsets[n + 1] = m_offsets[n] + sn->n_space;
             m_dtau[n] = dtau[n];
-            const bool slice_changed = ref_changed || (m_sig_nnodes[n] != sn->nnodes) ||
-                (m_sig_t[n] == nullptr) || (memcmp(m_sig_t[n], sn->t, sn->nnodes * sizeof(double)) != 0);
+            const bool slice_changed = ref_changed || (m_sig_nnodes[n] != sn->nnodes) || (m_sig_t[n] == nullptr) || (memcmp(m_sig_t[n], sn->t, sn->nnodes * sizeof(double)) != 0);
             if (slice_changed) {
                 m_to_ref[n].build(*sn, m_ref_slice);
                 m_from_ref[n].build(m_ref_slice, *sn);
@@ -348,8 +348,7 @@ namespace TWIST
         m_ncomplex_mats = 0;
         size_t k = 0;
         while (k < nt) {
-            if (k + 1 < nt && std::abs(m_S_tau[k * nt + (k + 1)]) > 1e-13 &&
-                (m_S_tau[k * nt + (k + 1)] * m_S_tau[(k + 1) * nt + k]) < 0.0) {
+            if (k + 1 < nt && std::abs(m_S_tau[k * nt + (k + 1)]) > 1e-13 && (m_S_tau[k * nt + (k + 1)] * m_S_tau[(k + 1) * nt + k]) < 0.0) {
                 const double a = m_S_tau[k * nt + k];
                 const double b = m_S_tau[k * nt + (k + 1)];
                 const double c = m_S_tau[(k + 1) * nt + k];
@@ -381,7 +380,9 @@ namespace TWIST
                     const double v = std::abs(m_S_tau[(c + dc) * nt + r]);
                     if (v > 0.0) {
                         has_u = true;
-                        if (v > off_norm) off_norm = v;
+                        if (v > off_norm) {
+                            off_norm = v;
+                        }
                     }
                 }
             }
@@ -474,11 +475,11 @@ namespace TWIST
         const int in_ref = (int)n_ref;
         const int int_nt = (int)nt;
 
-        double *r_ref = m_work;                     // n_ref * nt
-        double *rhs_hat = r_ref + n_ref * nt;       // n_ref * nt
-        double *z_hat = rhs_hat + n_ref * nt;       // n_ref * nt
-        double *z_ref = z_hat + n_ref * nt;         // n_ref * nt
-        double *thread_tmp = z_ref + n_ref * nt;    // max_threads * n_ref
+        double *r_ref = m_work;                  // n_ref * nt
+        double *rhs_hat = r_ref + n_ref * nt;    // n_ref * nt
+        double *z_hat = rhs_hat + n_ref * nt;    // n_ref * nt
+        double *z_ref = z_hat + n_ref * nt;      // n_ref * nt
+        double *thread_tmp = z_ref + n_ref * nt; // max_threads * n_ref
         const size_t max_threads = (size_t)std::max(1, omp_get_max_threads());
         double *bz_scratch = thread_tmp + max_threads * n_ref;
 

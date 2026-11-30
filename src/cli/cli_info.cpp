@@ -156,13 +156,27 @@ namespace
             size_t node = 0, np = 0, nstages = 0, ncol_time = 0;
             double half_L = 0.0;
             int pmask[2] = { 0, 1 };
-            if (basic.nameExists("name")) deserialize(basic, "name", model_name);
-            if (basic.nameExists("node")) deserialize(basic, "node", node);
-            if (basic.nameExists("np")) deserialize(basic, "np", np);
-            if (basic.nameExists("nstages")) deserialize(basic, "nstages", nstages);
-            if (basic.nameExists("ncol_time")) deserialize(basic, "ncol_time", ncol_time);
-            if (basic.nameExists("spatial_period")) deserialize(basic, "spatial_period", half_L);
-            if (basic.nameExists("pmask")) deserialize(basic, "pmask", pmask);
+            if (basic.nameExists("name")) {
+                deserialize(basic, "name", model_name);
+            }
+            if (basic.nameExists("node")) {
+                deserialize(basic, "node", node);
+            }
+            if (basic.nameExists("np")) {
+                deserialize(basic, "np", np);
+            }
+            if (basic.nameExists("nstages")) {
+                deserialize(basic, "nstages", nstages);
+            }
+            if (basic.nameExists("ncol_time")) {
+                deserialize(basic, "ncol_time", ncol_time);
+            }
+            if (basic.nameExists("spatial_period")) {
+                deserialize(basic, "spatial_period", half_L);
+            }
+            if (basic.nameExists("pmask")) {
+                deserialize(basic, "pmask", pmask);
+            }
 
             if (model_name) {
                 fmt::println("model            : {}", model_name);
@@ -178,8 +192,7 @@ namespace
         fmt::println("solutions        : {}", nsol);
         fmt::println("floquet spectra  : {}/{}", n_floquet, nsol);
         if (n_torus || n_fold || n_pd || n_ns) {
-            fmt::println("bifurcations     : torusPoint={}, foldPeriodic={}, periodDoubling={}, neimarkSacker={}",
-                n_torus, n_fold, n_pd, n_ns);
+            fmt::println("bifurcations     : torusPoint={}, foldPeriodic={}, periodDoubling={}, neimarkSacker={}", n_torus, n_fold, n_pd, n_ns);
         }
 
         free(cmdline);
@@ -191,12 +204,7 @@ namespace
         return (name == "T") || (name == "amplitude") || (name == "norm_l2") || (name == "nt") || (name == "spatial_nodes");
     }
 
-    void resolve_hopf_params(
-        H5::Group &root,
-        const std::vector<std::string> &requested_params,
-        std::vector<std::string> &out_param_names,
-        std::vector<int> &out_param_indices,
-        std::vector<std::string> &out_hopf_fields)
+    void resolve_hopf_params(H5::Group &root, const std::vector<std::string> &requested_params, std::vector<std::string> &out_param_names, std::vector<int> &out_param_indices, std::vector<std::string> &out_hopf_fields)
     {
         out_param_names.clear();
         out_param_indices.clear();
@@ -216,8 +224,12 @@ namespace
         size_t np = 0;
         if (root.nameExists("basic_info")) {
             H5::Group basic = root.openGroup("basic_info");
-            if (basic.nameExists("pmask")) deserialize(basic, "pmask", pmask);
-            if (basic.nameExists("np")) deserialize(basic, "np", np);
+            if (basic.nameExists("pmask")) {
+                deserialize(basic, "pmask", pmask);
+            }
+            if (basic.nameExists("np")) {
+                deserialize(basic, "np", np);
+            }
         }
 
         std::vector<std::string> query = requested_params;
@@ -281,20 +293,14 @@ namespace
         }
     }
 
-    void run_hopf_target_info(
-        H5::Group &root,
-        const std::string &display_label,
-        const std::string &branch_name,
-        const std::string &file_path,
-        const InfoArgs &args)
+    void run_hopf_target_info(H5::Group &root, const std::string &display_label, const std::string &branch_name, const std::string &file_path, const InfoArgs &args)
     {
         const size_t ngroups = (size_t)get_number_of_solutions(root);
         const std::vector<int> indices = compute_selected_indices(args.which_indices, ngroups);
 
         if (args.get_length) {
             const int n_floq = count_floquet_computed(root, ngroups);
-            fmt::println(COLOR_MAGENTA "There are {} modulating wave solutions in '{}' (floquet: {}/{})" COLOR_RESET,
-                ngroups, display_label, n_floq, ngroups);
+            fmt::println(COLOR_MAGENTA "There are {} modulating wave solutions in '{}' (floquet: {}/{})" COLOR_RESET, ngroups, display_label, n_floq, ngroups);
         }
         if (args.floquet_info || args.spectrum_info) {
             print_floquet_info(root, indices, (int)ngroups, args.stype_filter, file_path);
@@ -475,8 +481,7 @@ int InfoArgs::run()
                     const int n_floq = count_floquet_computed(bg, nb);
                     int n_torus = 0, n_fold = 0, n_pd = 0, n_ns = 0;
                     count_hopf_solution_types(bg, nb, n_torus, n_fold, n_pd, n_ns);
-                    fmt::println("  - {}: {} solutions, floquet={}/{}, bifs(fold={}, pd={}, ns={})",
-                        bname, nb, n_floq, nb, n_fold, n_pd, n_ns);
+                    fmt::println("  - {}: {} solutions, floquet={}/{}, bifs(fold={}, pd={}, ns={})", bname, nb, n_floq, nb, n_fold, n_pd, n_ns);
                 }
             }
         }

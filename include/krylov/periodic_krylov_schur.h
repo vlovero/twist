@@ -44,10 +44,22 @@ namespace Krylov
         void freeBuffers();
         void reserve(size_t in_p, const size_t *in_dims, size_t in_nsub);
 
-        double *Q(size_t n) { return Q_all + q_offsets[n]; }
-        const double *Q(size_t n) const { return Q_all + q_offsets[n]; }
-        double *H(size_t n) { return H_all + n * nsub * nsub; }
-        const double *H(size_t n) const { return H_all + n * nsub * nsub; }
+        double *Q(size_t n)
+        {
+            return Q_all + q_offsets[n];
+        }
+        const double *Q(size_t n) const
+        {
+            return Q_all + q_offsets[n];
+        }
+        double *H(size_t n)
+        {
+            return H_all + n * nsub * nsub;
+        }
+        const double *H(size_t n) const
+        {
+            return H_all + n * nsub * nsub;
+        }
 
         // Computes complex right eigenvectors in space V_0 for the first `k` eigenvalues (k <= nconverged).
         // `V_out` must have size dims[0] * k (column-major).

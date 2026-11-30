@@ -155,9 +155,15 @@ namespace
 
     void rossler_fjac(const RP(double) u, const RP(double) p, RP(double) J)
     {
-        J[0] = 0.0;   J[1] = -1.0;  J[2] = -1.0;
-        J[3] = 1.0;   J[4] = p[0];  J[5] = 0.0;
-        J[6] = u[2];  J[7] = 0.0;   J[8] = u[0] - p[2];
+        J[0] = 0.0;
+        J[1] = -1.0;
+        J[2] = -1.0;
+        J[3] = 1.0;
+        J[4] = p[0];
+        J[5] = 0.0;
+        J[6] = u[2];
+        J[7] = 0.0;
+        J[8] = u[0] - p[2];
     }
 
     void rossler_pjac(const RP(double) u, const RP(double), const RP(int) pmask, const int nparam, RP(double) Jp)
@@ -302,8 +308,7 @@ namespace
             check(std::abs(lc_br.pts[lpc_idx].y_max[0] - (1.0 / std::sqrt(2.0))) < 5e-3, "LPC radius matches 1/sqrt(2)");
         }
         check(lc_br.pts[0].n_unstable == 1, "Subcritical branch starts unstable (n_unstable == 1)");
-        check(lc_br.pts[lc_br.count - 1].n_unstable == 0 && lc_br.pts[lc_br.count - 1].p[0] > 0.1,
-            "Branch turns around LPC onto stable upper branch");
+        check(lc_br.pts[lc_br.count - 1].n_unstable == 0 && lc_br.pts[lc_br.count - 1].p[0] > 0.1, "Branch turns around LPC onto stable upper branch");
     }
 
     void test_lp_and_bp()
@@ -382,8 +387,7 @@ namespace
                 eq.run(seed, cfg, eq1, false);
                 check(eq1.count > 4, "Continued secondary pitchfork branch");
                 const auto &end_pt = eq1.pts[eq1.count - 1];
-                check(std::abs(end_pt.y[0]) > 0.3 && std::abs(end_pt.y[0] * end_pt.y[0] - end_pt.p[0]) < 1e-5,
-                    "Secondary pitchfork branch satisfies x^2 == mu");
+                check(std::abs(end_pt.y[0]) > 0.3 && std::abs(end_pt.y[0] * end_pt.y[0] - end_pt.p[0]) < 1e-5, "Secondary pitchfork branch satisfies x^2 == mu");
             }
         }
     }
@@ -456,13 +460,11 @@ namespace
         LocalHDF5Archive::write(h5_tmp, sys, nullptr, 0, arr, 2);
 
         const auto meta = LocalHDF5Archive::readMetadata(h5_tmp);
-        check(meta.name == "rossler" && meta.parameter_name == "c" && meta.lc_branch_names.size() == 2,
-            "HDF5 metadata round-trip matches");
+        check(meta.name == "rossler" && meta.parameter_name == "c" && meta.lc_branch_names.size() == 2, "HDF5 metadata round-trip matches");
 
         LimitCycleBranch loaded_lc1;
         LocalHDF5Archive::loadLimitCycleBranch(h5_tmp, "lc_1", loaded_lc1);
-        check(loaded_lc1.count == arr[1].count && loaded_lc1.parent_branch == "lc_0" && loaded_lc1.parent_index == pd_idx,
-            "HDF5 limit-cycle branch count and parent lineage preserved");
+        check(loaded_lc1.count == arr[1].count && loaded_lc1.parent_branch == "lc_0" && loaded_lc1.parent_index == pd_idx, "HDF5 limit-cycle branch count and parent lineage preserved");
 
         const auto bifs = LocalHDF5Archive::listBifurcations(h5_tmp);
         bool saw_pd = false;

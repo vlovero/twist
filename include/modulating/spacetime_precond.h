@@ -20,20 +20,32 @@ namespace TWIST
 
     inline PrecondMode parsePrecondMode(const char *name)
     {
-        if (!name) return PrecondMode::SchurBE;
-        if (strcmp(name, "schur_bdf2") == 0 || strcmp(name, "bdf2") == 0) return PrecondMode::SchurBDF2;
-        if (strcmp(name, "two_level") == 0 || strcmp(name, "coarse_tree") == 0) return PrecondMode::TwoLevel;
-        if (strcmp(name, "direct_lagged") == 0 || strcmp(name, "direct") == 0) return PrecondMode::DirectLagged;
+        if (!name) {
+            return PrecondMode::SchurBE;
+        }
+        if (strcmp(name, "schur_bdf2") == 0 || strcmp(name, "bdf2") == 0) {
+            return PrecondMode::SchurBDF2;
+        }
+        if (strcmp(name, "two_level") == 0 || strcmp(name, "coarse_tree") == 0) {
+            return PrecondMode::TwoLevel;
+        }
+        if (strcmp(name, "direct_lagged") == 0 || strcmp(name, "direct") == 0) {
+            return PrecondMode::DirectLagged;
+        }
         return PrecondMode::SchurBE;
     }
 
     inline const char *precondModeName(PrecondMode m)
     {
         switch (m) {
-        case PrecondMode::SchurBE: return "schur_be";
-        case PrecondMode::SchurBDF2: return "schur_bdf2";
-        case PrecondMode::TwoLevel: return "two_level";
-        case PrecondMode::DirectLagged: return "direct_lagged";
+        case PrecondMode::SchurBE:
+            return "schur_be";
+        case PrecondMode::SchurBDF2:
+            return "schur_bdf2";
+        case PrecondMode::TwoLevel:
+            return "two_level";
+        case PrecondMode::DirectLagged:
+            return "direct_lagged";
         }
         return "schur_be";
     }
@@ -49,7 +61,10 @@ namespace TWIST
         ~RealSchurSpaceTimePrecond();
 
         void freeBuffers();
-        void invalidate() { m_nt = 0; }
+        void invalidate()
+        {
+            m_nt = 0;
+        }
 
         // Updates the preconditioner from the current N_t slices, condensers, temporal step sizes dtau[0..nt-1],
         // scalar period T, parameter vector p, and theta (default 1.0, L-stable for DAE algebraic modes).
@@ -60,17 +75,29 @@ namespace TWIST
         // `r` and `z` may NOT alias.
         void apply(const RP(double) r, RP(double) z) const;
 
-        size_t totalEndSize() const { return m_total_end; }
-        size_t nt() const { return m_nt; }
-        bool isBlockDiag() const { return m_is_block_diag; }
-        const SpatialSlice &refSlice() const { return m_ref_slice; }
+        size_t totalEndSize() const
+        {
+            return m_total_end;
+        }
+        size_t nt() const
+        {
+            return m_nt;
+        }
+        bool isBlockDiag() const
+        {
+            return m_is_block_diag;
+        }
+        const SpatialSlice &refSlice() const
+        {
+            return m_ref_slice;
+        }
 
     private:
         struct SchurBlock
         {
             bool is_complex;
             bool has_upper; // true if S_tau(0..col-1, col[:+1]) has any nonzero entry
-            size_t col; // starting index in 0..nt-1
+            size_t col;     // starting index in 0..nt-1
             double a;
             double beta;
             double kappa; // scale for 2x2 diagonal similarity

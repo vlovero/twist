@@ -40,14 +40,37 @@ namespace TWIST
     void CyclicWindowTree::freeBuffers()
     {
         resetLevels();
-        if (m_win_offs) { free(m_win_offs); m_win_offs = nullptr; }
-        if (m_win_dims) { free(m_win_dims); m_win_dims = nullptr; }
+        if (m_win_offs) {
+            free(m_win_offs);
+            m_win_offs = nullptr;
+        }
+        if (m_win_dims) {
+            free(m_win_dims);
+            m_win_dims = nullptr;
+        }
         m_win_cap = 0;
-        if (m_tree_mem) { free(m_tree_mem); m_tree_mem = nullptr; m_tree_mem_cap = 0; }
-        if (m_root_mat) { free(m_root_mat); m_root_mat = nullptr; m_root_cap = 0; }
-        if (m_root_ipiv) { free(m_root_ipiv); m_root_ipiv = nullptr; }
-        if (m_f_work) { free(m_f_work); m_f_work = nullptr; }
-        if (m_u_work) { free(m_u_work); m_u_work = nullptr; }
+        if (m_tree_mem) {
+            free(m_tree_mem);
+            m_tree_mem = nullptr;
+            m_tree_mem_cap = 0;
+        }
+        if (m_root_mat) {
+            free(m_root_mat);
+            m_root_mat = nullptr;
+            m_root_cap = 0;
+        }
+        if (m_root_ipiv) {
+            free(m_root_ipiv);
+            m_root_ipiv = nullptr;
+        }
+        if (m_f_work) {
+            free(m_f_work);
+            m_f_work = nullptr;
+        }
+        if (m_u_work) {
+            free(m_u_work);
+            m_u_work = nullptr;
+        }
         m_vec_work_cap = 0;
         m_M = 0;
         m_total_dim = 0;
@@ -340,41 +363,120 @@ namespace TWIST
     {
         m_tree.freeBuffers();
         m_smoother.freeBuffers();
-        if (m_c_slices) { delete[] m_c_slices; m_c_slices = nullptr; }
-        if (m_R_slice) { delete[] m_R_slice; m_R_slice = nullptr; }
-        if (m_C_trans) { delete[] m_C_trans; m_C_trans = nullptr; }
+        if (m_c_slices) {
+            delete[] m_c_slices;
+            m_c_slices = nullptr;
+        }
+        if (m_R_slice) {
+            delete[] m_R_slice;
+            m_R_slice = nullptr;
+        }
+        if (m_C_trans) {
+            delete[] m_C_trans;
+            m_C_trans = nullptr;
+        }
         if (m_sig_t) {
             for (size_t i = 0; i < m_slice_cap; i++) {
-                if (m_sig_t[i]) free(m_sig_t[i]);
+                if (m_sig_t[i]) {
+                    free(m_sig_t[i]);
+                }
             }
             free(m_sig_t);
             m_sig_t = nullptr;
         }
-        if (m_sig_nnodes) { free(m_sig_nnodes); m_sig_nnodes = nullptr; }
-        if (m_sig_cap) { free(m_sig_cap); m_sig_cap = nullptr; }
+        if (m_sig_nnodes) {
+            free(m_sig_nnodes);
+            m_sig_nnodes = nullptr;
+        }
+        if (m_sig_cap) {
+            free(m_sig_cap);
+            m_sig_cap = nullptr;
+        }
         m_slice_cap = 0;
 
-        if (m_R_win) { delete[] m_R_win; m_R_win = nullptr; }
-        if (m_P_win) { delete[] m_P_win; m_P_win = nullptr; }
-        if (m_win_fine_offs) { free(m_win_fine_offs); m_win_fine_offs = nullptr; }
-        if (m_win_coarse_offs) { free(m_win_coarse_offs); m_win_coarse_offs = nullptr; }
-        if (m_win_coarse_dims) { free(m_win_coarse_dims); m_win_coarse_dims = nullptr; }
-        if (m_win_dtau) { free(m_win_dtau); m_win_dtau = nullptr; }
-        if (m_win_fine_ptrs) { free(m_win_fine_ptrs); m_win_fine_ptrs = nullptr; }
-        if (m_B_ptrs) { free(m_B_ptrs); m_B_ptrs = nullptr; }
+        if (m_R_win) {
+            delete[] m_R_win;
+            m_R_win = nullptr;
+        }
+        if (m_P_win) {
+            delete[] m_P_win;
+            m_P_win = nullptr;
+        }
+        if (m_win_fine_offs) {
+            free(m_win_fine_offs);
+            m_win_fine_offs = nullptr;
+        }
+        if (m_win_coarse_offs) {
+            free(m_win_coarse_offs);
+            m_win_coarse_offs = nullptr;
+        }
+        if (m_win_coarse_dims) {
+            free(m_win_coarse_dims);
+            m_win_coarse_dims = nullptr;
+        }
+        if (m_win_dtau) {
+            free(m_win_dtau);
+            m_win_dtau = nullptr;
+        }
+        if (m_win_fine_ptrs) {
+            free(m_win_fine_ptrs);
+            m_win_fine_ptrs = nullptr;
+        }
+        if (m_B_ptrs) {
+            free(m_B_ptrs);
+            m_B_ptrs = nullptr;
+        }
         m_win_cap = 0;
 
-        if (m_c_mats) { delete[] m_c_mats; m_c_mats = nullptr; }
-        if (m_c_cmats) { delete[] m_c_cmats; m_c_cmats = nullptr; }
+        if (m_c_mats) {
+            delete[] m_c_mats;
+            m_c_mats = nullptr;
+        }
+        if (m_c_cmats) {
+            delete[] m_c_cmats;
+            m_c_cmats = nullptr;
+        }
         m_c_mats_cap = 0;
-        if (m_fjac_buf) { free(m_fjac_buf); m_fjac_buf = nullptr; m_fjac_cap = 0; }
-        if (m_rhs_c_buf) { free(m_rhs_c_buf); m_rhs_c_buf = nullptr; m_rhs_c_cap = 0; }
-        if (m_crhs_buf) { free(m_crhs_buf); m_crhs_buf = nullptr; m_crhs_cap = 0; }
-        if (m_C_pool) { free(m_C_pool); m_C_pool = nullptr; m_C_pool_cap = 0; }
-        if (m_B_pool) { free(m_B_pool); m_B_pool = nullptr; m_B_pool_cap = 0; }
-        if (m_win_y_end) { free(m_win_y_end); m_win_y_end = nullptr; m_win_y_cap = 0; }
-        if (m_tmp_per_thread) { free(m_tmp_per_thread); m_tmp_per_thread = nullptr; m_tmp_thread_cap = 0; }
-        if (m_apply_work) { free(m_apply_work); m_apply_work = nullptr; m_apply_work_cap = 0; }
+        if (m_fjac_buf) {
+            free(m_fjac_buf);
+            m_fjac_buf = nullptr;
+            m_fjac_cap = 0;
+        }
+        if (m_rhs_c_buf) {
+            free(m_rhs_c_buf);
+            m_rhs_c_buf = nullptr;
+            m_rhs_c_cap = 0;
+        }
+        if (m_crhs_buf) {
+            free(m_crhs_buf);
+            m_crhs_buf = nullptr;
+            m_crhs_cap = 0;
+        }
+        if (m_C_pool) {
+            free(m_C_pool);
+            m_C_pool = nullptr;
+            m_C_pool_cap = 0;
+        }
+        if (m_B_pool) {
+            free(m_B_pool);
+            m_B_pool = nullptr;
+            m_B_pool_cap = 0;
+        }
+        if (m_win_y_end) {
+            free(m_win_y_end);
+            m_win_y_end = nullptr;
+            m_win_y_cap = 0;
+        }
+        if (m_tmp_per_thread) {
+            free(m_tmp_per_thread);
+            m_tmp_per_thread = nullptr;
+            m_tmp_thread_cap = 0;
+        }
+        if (m_apply_work) {
+            free(m_apply_work);
+            m_apply_work = nullptr;
+            m_apply_work_cap = 0;
+        }
 
         m_nt = 0;
         m_M = 0;
@@ -432,9 +534,7 @@ namespace TWIST
         }
     }
 
-    void TwoLevelTreePrecond::update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end,
-                                     const SpatialSlice *slices, size_t st, const double *y_stages,
-                                     const double *dtau, double T, const double *p, bool smoother_bdf2)
+    void TwoLevelTreePrecond::update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end, const SpatialSlice *slices, size_t st, const double *y_stages, const double *dtau, double T, const double *p, bool smoother_bdf2)
     {
         m_ready = false;
         if (nt == 0 || M == 0) {
@@ -459,9 +559,7 @@ namespace TWIST
         bool any_slice_changed = grid_reset;
         for (size_t n = 0; n < nt; n++) {
             const SpatialSlice &fs = slices[n];
-            const bool changed = grid_reset || (m_sig_nnodes[n] != fs.nnodes) ||
-                (m_sig_t[n] == nullptr) || (memcmp(m_sig_t[n], fs.t, fs.nnodes * sizeof(double)) != 0) ||
-                (m_c_slices[n].nstages != coarse_spatial_s);
+            const bool changed = grid_reset || (m_sig_nnodes[n] != fs.nnodes) || (m_sig_t[n] == nullptr) || (memcmp(m_sig_t[n], fs.t, fs.nnodes * sizeof(double)) != 0) || (m_c_slices[n].nstages != coarse_spatial_s);
             if (changed) {
                 any_slice_changed = true;
                 m_c_slices[n].initCoarseFrom(fs, coarse_spatial_s);
@@ -662,7 +760,9 @@ namespace TWIST
                     const double hk = cs.h[k];
                     double *dst = &rhs_mat[slot * nc];
                     for (size_t nz = 0; nz < cs.m_nnz; nz++) {
-                        if ((size_t)cs.m_cols[nz] != vc) continue;
+                        if ((size_t)cs.m_cols[nz] != vc) {
+                            continue;
+                        }
                         const size_t r = (size_t)cs.m_rows[nz];
                         const double s_mv = rhs_scale * hk * cs.m_vals[nz];
                         dst[stride_k + r] += s_mv * cs.c_b[i_s];
@@ -864,20 +964,36 @@ namespace TWIST
     void DirectTreePrecond::freeBuffers()
     {
         m_tree.freeBuffers();
-        if (m_c_pool) { free(m_c_pool); m_c_pool = nullptr; m_c_pool_cap = 0; }
-        if (m_B_pool) { free(m_B_pool); m_B_pool = nullptr; m_B_pool_cap = 0; }
-        if (m_tmp_pool) { free(m_tmp_pool); m_tmp_pool = nullptr; m_tmp_pool_cap = 0; }
-        if (m_B_ptrs) { free(m_B_ptrs); m_B_ptrs = nullptr; }
-        if (m_dims) { free(m_dims); m_dims = nullptr; }
+        if (m_c_pool) {
+            free(m_c_pool);
+            m_c_pool = nullptr;
+            m_c_pool_cap = 0;
+        }
+        if (m_B_pool) {
+            free(m_B_pool);
+            m_B_pool = nullptr;
+            m_B_pool_cap = 0;
+        }
+        if (m_tmp_pool) {
+            free(m_tmp_pool);
+            m_tmp_pool = nullptr;
+            m_tmp_pool_cap = 0;
+        }
+        if (m_B_ptrs) {
+            free(m_B_ptrs);
+            m_B_ptrs = nullptr;
+        }
+        if (m_dims) {
+            free(m_dims);
+            m_dims = nullptr;
+        }
         m_win_cap = 0;
         m_nt = 0;
         m_M = 0;
         m_ready = false;
     }
 
-    void DirectTreePrecond::update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end,
-                                   const SpatialSlice *slices, const SubintervalCondenser *condensers,
-                                   const SparseDenseOutputOp *transfers, bool fast_approx)
+    void DirectTreePrecond::update(size_t nt, size_t M, const size_t *w_start, const size_t *w_end, const SpatialSlice *slices, const SubintervalCondenser *condensers, const SparseDenseOutputOp *transfers, bool fast_approx)
     {
         m_ready = false;
         if (nt == 0 || M == 0) {
@@ -957,8 +1073,7 @@ namespace TWIST
         m_ready = m_tree.isReady();
     }
 
-    void DirectTreePrecond::remapSpatial(size_t nt, size_t M, const size_t *w_end,
-                                         const SpatialSlice *old_end_slices, const SpatialSlice *new_slices)
+    void DirectTreePrecond::remapSpatial(size_t nt, size_t M, const size_t *w_end, const SpatialSlice *old_end_slices, const SpatialSlice *new_slices)
     {
         if (!m_ready || nt == 0 || M == 0 || M != m_M || nt != m_nt) {
             m_ready = false;
@@ -1013,7 +1128,9 @@ namespace TWIST
                     const double *wts = &R_in.weights[i_pt * st1];
                     for (size_t q = 0; q < st1; q++) {
                         const double wq = wts[q];
-                        if (wq == 0.0) continue;
+                        if (wq == 0.0) {
+                            continue;
+                        }
                         const size_t src_pt = src_base + q;
                         for (size_t c = 0; c < node; c++) {
                             const double *T_col = &T_buf[(i_pt * node + c) * n_en];

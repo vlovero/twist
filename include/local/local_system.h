@@ -27,28 +27,44 @@ namespace TWIST::Local
     inline const char *bif_type_short(const LocalBifType type)
     {
         switch (type) {
-        case LocalBifType::regular:        return "RG";
-        case LocalBifType::saddleNode:     return "LP";
-        case LocalBifType::branchPoint:    return "BP";
-        case LocalBifType::hopf:           return "HB";
-        case LocalBifType::foldPeriodic:   return "LPC";
-        case LocalBifType::periodDoubling: return "PD";
-        case LocalBifType::neimarkSacker:  return "NS";
-        default:                           return "??";
+        case LocalBifType::regular:
+            return "RG";
+        case LocalBifType::saddleNode:
+            return "LP";
+        case LocalBifType::branchPoint:
+            return "BP";
+        case LocalBifType::hopf:
+            return "HB";
+        case LocalBifType::foldPeriodic:
+            return "LPC";
+        case LocalBifType::periodDoubling:
+            return "PD";
+        case LocalBifType::neimarkSacker:
+            return "NS";
+        default:
+            return "??";
         }
     }
 
     inline const char *bif_type_name(const LocalBifType type)
     {
         switch (type) {
-        case LocalBifType::regular:        return "Regular";
-        case LocalBifType::saddleNode:     return "Fold (LP)";
-        case LocalBifType::branchPoint:    return "Branch Point (BP)";
-        case LocalBifType::hopf:           return "Hopf (HB)";
-        case LocalBifType::foldPeriodic:   return "Fold of Cycles (LPC)";
-        case LocalBifType::periodDoubling: return "Period Doubling (PD)";
-        case LocalBifType::neimarkSacker:  return "Neimark-Sacker (NS)";
-        default:                           return "Unknown";
+        case LocalBifType::regular:
+            return "Regular";
+        case LocalBifType::saddleNode:
+            return "Fold (LP)";
+        case LocalBifType::branchPoint:
+            return "Branch Point (BP)";
+        case LocalBifType::hopf:
+            return "Hopf (HB)";
+        case LocalBifType::foldPeriodic:
+            return "Fold of Cycles (LPC)";
+        case LocalBifType::periodDoubling:
+            return "Period Doubling (PD)";
+        case LocalBifType::neimarkSacker:
+            return "Neimark-Sacker (NS)";
+        default:
+            return "Unknown";
         }
     }
 
@@ -124,28 +140,9 @@ namespace TWIST::Local
 
         void clear();
 
-        void loadFromSpec(
-            const std::string &spec_path,
-            const std::string &parameter_name,
-            const std::string &parameter_set,
-            const LocalMode mode,
-            const double wave_speed = 0.0
-        );
+        void loadFromSpec(const std::string &spec_path, const std::string &parameter_name, const std::string &parameter_set, const LocalMode mode, const double wave_speed = 0.0);
 
-        void initFromFunctions(
-            func_t func,
-            func_t fjac,
-            pjac_t pjac,
-            const ptrdiff_t nsys,
-            const ptrdiff_t np,
-            const int pindex,
-            const double *y_init,
-            const double *p_init,
-            const std::string &name = "model",
-            const std::string &parameter_set = "default",
-            const std::string &parameter_name = "alpha",
-            const LocalMode mode = LocalMode::ode
-        );
+        void initFromFunctions(func_t func, func_t fjac, pjac_t pjac, const ptrdiff_t nsys, const ptrdiff_t np, const int pindex, const double *y_init, const double *p_init, const std::string &name = "model", const std::string &parameter_set = "default", const std::string &parameter_name = "alpha", const LocalMode mode = LocalMode::ode);
 
         void overrideInitialState(const double *y, const ptrdiff_t len);
         void overrideParameterValue(const int idx, const double val);
