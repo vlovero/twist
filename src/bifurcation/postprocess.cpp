@@ -10,9 +10,18 @@
 #include "indicators/multi_progress.hpp"
 #include "indicators/progress_bar.hpp"
 #include "indicators/setting.hpp"
+#include "krylov/periodic_krylov_schur.h"
+#include "linalg.h"
 #include "modulating/hopf_branch_solver.h"
 #include "serialize.h"
 #include "tools/helpers.h"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <omp.h>
 
 void insert_solution_at_index(H5::H5File &file, const int index, const int nsolutions, TWIST::Collocator &collocator, TWIST::SolutionTypes solution_type)
 {
@@ -78,6 +87,17 @@ bool is_branch_point_solution(H5::H5File &file, const int index)
     deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
 
     return solution_type == TWIST::SolutionTypes::branchPoint;
+}
+
+bool is_period_doubling_solution(H5::H5File &file, const int index)
+{
+    H5::Group solution_group;
+    TWIST::SolutionTypes solution_type;
+
+    solution_group = file.openGroup(fmt::format("{}", index));
+    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
+
+    return solution_type == TWIST::SolutionTypes::periodDoubling;
 }
 
 bool is_torus_point_solution(H5::H5File &file, const int index)
@@ -583,93 +603,816 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
 }
 
 
-void locate_all_branch_points_inplace_new(const std::string &file)
+namespace
 {
-    /*
-    loop through all spectra pairs like in HB
-    skip any that are already marked as saddle/branch
-    ??if # positive real increases by odd # then branch point??
-    compare eigenfunctions:
-        for positive (less):
-            for positive (more):
-                diffs[j] = ||more - less||
-            skip[i] = diffs.argmin()
+    struct SpatialFloquetPDWorkspace
+    {
+        DEV::Matrix mat;
+        DEV::BoundaryConditions bc;
+        double *M_buf = nullptr;
+        double *Z_buf = nullptr;
+        double *AR_buf = nullptr;
+        double *wr = nullptr;
+        double *wi = nullptr;
+        double *schur_work = nullptr;
+        double *log_mag = nullptr;
+        double **M_ptrs = nullptr;
+        double **Z_ptrs = nullptr;
+        int *ipiv = nullptr;
+        int *sgn = nullptr;
+        int *is_real = nullptr;
+        size_t cap_n = 0;
+        size_t cap_m = 0;
 
-        for index in indices\skip:
-            ds = ds0
-            k = eigval
-            v = eigvec
-            while abs(ds) > dstol and abs(k0) > ktol:
-                backup = collocator
-                delta = sign(ds) * sqeps * (1 + abs(ds))
-                solve/step(ds)
-                k1 = refine_eig(k, vec)
-                delta = delta * k / (k - k1)
-                ds += delta
-                ?? k = k1 ??
-                collocator = backup
+        SpatialFloquetPDWorkspace() = default;
+        SpatialFloquetPDWorkspace(const SpatialFloquetPDWorkspace &) = delete;
+        SpatialFloquetPDWorkspace &operator=(const SpatialFloquetPDWorkspace &) = delete;
 
-    */
-
-    size_t i, N;
-    bool converged;
-    size_t nsolutions;
-    H5::H5File solution_data(file, H5F_ACC_RDWR);
-    double *alphar = nullptr, *alphai = nullptr, *beta = nullptr;
-    std::vector<double> unstable1, unstable2;
-    int nu1, nu2;
-
-    nsolutions = get_number_of_solutions(solution_data);
-
-    if (!solution_data.nameExists("0/spectrum")) {
-        fmt::println("skipping file '{0}' because no spectrum data was found\n"
-                     "make sure to run `twist postprocess {0} -s` before (or with) bifurcation detection",
-        file);
-        return;
-    }
-
-    for (i = 0; i < nsolutions - 1; i++) {
-        if (is_saddle_node_solution(solution_data, i + 0) || (is_saddle_node_solution(solution_data, i + 1))) {
-            // skip already computed saddle nodes
-            continue;
+        ~SpatialFloquetPDWorkspace()
+        {
+            free(M_buf);
+            free(Z_buf);
+            free(AR_buf);
+            free(wr);
+            free(wi);
+            free(schur_work);
+            free(log_mag);
+            free(M_ptrs);
+            free(Z_ptrs);
+            free(ipiv);
+            free(sgn);
+            free(is_real);
         }
-        else if (is_branch_point_solution(solution_data, i + 0) || (is_branch_point_solution(solution_data, i + 1))) {
-            // skip already computed branch points
-            continue;
+
+        void reserve(size_t n, size_t m)
+        {
+            if (n <= cap_n && m <= cap_m) {
+                return;
+            }
+            const size_t new_n = std::max(n, cap_n);
+            const size_t new_m = std::max(m, cap_m);
+            const size_t nm2 = new_n * new_m * new_m;
+            const size_t sw_len = 4 * new_n * new_m * new_m + 32 * new_m + 64;
+
+            M_buf = (double *)realloc(M_buf, nm2 * sizeof(double));
+            Z_buf = (double *)realloc(Z_buf, nm2 * sizeof(double));
+            AR_buf = (double *)realloc(AR_buf, new_m * new_m * sizeof(double));
+            wr = (double *)realloc(wr, new_m * sizeof(double));
+            wi = (double *)realloc(wi, new_m * sizeof(double));
+            schur_work = (double *)realloc(schur_work, sw_len * sizeof(double));
+            log_mag = (double *)realloc(log_mag, new_m * sizeof(double));
+            M_ptrs = (double **)realloc(M_ptrs, new_n * sizeof(double *));
+            Z_ptrs = (double **)realloc(Z_ptrs, new_n * sizeof(double *));
+            ipiv = (int *)realloc(ipiv, new_m * sizeof(int));
+            sgn = (int *)realloc(sgn, new_m * sizeof(int));
+            is_real = (int *)realloc(is_real, new_m * sizeof(int));
+
+            cap_n = new_n;
+            cap_m = new_m;
         }
-        H5::Group group1 = solution_data.openGroup(fmt::format("{}/spectrum", i - 0));
-        H5::Group group2 = solution_data.openGroup(fmt::format("{}/spectrum", i + 1));
+    };
 
-        deserialize(group1, "alphar", alphar, N);
-        deserialize(group1, "alphai", alphai, N);
-        deserialize(group1, "beta", beta, N);
-        BranchPoint::shift_to_origin(alphar, alphai, beta, N);
-        BranchPoint::get_real_unstable(unstable1, alphar, alphai, beta, N);
+    SpatialFloquetPDInfo evaluate_spatial_floquet_pd_impl(TWIST::Collocator &col, SpatialFloquetPDWorkspace &ws)
+    {
+        SpatialFloquetPDInfo info_out;
+        const size_t nnodes = col.getNNodes();
+        if (nnodes < 2) {
+            return info_out;
+        }
+        const size_t n = nnodes - 1;
+        const size_t m = col.getNode();
+        const size_t s = col.getNStages();
+        if (m == 0) {
+            return info_out;
+        }
 
-        deserialize(group2, "alphar", alphar, N);
-        deserialize(group2, "alphai", alphai, N);
-        deserialize(group2, "beta", beta, N);
-        BranchPoint::shift_to_origin(alphar, alphai, beta, N);
-        BranchPoint::get_real_unstable(unstable2, alphar, alphai, beta, N);
+        ws.reserve(n, m);
+        ws.bc.makePeriodic((ptrdiff_t)m, 0);
+        ws.mat.update(col.fjac(), col.pjac(), (ptrdiff_t)nnodes, (ptrdiff_t)m, (ptrdiff_t)s, 0,
+            col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.bc);
 
-        nu1 = unstable1.size();
-        nu2 = unstable2.size();
+        const int nt_fac = choose_omp_threads<double>((ptrdiff_t)n, 7.7 * (double)m * (double)m * (double)m, 8.0e5);
+#pragma omp parallel for if (nt_fac > 1) num_threads(nt_fac)
+        for (ptrdiff_t k = 0; k < (ptrdiff_t)n; k++) {
+            ws.mat.m_partitions[k].condense();
+        }
 
-        if (std::abs(nu1 - nu2) == 1) {
-            fmt::println("branch point between solutions {} and {}", i, i + 1);
-            continue;
-            TWIST::Collocator collocator(solution_data, nu1 > nu2 ? i : i + 1);
-            // TODO: replace this with correct logic later!!
-            double &k = nu1 > nu2 ? unstable1[0] : unstable2[0];
-            converged = collocator.locateBranchPoint(k);
-            if (converged) {
-                insert_solution_at_index(solution_data, i + 1, nsolutions, collocator, TWIST::SolutionTypes::branchPoint);
-                nsolutions++;
-                i++;
-                continue;
+        const size_t mm = m * m;
+        for (size_t k = 0; k < n; k++) {
+            ws.M_ptrs[k] = &ws.M_buf[k * mm];
+            ws.Z_ptrs[k] = &ws.Z_buf[k * mm];
+
+            const auto &part = ws.mat.m_partitions[k];
+            const ptrdiff_t ldA = part.ldA();
+            const double *AL = part.ALs();
+            const double *AR = part.ARs();
+            double *Mk = ws.M_ptrs[k];
+
+            for (size_t col_i = 0; col_i < m; col_i++) {
+                for (size_t row_i = 0; row_i < m; row_i++) {
+                    ws.AR_buf[col_i * m + row_i] = AR[col_i * (size_t)ldA + row_i];
+                    Mk[col_i * m + row_i] = -AL[col_i * (size_t)ldA + row_i];
+                }
+            }
+
+            int lapack_info = 0;
+            ::dgetrf((int)m, (int)m, ws.AR_buf, (int)m, ws.ipiv, &lapack_info);
+            if (lapack_info != 0) {
+                return info_out;
+            }
+            ::dgetrs("N", (int)m, (int)m, ws.AR_buf, (int)m, ws.ipiv, Mk, (int)m, &lapack_info);
+            if (lapack_info != 0) {
+                return info_out;
             }
         }
+
+        Krylov::periodic_real_schur(n, m, ws.M_ptrs, ws.Z_ptrs, ws.wr, ws.wi, ws.schur_work);
+
+        // Extract overflow-safe (is_real, sign, log|mu|) directly from periodic Schur blocks
+        size_t j = 0;
+        const double *H_last = ws.M_ptrs[n - 1];
+        while (j < m) {
+            if (j + 1 < m && std::abs(H_last[j * m + (j + 1)]) > 0.0) {
+                double P[4] = { 1.0, 0.0, 0.0, 1.0 }; // col-major 2x2
+                double scale_log = 0.0;
+                bool zero_block = false;
+                for (size_t k = 0; k < n; k++) {
+                    const double *Hk = ws.M_ptrs[k];
+                    const double h00 = Hk[j * m + j];
+                    const double h10 = Hk[j * m + (j + 1)];
+                    const double h01 = Hk[(j + 1) * m + j];
+                    const double h11 = Hk[(j + 1) * m + (j + 1)];
+                    const double p00 = h00 * P[0] + h01 * P[1];
+                    const double p10 = h10 * P[0] + h11 * P[1];
+                    const double p01 = h00 * P[2] + h01 * P[3];
+                    const double p11 = h10 * P[2] + h11 * P[3];
+                    const double mx = std::max({ std::abs(p00), std::abs(p10), std::abs(p01), std::abs(p11) });
+                    if (mx == 0.0 || !std::isfinite(mx)) {
+                        zero_block = true;
+                        break;
+                    }
+                    const double inv = 1.0 / mx;
+                    P[0] = p00 * inv;
+                    P[1] = p10 * inv;
+                    P[2] = p01 * inv;
+                    P[3] = p11 * inv;
+                    scale_log += std::log(mx);
+                }
+
+                if (zero_block) {
+                    ws.is_real[j] = 1;
+                    ws.sgn[j] = 0;
+                    ws.log_mag[j] = -std::numeric_limits<double>::infinity();
+                    ws.is_real[j + 1] = 1;
+                    ws.sgn[j + 1] = 0;
+                    ws.log_mag[j + 1] = -std::numeric_limits<double>::infinity();
+                }
+                else {
+                    const double tr = 0.5 * (P[0] + P[3]);
+                    const double disc = (P[0] - tr) * (P[0] - tr) + P[1] * P[2];
+                    if (disc < 0.0) {
+                        const double mag_scaled = std::hypot(tr, std::sqrt(-disc));
+                        const double lm = (mag_scaled > 0.0) ? (scale_log + std::log(mag_scaled)) : -std::numeric_limits<double>::infinity();
+                        ws.is_real[j] = 0;
+                        ws.sgn[j] = 0;
+                        ws.log_mag[j] = lm;
+                        ws.is_real[j + 1] = 0;
+                        ws.sgn[j + 1] = 0;
+                        ws.log_mag[j + 1] = lm;
+                    }
+                    else {
+                        const double sq = std::sqrt(disc);
+                        const double ev[2] = { tr + sq, tr - sq };
+                        for (int q = 0; q < 2; q++) {
+                            ws.is_real[j + (size_t)q] = 1;
+                            if (ev[q] == 0.0) {
+                                ws.sgn[j + (size_t)q] = 0;
+                                ws.log_mag[j + (size_t)q] = -std::numeric_limits<double>::infinity();
+                            }
+                            else {
+                                ws.sgn[j + (size_t)q] = (ev[q] > 0.0) ? 1 : -1;
+                                ws.log_mag[j + (size_t)q] = scale_log + std::log(std::abs(ev[q]));
+                            }
+                        }
+                    }
+                }
+                j += 2;
+            }
+            else {
+                int s_prod = 1;
+                double l_sum = 0.0;
+                bool is_zero = false;
+                for (size_t k = 0; k < n; k++) {
+                    const double d = ws.M_ptrs[k][j * m + j];
+                    if (d == 0.0 || !std::isfinite(d)) {
+                        is_zero = true;
+                        break;
+                    }
+                    if (d < 0.0) {
+                        s_prod = -s_prod;
+                    }
+                    l_sum += std::log(std::abs(d));
+                }
+                ws.is_real[j] = 1;
+                ws.sgn[j] = is_zero ? 0 : s_prod;
+                ws.log_mag[j] = is_zero ? -std::numeric_limits<double>::infinity() : l_sum;
+                j += 1;
+            }
+        }
+
+        // Identify the single trivial multiplier closest to +1 (log|mu| = 0, sgn = +1)
+        size_t triv_idx = 0;
+        double min_triv_err = std::numeric_limits<double>::infinity();
+        for (size_t q = 0; q < m; q++) {
+            if (ws.is_real[q] && ws.sgn[q] > 0) {
+                const double err = std::abs(ws.log_mag[q]);
+                if (err < min_triv_err) {
+                    min_triv_err = err;
+                    triv_idx = q;
+                }
+            }
+        }
+        if (!std::isfinite(min_triv_err)) {
+            for (size_t q = 0; q < m; q++) {
+                double err = std::numeric_limits<double>::infinity();
+                if (ws.is_real[q]) {
+                    const double mu_q = (ws.sgn[q] == 0) ? 0.0 : (double)ws.sgn[q] * std::exp(std::clamp(ws.log_mag[q], -700.0, 700.0));
+                    err = std::abs(mu_q - 1.0);
+                }
+                if (err < min_triv_err) {
+                    min_triv_err = err;
+                    triv_idx = q;
+                }
+            }
+        }
+
+        int n_neg_unstable = 0;
+        double best_neg_dist = std::numeric_limits<double>::infinity();
+        double best_neg_log_mag = 0.0;
+        bool has_neg = false;
+        for (size_t q = 0; q < m; q++) {
+            if (q == triv_idx) {
+                continue;
+            }
+            if (ws.is_real[q] && ws.sgn[q] < 0) {
+                if (ws.log_mag[q] > 0.0) {
+                    n_neg_unstable++;
+                }
+                const double dist = std::abs(ws.log_mag[q]);
+                if (dist < best_neg_dist) {
+                    best_neg_dist = dist;
+                    best_neg_log_mag = ws.log_mag[q];
+                    has_neg = true;
+                }
+            }
+        }
+
+        info_out.valid = true;
+        info_out.n_neg_real_unstable = n_neg_unstable;
+        info_out.sigma_pd = (n_neg_unstable & 1) ? -1 : 1;
+        info_out.trivial_log_err = min_triv_err;
+        if (has_neg) {
+            info_out.closest_neg_log_mag = best_neg_log_mag;
+            info_out.closest_neg_mu = -std::exp(std::clamp(best_neg_log_mag, -700.0, 700.0));
+        }
+        return info_out;
     }
+
+    // Continuous mesh & vector helpers for Branch Point detection
+    struct BPDetectionWorkspace
+    {
+        double *t_prev = nullptr;
+        double *h_prev = nullptr;
+        double *tan_prev = nullptr;
+        double *yp_prev = nullptr;
+        double *v_curr = nullptr;
+        double *e_last = nullptr;
+        double *t_raw = nullptr;
+        double *tan_interp = nullptr;
+        double *yp_interp = nullptr;
+        size_t cap_spatial = 0;
+        size_t cap_nodes = 0;
+
+        BPDetectionWorkspace() = default;
+        BPDetectionWorkspace(const BPDetectionWorkspace &) = delete;
+        BPDetectionWorkspace &operator=(const BPDetectionWorkspace &) = delete;
+
+        ~BPDetectionWorkspace()
+        {
+            free(t_prev);
+            free(h_prev);
+            free(tan_prev);
+            free(yp_prev);
+            free(v_curr);
+            free(e_last);
+            free(t_raw);
+            free(tan_interp);
+            free(yp_interp);
+        }
+
+        void reserveNodes(size_t nnodes)
+        {
+            if (nnodes <= cap_nodes) {
+                return;
+            }
+            const size_t new_nodes = std::max(nnodes, cap_nodes);
+            t_prev = (double *)realloc(t_prev, new_nodes * sizeof(double));
+            h_prev = (double *)realloc(h_prev, (new_nodes > 1 ? new_nodes - 1 : 1) * sizeof(double));
+            cap_nodes = new_nodes;
+        }
+
+        void reserveSpatial(size_t n_total)
+        {
+            if (n_total <= cap_spatial) {
+                return;
+            }
+            const size_t new_n = std::max(n_total, cap_spatial);
+            tan_prev = (double *)realloc(tan_prev, (new_n + 2) * sizeof(double));
+            yp_prev = (double *)realloc(yp_prev, new_n * sizeof(double));
+            v_curr = (double *)realloc(v_curr, (new_n + 2) * sizeof(double));
+            e_last = (double *)realloc(e_last, (new_n + 2) * sizeof(double));
+            t_raw = (double *)realloc(t_raw, (new_n + 2) * sizeof(double));
+            tan_interp = (double *)realloc(tan_interp, (new_n + 2) * sizeof(double));
+            yp_interp = (double *)realloc(yp_interp, new_n * sizeof(double));
+            cap_spatial = new_n;
+        }
+    };
+
+    size_t find_mesh_interval(const double *t, size_t n_intervals, double xi)
+    {
+        if (xi <= t[0]) {
+            return 0;
+        }
+        if (xi >= t[n_intervals]) {
+            return n_intervals - 1;
+        }
+        size_t lo = 0;
+        size_t hi = n_intervals;
+        while (lo + 1 < hi) {
+            const size_t mid = lo + (hi - lo) / 2;
+            if (t[mid] <= xi) {
+                lo = mid;
+            }
+            else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    void interp_colloc_vector(
+        const double *t_src, const double *h_src, size_t nnodes_src, size_t s, size_t m, const RP(double) u_src,
+        const double *t_dst, const double *h_dst, size_t nnodes_dst, const double *c_gl, RP(double) u_dst)
+    {
+        const size_t n_src = nnodes_src - 1;
+        const size_t n_dst = nnodes_dst - 1;
+        const size_t n_basis = s + 1;
+
+        if (nnodes_src == nnodes_dst && memcmp(t_src, t_dst, nnodes_dst * sizeof(double)) == 0) {
+            memcpy(u_dst, u_src, (n_dst * n_basis + 1) * m * sizeof(double));
+            return;
+        }
+
+        double nodes[32];
+        double w[32];
+        nodes[0] = 0.0;
+        for (size_t j = 0; j < s; j++) {
+            nodes[j + 1] = c_gl[j];
+        }
+
+        for (size_t e = 0; e < n_dst; e++) {
+            const size_t dst_e = e * n_basis * m;
+            for (size_t j = 0; j < n_basis; j++) {
+                const double xi = (j == 0) ? t_dst[e] : (t_dst[e] + c_gl[j - 1] * h_dst[e]);
+                double *dst_pt = &u_dst[dst_e + j * m];
+
+                if (xi >= t_src[n_src]) {
+                    memcpy(dst_pt, &u_src[n_src * n_basis * m], m * sizeof(double));
+                    continue;
+                }
+
+                const size_t ks = find_mesh_interval(t_src, n_src, xi);
+                const double theta = (xi - t_src[ks]) / h_src[ks];
+                for (size_t l = 0; l < n_basis; l++) {
+                    double prod = 1.0;
+                    for (size_t q = 0; q < n_basis; q++) {
+                        if (q != l) {
+                            prod *= (theta - nodes[q]) / (nodes[l] - nodes[q]);
+                        }
+                    }
+                    w[l] = prod;
+                }
+
+                memset(dst_pt, 0, m * sizeof(double));
+                const size_t src_e = ks * n_basis * m;
+                for (size_t l = 0; l < n_basis; l++) {
+                    const double wl = w[l];
+                    const double *src_pt = &u_src[src_e + l * m];
+                    for (size_t d = 0; d < m; d++) {
+                        dst_pt[d] += wl * src_pt[d];
+                    }
+                }
+            }
+        }
+        memcpy(&u_dst[n_dst * n_basis * m], &u_src[n_src * n_basis * m], m * sizeof(double));
+    }
+
+    double spatial_l2_dot(size_t nnodes, size_t s, size_t m, const double *h, const double *b_gl, const RP(double) a, const RP(double) b)
+    {
+        const size_t n = nnodes - 1;
+        const size_t n_basis = s + 1;
+        double acc = 0.0;
+        for (size_t e = 0; e < n; e++) {
+            const double he = h[e];
+            const size_t off_e = e * n_basis * m;
+            double sub_acc = 0.0;
+            for (size_t j = 0; j < s; j++) {
+                const double bj = b_gl[j];
+                const double *aj = &a[off_e + (j + 1) * m];
+                const double *bj_vec = &b[off_e + (j + 1) * m];
+                double d_acc = 0.0;
+                for (size_t d = 0; d < m; d++) {
+                    d_acc += aj[d] * bj_vec[d];
+                }
+                sub_acc += bj * d_acc;
+            }
+            acc += he * sub_acc;
+        }
+        return acc;
+    }
+
+    double cont_dot(size_t nnodes, size_t s, size_t m, const double *h, const double *b_gl, const RP(double) a, const RP(double) b)
+    {
+        const size_t n_spatial = ((nnodes - 1) * (s + 1) + 1) * m;
+        return spatial_l2_dot(nnodes, s, m, h, b_gl, a, b) + a[n_spatial] * b[n_spatial] + a[n_spatial + 1] * b[n_spatial + 1];
+    }
+
+    void fill_exact_yp(TWIST::Collocator &col)
+    {
+        const size_t nnodes = col.getNNodes();
+        const size_t n = nnodes - 1;
+        const size_t s = col.getNStages();
+        const size_t m = col.getNode();
+        const double scale = col.unscaledSpatialPeriod();
+        const double *Y = col.y();
+        double *Yp = col.yp();
+        func_t fn = col.func();
+        double *p = col.p();
+
+        for (size_t e = 0; e < n; e++) {
+            const size_t off = e * (s + 1) * m;
+            for (size_t j = 0; j <= s; j++) {
+                fn(&Y[off + j * m], p, &Yp[off + j * m]);
+                for (size_t d = 0; d < m; d++) {
+                    Yp[off + j * m + d] *= scale;
+                }
+            }
+        }
+        const size_t off_end = n * (s + 1) * m;
+        fn(&Y[off_end], p, &Yp[off_end]);
+        for (size_t d = 0; d < m; d++) {
+            Yp[off_end + d] *= scale;
+        }
+    }
+
+    void tag_regular_solution_stype(H5::H5File &h5_file, int tag_idx, TWIST::SolutionTypes new_type)
+    {
+        H5::Group sol_tag = h5_file.openGroup(fmt::format("{}", tag_idx));
+        uint64_t existing_st = 0;
+        deserialize(sol_tag, "stype", existing_st);
+        if (existing_st == TWIST::SolutionTypes::regular) {
+            H5::DataSet dset = sol_tag.openDataSet("stype");
+            uint64_t val = (uint64_t)new_type;
+            dset.write(&val, H5::PredType::NATIVE_UINT64);
+        }
+    }
+} // namespace
+
+SpatialFloquetPDInfo evaluate_spatial_floquet_pd(TWIST::Collocator &col)
+{
+    SpatialFloquetPDWorkspace ws;
+    return evaluate_spatial_floquet_pd_impl(col, ws);
+}
+
+std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype)
+{
+    std::vector<StandardBifurcationBracket> brackets;
+    H5::H5File h5_file(file, tag_stype ? H5F_ACC_RDWR : H5F_ACC_RDONLY);
+    const size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    if (nsolutions < 2) {
+        return brackets;
+    }
+
+    BPDetectionWorkspace ws;
+    size_t nnodes_prev = 0, s_prev = 0, m_prev = 0;
+    int sigma_prev = 0;
+    double param_prev = 0.0, speed_prev = 0.0;
+    bool have_prev = false;
+
+    for (size_t k = 0; k < nsolutions; k++) {
+        TWIST::Collocator col(h5_file, (int)k);
+        const ptrdiff_t pindex = col.getContinuationParameterIndex();
+        const size_t np = col.getNParam();
+        if (pindex <= 0 || (size_t)pindex >= np) {
+            fmt::println(COLOR_YELLOW "[BranchPoint] skipping '{}': invalid continuation parameter index ({})" COLOR_RESET, file, pindex);
+            return brackets;
+        }
+
+        const size_t nnodes = col.getNNodes();
+        const size_t n = nnodes - 1;
+        const size_t s = col.getNStages();
+        const size_t m = col.getNode();
+        const size_t n_spatial = (n * (s + 1) + 1) * m;
+        const size_t N2 = n_spatial + 2;
+
+        ws.reserveNodes(nnodes);
+        ws.reserveSpatial(n_spatial);
+
+        fill_exact_yp(col);
+        int flip_phi = 1;
+        if (have_prev) {
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.yp_prev,
+                col.t(), col.h(), nnodes, col.colC(), ws.yp_interp);
+            const double d_phi = spatial_l2_dot(nnodes, s, m, col.h(), col.colB(), ws.yp_interp, col.yp());
+            if (d_phi < 0.0) {
+                flip_phi = -1;
+            }
+        }
+
+        if (!have_prev) {
+            double *ns = col.nullspace();
+            double nrm2 = 0.0;
+            bool ok = true;
+            for (size_t q = 0; q < N2; q++) {
+                if (!std::isfinite(ns[q])) {
+                    ok = false;
+                    break;
+                }
+                nrm2 += ns[q] * ns[q];
+            }
+            if (!ok || nrm2 == 0.0) {
+                col.generateNullspace();
+                ns = col.nullspace();
+                nrm2 = 0.0;
+                for (size_t q = 0; q < N2; q++) {
+                    nrm2 += ns[q] * ns[q];
+                }
+            }
+            const double inv = (nrm2 > 0.0) ? (1.0 / std::sqrt(nrm2)) : 1.0;
+            for (size_t q = 0; q < N2; q++) {
+                ws.v_curr[q] = ns[q] * inv;
+            }
+        }
+        else {
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev,
+                col.t(), col.h(), nnodes, col.colC(), ws.v_curr);
+            ws.v_curr[n_spatial] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev)];
+            ws.v_curr[n_spatial + 1] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev) + 1];
+            double nrm2 = 0.0;
+            for (size_t q = 0; q < N2; q++) {
+                nrm2 += ws.v_curr[q] * ws.v_curr[q];
+            }
+            const double inv = (nrm2 > 0.0) ? (1.0 / std::sqrt(nrm2)) : 1.0;
+            for (size_t q = 0; q < N2; q++) {
+                ws.v_curr[q] *= inv;
+            }
+        }
+
+        memset(ws.e_last, 0, (N2 - 1) * sizeof(double));
+        ws.e_last[N2 - 1] = 1.0;
+
+        double Mx = 0.0;
+        bool solve_ok = false;
+        try {
+            sparse::RealCSCMatrix J = col.getContinuationJacobian(ws.v_curr);
+            auto det_res = J.det();
+            Mx = det_res.first;
+            if (std::isfinite(Mx) && Mx != 0.0) {
+                J.solve(ws.e_last, ws.t_raw);
+                solve_ok = true;
+            }
+        }
+        catch (...) {
+            solve_ok = false;
+        }
+
+        // Fallback if interpolated border happened to be orthogonal to ker(M)
+        if (!solve_ok && have_prev) {
+            double *ns = col.nullspace();
+            double nrm2 = 0.0;
+            for (size_t q = 0; q < N2; q++) {
+                nrm2 += std::isfinite(ns[q]) ? (ns[q] * ns[q]) : 0.0;
+            }
+            if (nrm2 == 0.0) {
+                col.generateNullspace();
+                ns = col.nullspace();
+                nrm2 = 0.0;
+                for (size_t q = 0; q < N2; q++) {
+                    nrm2 += ns[q] * ns[q];
+                }
+            }
+            if (nrm2 > 0.0) {
+                const double inv = 1.0 / std::sqrt(nrm2);
+                for (size_t q = 0; q < N2; q++) {
+                    ws.v_curr[q] = ns[q] * inv;
+                }
+                try {
+                    sparse::RealCSCMatrix J = col.getContinuationJacobian(ws.v_curr);
+                    auto det_res = J.det();
+                    Mx = det_res.first;
+                    if (std::isfinite(Mx) && Mx != 0.0) {
+                        J.solve(ws.e_last, ws.t_raw);
+                        solve_ok = true;
+                    }
+                }
+                catch (...) {
+                    solve_ok = false;
+                }
+            }
+        }
+
+        const double param_curr = col.getContinuationParameterValue();
+        const double speed_curr = col.waveSpeed();
+
+        if (!solve_ok) {
+            if (have_prev) {
+                StandardBifurcationBracket br;
+                br.index_left = (int)(k - 1);
+                br.index_right = (int)k;
+                br.tag_index = (int)k;
+                br.param_left = param_prev;
+                br.param_right = param_curr;
+                br.speed_left = speed_prev;
+                br.speed_right = speed_curr;
+                br.metric_left = (double)sigma_prev;
+                br.metric_right = 0.0;
+                br.type = TWIST::SolutionTypes::branchPoint;
+                brackets.push_back(br);
+                fmt::println("[BranchPoint] singular continuation Jacobian near solution {} (param = {:.6e}, c = {:.6f})",
+                    k, param_curr, speed_curr);
+                if (tag_stype) {
+                    tag_regular_solution_stype(h5_file, br.tag_index, TWIST::SolutionTypes::branchPoint);
+                }
+            }
+            have_prev = false;
+            continue;
+        }
+
+        const double t_norm = std::sqrt(std::max(1e-300, cont_dot(nnodes, s, m, col.h(), col.colB(), ws.t_raw, ws.t_raw)));
+        const double inv_tn = 1.0 / t_norm;
+        for (size_t q = 0; q < N2; q++) {
+            ws.t_raw[q] *= inv_tn;
+        }
+
+        int flip_t = 1;
+        if (have_prev) {
+            interp_colloc_vector(ws.t_prev, ws.h_prev, nnodes_prev, s_prev, m_prev, ws.tan_prev,
+                col.t(), col.h(), nnodes, col.colC(), ws.tan_interp);
+            ws.tan_interp[n_spatial] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev)];
+            ws.tan_interp[n_spatial + 1] = ws.tan_prev[(((nnodes_prev - 1) * (s_prev + 1) + 1) * m_prev) + 1];
+            const double d_t = cont_dot(nnodes, s, m, col.h(), col.colB(), ws.tan_interp, ws.t_raw);
+            if (d_t < 0.0) {
+                flip_t = -1;
+            }
+        }
+
+        const int mesh_sign = (((n * s * m) & 1) != 0) ? -1 : 1;
+        const int det_sign = (Mx > 0.0) ? 1 : -1;
+        const int sigma_curr = mesh_sign * flip_t * flip_phi * det_sign;
+
+        if (have_prev && sigma_curr != sigma_prev) {
+            const bool already_marked = is_branch_point_solution(h5_file, (int)(k - 1)) || is_branch_point_solution(h5_file, (int)k);
+            int tag_idx = (int)k;
+            if ((k - 1) > 0) {
+                H5::Group gp = h5_file.openGroup(fmt::format("{}", k - 1));
+                uint64_t st_p = 0;
+                deserialize(gp, "stype", st_p);
+                H5::Group gc = h5_file.openGroup(fmt::format("{}", k));
+                uint64_t st_c = 0;
+                deserialize(gc, "stype", st_c);
+                if (st_c != TWIST::SolutionTypes::regular && st_p == TWIST::SolutionTypes::regular) {
+                    tag_idx = (int)(k - 1);
+                }
+            }
+
+            StandardBifurcationBracket br;
+            br.index_left = (int)(k - 1);
+            br.index_right = (int)k;
+            br.tag_index = tag_idx;
+            br.param_left = param_prev;
+            br.param_right = param_curr;
+            br.speed_left = speed_prev;
+            br.speed_right = speed_curr;
+            br.metric_left = (double)sigma_prev;
+            br.metric_right = (double)sigma_curr;
+            br.type = TWIST::SolutionTypes::branchPoint;
+            brackets.push_back(br);
+
+            if (!already_marked) {
+                fmt::println("[BranchPoint] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f})",
+                    k - 1, k, param_prev, param_curr, speed_prev, speed_curr);
+                if (tag_stype) {
+                    tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::branchPoint);
+                }
+            }
+        }
+
+        // Store continuously-oriented tangent & phase derivative for step k + 1
+        memcpy(ws.t_prev, col.t(), nnodes * sizeof(double));
+        memcpy(ws.h_prev, col.h(), n * sizeof(double));
+        for (size_t q = 0; q < N2; q++) {
+            ws.tan_prev[q] = (double)flip_t * ws.t_raw[q];
+        }
+        const double *yp_curr = col.yp();
+        for (size_t q = 0; q < n_spatial; q++) {
+            ws.yp_prev[q] = (double)flip_phi * yp_curr[q];
+        }
+        nnodes_prev = nnodes;
+        s_prev = s;
+        m_prev = m;
+        sigma_prev = sigma_curr;
+        param_prev = param_curr;
+        speed_prev = speed_curr;
+        have_prev = true;
+    }
+
+    fmt::println("Detected {} branch point(s) in '{}'", brackets.size(), file);
+    return brackets;
+}
+
+std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype)
+{
+    std::vector<StandardBifurcationBracket> brackets;
+    H5::H5File h5_file(file, tag_stype ? H5F_ACC_RDWR : H5F_ACC_RDONLY);
+    const size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    if (nsolutions < 2) {
+        return brackets;
+    }
+
+    SpatialFloquetPDWorkspace ws;
+    SpatialFloquetPDInfo prev_info;
+    double param_prev = 0.0, speed_prev = 0.0;
+    bool have_prev = false;
+
+    for (size_t k = 0; k < nsolutions; k++) {
+        TWIST::Collocator col(h5_file, (int)k);
+        const SpatialFloquetPDInfo cur_info = evaluate_spatial_floquet_pd_impl(col, ws);
+        const double param_curr = col.getContinuationParameterValue();
+        const double speed_curr = col.waveSpeed();
+
+        if (!cur_info.valid) {
+            fmt::println(COLOR_YELLOW "[PeriodDoubling] warning: spatial monodromy failed at solution {}" COLOR_RESET, k);
+            have_prev = false;
+            continue;
+        }
+        if (cur_info.trivial_log_err > 1e-2) {
+            fmt::println(COLOR_YELLOW "[PeriodDoubling] warning: large trivial multiplier error ({:.3e}) at solution {}" COLOR_RESET,
+                cur_info.trivial_log_err, k);
+        }
+
+        if (have_prev && cur_info.sigma_pd != prev_info.sigma_pd) {
+            const bool already_marked = is_period_doubling_solution(h5_file, (int)(k - 1)) || is_period_doubling_solution(h5_file, (int)k);
+            int tag_idx = (std::abs(prev_info.closest_neg_log_mag) < std::abs(cur_info.closest_neg_log_mag) && (k - 1) > 0)
+                              ? (int)(k - 1)
+                              : (int)k;
+
+            StandardBifurcationBracket br;
+            br.index_left = (int)(k - 1);
+            br.index_right = (int)k;
+            br.tag_index = tag_idx;
+            br.param_left = param_prev;
+            br.param_right = param_curr;
+            br.speed_left = speed_prev;
+            br.speed_right = speed_curr;
+            br.metric_left = prev_info.closest_neg_mu;
+            br.metric_right = cur_info.closest_neg_mu;
+            br.type = TWIST::SolutionTypes::periodDoubling;
+            brackets.push_back(br);
+
+            if (!already_marked) {
+                fmt::println("[PeriodDoubling] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f}, mu: {:.6e} -> {:.6e}, #mu<-1: {} -> {})",
+                    k - 1, k, param_prev, param_curr, speed_prev, speed_curr,
+                    prev_info.closest_neg_mu, cur_info.closest_neg_mu,
+                    prev_info.n_neg_real_unstable, cur_info.n_neg_real_unstable);
+                if (tag_stype) {
+                    tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::periodDoubling);
+                }
+            }
+        }
+
+        prev_info = cur_info;
+        param_prev = param_curr;
+        speed_prev = speed_curr;
+        have_prev = true;
+    }
+
+    fmt::println("Detected {} period-doubling bifurcation(s) in '{}'", brackets.size(), file);
+    return brackets;
+}
+
+void locate_all_branch_points_inplace_new(const std::string &file)
+{
+    detect_all_branch_points_inplace(file, true);
 }
 
 namespace {

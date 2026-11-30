@@ -7,7 +7,7 @@ namespace BranchPoint
     void shift_to_origin(RP(double) alphar, RP(double) alphai, RP(double) beta, const ptrdiff_t N)
     {
         const double thresh = N * std::numeric_limits<double>::epsilon();
-        ptrdiff_t i, imin;
+        ptrdiff_t i, imin = -1;
         double val, smallest = std::numeric_limits<double>::infinity();
 
         for (i = 0; i < N; i++) {
@@ -21,12 +21,19 @@ namespace BranchPoint
             }
         }
 
-        for (i = 0; i < N; i++) {
-            if (std::abs(beta[i]) < thresh) {
-                continue;
+        if (imin >= 0 && imin < N) {
+            const double shift = alphar[imin] / beta[imin];
+            for (i = 0; i < N; i++) {
+                if (std::abs(beta[i]) < thresh) {
+                    continue;
+                }
+                if (i == imin) {
+                    alphar[i] = 0.0;
+                    continue;
+                }
+                // r = r - shift * b
+                alphar[i] -= shift * beta[i];
             }
-            // r = r - shift * b
-            alphar[i] -= alphar[imin] * (beta[i] / beta[imin]);
         }
     }
 

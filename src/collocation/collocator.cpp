@@ -2830,6 +2830,13 @@ namespace TWIST
         return m_jac_csc;
     }
 
+    sparse::RealCSCMatrix Collocator::getContinuationJacobian(const T *v)
+    {
+        m_nparam = 2;
+        generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, v ? (T *)v : m_nullspacev);
+        return m_jac_csc;
+    }
+
     sparse::COOMatrix &Collocator::getBaseJacobianCOO()
     {
         m_nparam = 1;

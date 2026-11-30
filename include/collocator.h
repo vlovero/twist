@@ -162,6 +162,7 @@ namespace TWIST
         std::pair<double, double> getJacobianDet();
         ptrdiff_t getContinuationParameterIndex() const;
         sparse::RealCSCMatrix getBaseJacobian();
+        sparse::RealCSCMatrix getContinuationJacobian(const T *v = nullptr);
         sparse::COOMatrix &getBaseJacobianCOO();
         void getParameterColumn(std::vector<T> &col);
         void getParameterColumn(double *col);

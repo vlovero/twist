@@ -97,12 +97,10 @@ int PostprocessArgs::run()
                 locate_all_hopf_points_inplace_new(file);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::branch) != which.end()) {
-                locate_all_branch_points_inplace_new(file);
-                // locate_all_branch_points(file, collocator_cache);
+                detect_all_branch_points_inplace(file);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::periodDoubling) != which.end()) {
-                fmt::println("skipping period doubling because it's not implemented correctly");
-                continue;
+                detect_all_period_doubling_inplace(file);
             }
         }
         for (const auto &[file, branch_path] : hopf_targets) {

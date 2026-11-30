@@ -4,8 +4,33 @@
 #include "H5Cpp.h"
 #include "collocator.h"
 #include "fmt/core.h"
+#include <string>
 #include <utility>
 #include <vector>
+
+struct StandardBifurcationBracket
+{
+    int index_left = -1;
+    int index_right = -1;
+    int tag_index = -1;
+    double param_left = 0.0;
+    double param_right = 0.0;
+    double speed_left = 0.0;
+    double speed_right = 0.0;
+    double metric_left = 0.0;
+    double metric_right = 0.0;
+    TWIST::SolutionTypes type = TWIST::SolutionTypes::regular;
+};
+
+struct SpatialFloquetPDInfo
+{
+    bool valid = false;
+    int n_neg_real_unstable = 0;
+    int sigma_pd = 1;
+    double trivial_log_err = 0.0;
+    double closest_neg_mu = 0.0;
+    double closest_neg_log_mag = 0.0;
+};
 
 void locate_all_branch_points(const std::string &file, TWIST::Collocator &collocator_cache);
 
@@ -15,6 +40,11 @@ void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<s
 void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &collocator_cache);
 void locate_all_hopf_points_inplace_new(const std::string &file);
 void locate_all_branch_points_inplace_new(const std::string &file);
+
+// Detection-only routines for standard traveling-wave Branch Points and Period-Doubling points
+SpatialFloquetPDInfo evaluate_spatial_floquet_pd(TWIST::Collocator &col);
+std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype = true);
+std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype = true);
 
 // Modulating wave (Floquet) postprocessing
 void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files);
