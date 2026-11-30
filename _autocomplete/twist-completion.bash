@@ -7,48 +7,55 @@ _twist_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmd="${COMP_WORDS[1]}"
 
-    subcmds="build initialize solve continuation postprocess visualize info tools import simulate local-continuation"
+    subcmds="build initialize solve continuation hopf postprocess visualize info tools import simulate local-continuation"
 
-    # 1. Complete the first argument (subcommands)
+    # 1. Complete the first argument (subcommands or top-level flags)
     if [[ ${COMP_CWORD} -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "${subcmds}" -- "${cur}") )
+        if [[ ${cur} == -* ]]; then
+            COMPREPLY=( $(compgen -W "-h --help -v --version" -- "${cur}") )
+        else
+            COMPREPLY=( $(compgen -W "${subcmds}" -- "${cur}") )
+        fi
         return 0
     fi
 
     # 2. Complete options based on the specific subcommand
     case "${cmd}" in
         build)
-            opts="-c --compiler -s --source-only"
+            opts="-h --help -c --compiler -s --source-only"
             ;;
         initialize)
-            opts="-p --parameter-set --time-ode --time-pde --stim-time --stim-dur --stim-amp --num-space -m --method -d --display-start-and-end -r --refine-rest-state -o --stop-at-ode"
+            opts="-h --help -p --parameter-set --time-ode --time-pde --stim-time --stim-dur --stim-amp --num-space -m --method -d --display-start-and-end -r --refine-rest-state -o --stop-at-ode --ncol --geps --steady-tol --rtol --atol --min-nodes --max-nodes --no-adapt -c --center-wave --max-steps --max-time --init-speed --nthreads -v --verbose -q --quiet"
             ;;
         solve)
-            opts="--parameter-set --from-data --solve-init --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly --plot-after-solve-init --plot-dense --spectrum --essential-spectrum --essential-spectrum-filter --spectrum-strategy --subspace --subspace-size --subspace-sigma --simulate --simulate-adaptive-mesh --simulate-nspace --simulate-nsample --simulate-nloops --simulate-xeps --simulate-animate --simulate-method --simulate-save-path --add-bumps --simulate-vscale --replace-existing-initial-guess"
+            opts="-h --help --parameter-set --from-data --solve-init --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly --plot-after-solve-init --plot-dense --spectrum --essential-spectrum --essential-spectrum-filter --spectrum-strategy --subspace --subspace-size --subspace-sigma --simulate --simulate-adaptive-mesh --simulate-nspace --simulate-nsample --simulate-nloops --simulate-xeps --simulate-animate --simulate-method --simulate-save-path --add-bumps --simulate-vscale --replace-existing-initial-guess"
             ;;
         continuation)
-            opts="--parameter-set --from-data -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --solve-init --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly -t --tag --prefix --add-bumps"
+            opts="-h --help --parameter-set --from-data -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --solve-init --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly -t --tag --prefix --add-bumps"
+            ;;
+        hopf)
+            opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads -v --verbose -t --tag --prefix"
             ;;
         postprocess)
-            opts="-s --spectrum -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory"
+            opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory"
             ;;
         visualize)
-            opts="--l2 --apd --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --apd-value --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
+            opts="-h --help --l2 --apd --amplitude --period --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
             ;;
         info)
-            opts="-l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params"
+            opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --hopf-branch --floquet"
             ;;
         tools)
-            opts="-i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --import-initial-wave --refine-between --refine-ds"
+            opts="-h --help -i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --import-initial-wave --refine-between --refine-ds"
             ;;
         import)
-            opts="-p --parameter-set -f --file-type -c --wave-speed --derivatives-included"
+            opts="-h --help -p --parameter-set -f --file-type -c --wave-speed --derivatives-included"
             ;;
         simulate)
-            opts="--adaptive-mesh --nspace --nsample --nloops --xeps --animate --method --save-data --vscale --colorbar --apply-transforms --hide-ticks --rc-file --colorbar-label --xlabel --ylabel --save-fig"
+            opts="-h --help --adaptive-mesh --nspace --nsample --nloops --xeps --animate --method --save-data --vscale --atol --rtol --colorbar --apply-transforms --hide-ticks --with-initial-profile --rc-file --colorbar-label --xlabel --ylabel --save-fig --profile-ylabel"
             ;;
         local-continuation)
-            opts="--parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"
+            opts="-h --help --parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"
             ;;
         *)
             opts=""

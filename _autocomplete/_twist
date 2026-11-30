@@ -5,6 +5,8 @@ _twist() {
     typeset -A opt_args
 
     _arguments -C \
+        '(-h --help)'{-h,--help}'[Show help message]' \
+        '(-v --version)'{-v,--version}'[Show version]' \
         '1: :->subcmds' \
         '*:: :->args'
 
@@ -16,6 +18,7 @@ _twist() {
                 "initialize:Initialize and preprocess a model"
                 "solve:Solve for initial traveling wave"
                 "continuation:Perform continuation"
+                "hopf:Continue modulating waves from Hopf points"
                 "postprocess:Postprocess continuation data"
                 "visualize:Visualize continuation data"
                 "info:Get info about data file"
@@ -45,10 +48,25 @@ _twist() {
                         '--stim-dur=[duration which stimulation is applied to variable 0]:duration:' \
                         '--stim-amp=[amplitude if stimulation applied to variable 0]:amplitude:' \
                         '--num-space=[number of points in spatial discretization]:points:' \
-                        '(-m --method)'{-m,--method}'=[method]:method:' \
+                        '(-m --method)'{-m,--method}'=[method]:method:(DIRK5_N DIRK865_N DIRK965_N DIRK1175_N DIRK5_A DIRK865_A DIRK965_A DIRK1175_A IIF2_N RADAU_DG1 RADAU_DG2 RADAU_DG3)' \
                         '(-d --display-start-and-end)'{-d,--display-start-and-end}'[show the solutions before and after performing the preprocessing]' \
                         '(-r --refine-rest-state)'{-r,--refine-rest-state}'[Refine the supplied rest state using root-finding]' \
-                        '(-o --stop-at-ode)'{-o,--stop-at-ode}'[Stop the preprocessing after the local dynamics have been intergrated]' \
+                        '(-o --stop-at-ode)'{-o,--stop-at-ode}'[Stop the preprocessing after the local dynamics have been integrated]' \
+                        '--ncol=[spatial GL collocation stages for RADAU_DG*]:ncol:' \
+                        '--geps=[spatial adaptive mesh error tolerance for RADAU_DG*]:geps:' \
+                        '--steady-tol=[steady traveling wave convergence tolerance for RADAU_DG*]:steady_tol:' \
+                        '--rtol=[temporal relative tolerance for RADAU_DG*]:rtol:' \
+                        '--atol=[temporal absolute tolerance for RADAU_DG*]:atol:' \
+                        '--min-nodes=[minimum spatial mesh nodes during AMR for RADAU_DG*]:min_nodes:' \
+                        '--max-nodes=[maximum spatial mesh nodes during AMR for RADAU_DG*]:max_nodes:' \
+                        '--no-adapt[disable spatial adaptive mesh refinement for RADAU_DG*]' \
+                        '(-c --center-wave)'{-c,--center-wave}'[center the wave so first- and second-half spatial averages match]' \
+                        '--max-steps=[maximum number of accepted Radau steps for RADAU_DG*]:max_steps:' \
+                        '--max-time=[maximum simulation time cap for RADAU_DG*]:max_time:' \
+                        '--init-speed=[initial wave speed estimate for RADAU_DG*]:init_speed:' \
+                        '--nthreads=[number of OpenMP threads for RADAU_DG*]:nthreads:' \
+                        '(-v --verbose)'{-v,--verbose}'[print per-step diagnostics for RADAU_DG*]' \
+                        '(-q --quiet)'{-q,--quiet}'[suppress progress output for RADAU_DG*]' \
                         '1:file:_files'
                     ;;
                 solve)
@@ -72,7 +90,7 @@ _twist() {
                         '--spectrum[Compute the spectrum]' \
                         '--essential-spectrum[Compute the essential spectrum]' \
                         '--essential-spectrum-filter=[expression for choosing which eigenvalues to start from]:filter:' \
-                        '--spectrum-strategy=[Which algorithm to compute the spectrum with]:strategy:' \
+                        '--spectrum-strategy=[Which algorithm to compute the spectrum with]:strategy:(ggev4 shiftAndInvert ggev3 ggev5)' \
                         '--subspace[Compute a subset of the spectrum]' \
                         '--subspace-size=[How many eigenvalues to search for]:size:' \
                         '--subspace-sigma=[Shift for the Cayley transform]:sigma:' \
@@ -83,7 +101,7 @@ _twist() {
                         '--simulate-nloops=[number of times the solution should loop]:nloops:' \
                         '--simulate-xeps=[spatial error tolerance]:xeps:' \
                         '--simulate-animate[animate the simulation]' \
-                        '--simulate-method=[integration method to be used]:method:' \
+                        '--simulate-method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2)' \
                         '--simulate-save-path=[where to save the data]:path:_files' \
                         '--add-bumps=[EXPERIMENTAL repeat wave]:bumps:' \
                         '--simulate-vscale=[EXPERIMENTAL Scale voltage]:vscale:' \
@@ -115,19 +133,48 @@ _twist() {
                         '--solve-max-nodes=[maximum number of nodes required]:max_nodes:' \
                         '(-q --solve-quietly)'{-q,--solve-quietly}'[don'\''t show solver information]' \
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
-                        '--prefix=[prefix for output file]:prefix:_files' \
+                        '--prefix=[prefix for output file]:prefix:_files -/' \
                         '--add-bumps=[EXPERIMENTAL repeat wave]:bumps:' \
+                        '1:model:_files'
+                    ;;
+                hopf)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show help message]' \
+                        '*--from-data=[steady continuation HDF5 file and optional Hopf index]:data:_files' \
+                        '*--resume=[resume an existing Hopf branch]:resume_data:_files' \
+                        '--parameter-set=[which parameter set to use]:parameter_set:' \
+                        '(-p --parameter)'{-p,--parameter}'=[continuation parameter name]:parameter:' \
+                        '--parmin=[minimum continuation parameter value]:parmin:' \
+                        '--parmax=[maximum continuation parameter value]:parmax:' \
+                        '--ds=[initial continuation step size]:ds:' \
+                        '--dsmin=[minimum continuation step size]:dsmin:' \
+                        '--dsmax=[maximum continuation step size]:dsmax:' \
+                        '--geps=[unified space-time global error tolerance]:geps:' \
+                        '--ncol=[spatial GL collocation stages]:ncol:' \
+                        '--ncol-time=[temporal Radau IIA dG stages (2=dG1, 3=dG2, 4=dG3)]:ncol_time:(2 3 4)' \
+                        '--nt=[initial number of temporal elements]:nt:' \
+                        '--min-nodes=[minimum spatial nodes during adaptation]:min_nodes:' \
+                        '--max-nodes=[maximum spatial nodes during adaptation]:max_nodes:' \
+                        '--min-nt=[minimum temporal elements during adaptation]:min_nt:' \
+                        '--max-nt=[maximum temporal elements during adaptation]:max_nt:' \
+                        '--no-adapt[disable adaptive space-time mesh refinement]' \
+                        '--max-steps=[maximum number of continuation steps]:max_steps:' \
+                        '--nthreads=[number of OpenMP threads]:nthreads:' \
+                        '(-v --verbose)'{-v,--verbose}'[print Newton/GMRES/adaptation diagnostics]' \
+                        '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
+                        '--prefix=[output directory prefix]:prefix:_files -/' \
                         '1:model:_files'
                     ;;
                 postprocess)
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '(-s --spectrum)'{-s,--spectrum}'[compute spectrum for given file(s)]' \
-                        '*'{-w,--which}'=[which bifurcation points to look for]:bifurcation_points:' \
+                        '(-f --floquet)'{-f,--floquet}'[compute Floquet multipliers for Hopf branch(es)]' \
+                        '*'{-w,--which}'=[which bifurcation points to look for]:bifurcation_points:(all saddle branch periodDoubling hopf)' \
                         '(-b --bifurcations)'{-b,--bifurcations}'[Locate bifurcation points]' \
                         '(-l --length)'{-l,--length}'[compute how many solutions are stored]' \
-                        '--spectrum-strategy=[Which algorithm to compute the spectrum]:strategy:' \
-                        '--less-memory[Compute one spectrum at a time]' \
+                        '--spectrum-strategy=[Which algorithm to compute the spectrum]:strategy:(ggev4 shiftAndInvert ggev3 ggev5)' \
+                        '--less-memory[Compute one spectrum or Floquet set at a time]' \
                         '*:file:_files'
                     ;;
                 visualize)
@@ -135,6 +182,8 @@ _twist() {
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '--l2[Plot the L2 norm on the y-axis]' \
                         '--apd[Plot the APD on the y-axis]' \
+                        '--amplitude[Plot oscillation amplitude A on the y-axis for modulating waves]' \
+                        '--period[Plot modulation period T on the y-axis for modulating waves]' \
                         '--individual[plot each subplot in its own figure]' \
                         '--no-stability[Do not show stability]' \
                         '--actual-spatial-period[Use the actual spatial period]' \
@@ -143,6 +192,7 @@ _twist() {
                         '--print-rc-file[Print the current rc file]' \
                         '--dashed-unstable[Make unstable branches dashed]' \
                         '--apply-transforms[Apply specified transforms]' \
+                        '--stability-legend[Show a legend for the stability]' \
                         '--apd-value=[What percentage of APD to use]:apd_value:' \
                         '--dispersion-mode=[Display mode for the dispersion curve]:mode:' \
                         '--rc-file=[Path to an rc or mplstyle file]:rc_file:_files' \
@@ -166,7 +216,9 @@ _twist() {
                         '(-p --show-params)'{-p,--show-params}'[Display parameter values]' \
                         '(-m --print-meta-data)'{-m,--print-meta-data}'[Print meta data]' \
                         '*'{-w,--which-params}'=[Only show specified parameter(s)]:param:' \
-                        '*'{-f,--filter-solution-types}'=[Only show specified solution type(s)]:param:' \
+                        '*'{-f,--filter-solution-types}'=[Only show specified solution type(s)]:stype:(regular saddleNode branchPoint torusPoint foldPeriodic periodDoubling neimarkSacker)' \
+                        '(-b --hopf-branch)'{-b,--hopf-branch}'=[inspect embedded Hopf branch in steady file]:branch:' \
+                        '--floquet[print Floquet multiplier info for Hopf branch solutions]' \
                         '1:file:_files'
                     ;;
                 tools)
@@ -178,7 +230,7 @@ _twist() {
                         '*'{-a,--append}'=[append the following]:append_file:_files' \
                         '(-n --insert)'{-n,--insert}'=[insert the following]:insert_file:_files' \
                         '(-f --flip-direction)'{-f,--flip-direction}'[flip the direction of the nullspace vector]' \
-                        '(-x --export-to)'{-x,--export-to}'=[export the selected solutions in specified format]:format:' \
+                        '(-x --export-to)'{-x,--export-to}'=[export the selected solutions in specified format]:format:(csv tsv dat)' \
                         '(-s --solution-to-export)'{-s,--solution-to-export}'=[index of the desired solution to be exported]:index:' \
                         '(-o --export-path)'{-o,--export-path}'=[path to export the data]:export_path:_files' \
                         '*--import-initial-wave=[Generate an initial wave from an existing CSV file]:csv_file:_files' \
@@ -190,7 +242,7 @@ _twist() {
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '(-p --parameter-set)'{-p,--parameter-set}'=[which parameter set to use]:parameter_set:' \
-                        '(-f --file-type)'{-f,--file-type}'=[which type of file is being imported]:file_type:' \
+                        '(-f --file-type)'{-f,--file-type}'=[which type of file is being imported]:file_type:(csv tsv dat npy h5)' \
                         '(-c --wave-speed)'{-c,--wave-speed}'=[initial estimate of the wave speed]:wave_speed:' \
                         '--derivatives-included[Assume that derivatives are already present]' \
                         '1:spec:_files' \
@@ -205,17 +257,21 @@ _twist() {
                         '--nloops=[number of times the solution should loop]:nloops:' \
                         '--xeps=[spatial error tolerance]:xeps:' \
                         '--animate[animate the simulation]' \
-                        '--method=[integration method to be used]:method:' \
+                        '--method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2)' \
                         '--save-data=[where to save the data]:save_path:_files' \
                         '--vscale=[EXPERIMENTAL Scale voltage]:vscale:' \
+                        '--atol=[absolute tolerance for time stepper]:atol:' \
+                        '--rtol=[relative tolerance for time stepper]:rtol:' \
                         '--colorbar[show colorbar on the plot]' \
                         '--apply-transforms[apply any transforms specified]' \
                         '--hide-ticks[hide the x/y-axis ticks]' \
+                        '--with-initial-profile[show the starting profile]' \
                         '--rc-file=[path to rc/style file]:rc_file:_files' \
                         '--colorbar-label=[label for the colorbar]:label:' \
                         '--xlabel=[x-axis label]:xlabel:' \
                         '--ylabel=[y-axis label]:ylabel:' \
                         '--save-fig=[path to save the figure]:save_fig:_files' \
+                        '--profile-ylabel=[y-axis label for profile]:profile_ylabel:' \
                         '1:data:_files' \
                         '2:index:'
                     ;;
