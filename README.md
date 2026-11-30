@@ -1,26 +1,44 @@
 # TWIST: A Tool to Accurately and Efficiently Analyze Traveling Wave Solutions in Reaction-Diffusion Systems
 
-**Vincent Lovero**  
-*Mathematics Department, University of California, Davis, USA*  
+**Vincent Lovero**
 
 ---
 
 ## 1. What is TWIST
 
-Traveling Wave Investigation Software Tool (TWIST) is a command line tool for the computation, continuation, and bifurcation analysis of traveling wave solutions in reaction diffusion systems. TWIST was originally designed to handle high-dimensional, electrophysiological models of cardiac tissue. Therefore, TWIST is capable of computing dispersion curves and spectra of traveling wave solutions with near machine precision accuracy. Existing software that is capable of generating dispersion curves was not designed for complicated, high-dimensional systems, nor were they designed for fast and accurate computation of spectra.
+Traveling Wave Investigation Software Tool (TWIST) is a command-line tool for the computation, continuation, and bifurcation analysis of traveling wave solutions in reaction-diffusion systems. Originally designed for high-dimensional electrophysiological models of cardiac tissue, TWIST computes dispersion curves, modulating waves, and spectra with near machine-precision accuracy.
 
-The goal of TWIST was not only to be capable of performing the necessary computations, but to also be fast and easy to use. TWIST uses algorithms outlined in the manual that are ideal for large, ill-conditioned systems such as those found in models of cardiac tissue. TWIST is capable of automating almost every step in the computation of dispersion curves and aims to not require a user to have any knowledge of the inner workings of the software.
+TWIST aims to be both fast and easy to use, automating most steps in computing dispersion curves without requiring knowledge of the underlying numerical methods (detailed in `manual.pdf`).
 
-### TWIST offers the following capabilities:
+### Capabilities
 
-- Automatically generate, perform coordinate transforms, and compile a model from simple text
-- Compute traveling wave solutions (and an initial wave)
-- Continue traveling wave solutions through parameter space
-- Perform bifurcation analysis on families of traveling wave solutions
-- Simulation traveling wave computed solutions in time
-- Plot traveling wave solutions, dispersion curves, and kymographs of simulations
+- Generate, coordinate-transform, and compile models from JSON spec files (see `example_models/`)
+- Compute initial traveling waves via simulation (`radau_dg*`, `dirk*`, `iif2`) or import profiles from data files
+- Refine steady traveling waves and continue them through parameter space
+- Continue modulating traveling wave (relative periodic orbit) branches from Hopf bifurcations
+- Compute spectra, Floquet multipliers, and bifurcation points (saddle-node, Hopf, branch point, period-doubling, and secondary Floquet bifurcations)
+- Simulate computed traveling wave solutions in time
+- Interactively plot dispersion curves, wave profiles, spectra, modulating wave kymographs, and simulations
+- *(Optional)* Continue local ODE equilibria and limit cycles (`--with-local-continuation`)
 
-TWIST does all of the above quickly and accurately.
+### CLI Overview
+
+| Subcommand | Description |
+| :--- | :--- |
+| `build` | Generate C++ source and compile a model from a JSON spec file |
+| `initialize` | Generate an initial traveling wave via ODE/PDE simulation |
+| `import` | Import an initial wave profile (`csv`, `tsv`, `dat`, `npy`, `h5`) |
+| `solve` | Refine a traveling wave, compute its spectrum, or simulate it |
+| `continuation` | Continue steady traveling waves to generate dispersion curves |
+| `hopf` | Continue modulating traveling wave branches from Hopf points |
+| `postprocess` | Compute spectra, Floquet multipliers, and bifurcation points |
+| `simulate` | Time-integrate a computed traveling wave solution |
+| `visualize` | Interactively plot dispersion curves, profiles, spectra, and kymographs |
+| `info` | Inspect metadata, parameters, spectra, and Hopf branches in HDF5 outputs |
+| `tools` | Prune, reverse, merge, refine, or export continuation files |
+| `local-continuation` | *(Optional)* Local ODE equilibrium and limit-cycle continuation |
+
+---
 
 ## 2. Building and Installing TWIST
 
@@ -29,97 +47,76 @@ TWIST does all of the above quickly and accurately.
 Before building TWIST, you need:
 
 1. **git**
-2. **cmake** (version 3.24 or later)
-3. **C++20 compiler** (GCC, Clang, or Apple-Clang)
+2. **cmake** (3.24 or later)
+3. **C++20 compiler** (GCC, Clang, or Apple Clang)
 4. **gfortran**
-5. **OpenMP**
-6. **Python**
-
-### Installing OpenMP
-
-- **MacOS**: `brew install libomp`
-- **Linux**: Usually pre-installed with compiler, or `sudo apt install libomp-dev`
-
-### Installing Python
-
-Visit https://www.python.org/ and follow installation instructions for your platform.
+5. **make** (and optionally **ninja** for parallel builds)
+6. **OpenMP**
+   - **macOS**: `brew install libomp`
+   - **Linux**: Usually included with the compiler, or `sudo apt install libomp-dev`
+   - Alternatively, pass `--local-openmp` to `build.py` to build LLVM OpenMP locally
+7. **Python 3** with `matplotlib` and `h5py` (used for visualization; `build.py` offers to install them via `pip` if missing)
 
 ### Build Instructions
 
-The build process takes 5-30 minutes and only needs to be done once.
+The initial build takes 5–30 minutes; subsequent builds reuse cached dependencies.
 
-#### Standard Build (sudo may be required):
+#### Standard Build (`/usr/local/bin/twist`, may require `sudo`):
 ```bash
 python3 build.py --optimized
 ```
 
-#### Local Installation (no sudo required):
+#### Local Installation (`./build/bin/twist`, no `sudo` required; default on Windows):
 ```bash
 python3 build.py --optimized --local-install
 ```
 
-This installs TWIST to `./build/bin` instead of `/usr/local/bin/`.
+#### Common Build Options
+- **Build mode** (one required): `--optimized`, `--debug`, `--profiling` (enables Caliper), `--small`
+- **Optional features**: `--with-local-continuation`, `--with-wave-number`, `--with-tests`, `--with-benchmarks`
+- **Other flags**: `--local-openmp`, `--remove-git-dependencies`, `--clean-bin-folder`, `--verbose`
 
-### What Gets Built
+### Dependencies Built Automatically
 
-TWIST automatically downloads and builds these dependencies:
-
- - OpenBLAS
- - UMFPack
- - libfmt
- - simdjson
- - HDF5
- - SymEngine
- - ordered map
- - argparse
- - indicators
- - magic enum
- - gmp
- - FFTW
- - Caliper
+`build.py` statically builds bundled archives in `external/` (GMP, FFTW, zlib) and clones/builds OpenBLAS, SuiteSparse (UMFPACK/CHOLMOD), HDF5, SymEngine, `xtgevc3`, `fmt`, `simdjson`, `ordered-map`, `argparse`, `indicators`, `magic_enum`, and Google Benchmark (plus Caliper with `--profiling` and LLVM OpenMP with `--local-openmp`).
 
 ### Verify Installation
 
-Test that TWIST installed correctly:
 ```bash
 twist --help
 ```
 
-If this displays lots of help information, installation was successful.
+### Shell Setup & Autocompletion
 
-### Build Output Locations
+If using `--local-install` (or to enable shell autocompletion and set `HDF5_USE_FILE_LOCKING=0`), source the included rc file in `zsh` or `bash`:
 
-- Models source code: `.cache/models/src`
-- Compiled models: `.cache/models/lib`
-- Default binary: `/usr/local/bin/twist` (or `./build/bin/twist` with `--local-install`)
-
-### Troubleshooting
-
-- **Windows users**: Use WSL or MinGW-w64 from MSYS2
-- **MacOS "syntax error"**: Use `zsh` instead of `bash`
-- **Permission denied**: Use `--local-install` flag or run with sudo
-
-## NOTE FOR WINDOWS USERS
-To build TWIST, the GMP and gfortran runtime libraries are needed.
-These can be problematic on windows, therefore it is highly recommended
-to use the MSYS2 development environment. The following (untested)
-instructions should be used:
-1. Install MSYS2 following the instructions [here](https://www.msys2.org/)
-2. From the MSYS2 terminal, install python, gcc, g++, gfortran, ninja, make, and cmake using the following two commands:
-```bash
-pacman -Syu
-pacman -S git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
-```
-
-## NOTE ON IMPROVING EASE OF USE
-If using the `--local-install` flag, it can be cumbersome to write `./build/bin/twist`
-every time. Therefore, a run commands (rc) file is included (for UNIX shells).
-This rc file will add the location of the twist executable to `PATH`
-and enable autocompletions to further improve ease of use of twist.
-To enable these settings run
 ```bash
 source .twistrc
 ```
-from inside the twist directory.
 
-_Note_: autocompletions for zsh are much better than for bash.
+*Note*: Autocompletions for `zsh` are more detailed than for `bash`.
+
+### Output Locations
+
+- Binary: `/usr/local/bin/twist` (or `./build/bin/twist` with `--local-install`)
+- Model source & compiled libraries: `.cache/models/src`, `.cache/models/lib`
+- Initial wave data: `.cache/models/init_data`
+- Continuation & Hopf data: `.cache/continuation_data`
+- Local continuation data: `.cache/local_continuation`
+
+### Windows & Troubleshooting
+
+- **Windows**: Use WSL or [MSYS2](https://www.msys2.org/) (UCRT64, untested):
+  ```bash
+  pacman -Syu
+  pacman -S git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
+  ```
+- **macOS "syntax error"**: Use `zsh` instead of `bash`.
+- **Permission denied on `/usr/local/bin`**: Use `--local-install` or run with `sudo`.
+
+---
+
+## 3. Documentation & License
+
+- See `manual.pdf` for algorithmic details and usage examples, and `example_models/` for sample JSON model definitions.
+- TWIST was originally developed at UC Davis and is licensed under the GNU General Public License v3.0 (see `LICENSE`).
