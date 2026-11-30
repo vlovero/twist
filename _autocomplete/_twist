@@ -187,7 +187,7 @@ _twist() {
                         '--individual[plot each subplot in its own figure]' \
                         '--no-stability[Do not show stability]' \
                         '--actual-spatial-period[Use the actual spatial period]' \
-                        '--center-wave[center the waves on [-L/2, L/2]]' \
+                        '--center-wave[center the waves on \[-L/2, L/2\]]' \
                         '--hide-bifurcation-points[Do not show any bifurcation points]' \
                         '--print-rc-file[Print the current rc file]' \
                         '--dashed-unstable[Make unstable branches dashed]' \
