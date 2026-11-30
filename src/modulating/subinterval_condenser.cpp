@@ -68,6 +68,55 @@ namespace TWIST
             }
             return parsed;
         }
+
+        double condenser_block_factor_flops(size_t node, size_t ncol)
+        {
+            const double m = (double)node;
+            const double k = (double)(ncol * node);
+            return k * ((2.0 / 3.0) * k * k + 3.0 * m * k + 4.0 * m * m);
+        }
+
+        double condenser_block_solve_flops(size_t node, size_t ncol, size_t K)
+        {
+            const double m = (double)node;
+            const double k = (double)(ncol * node);
+            return (double)K * k * (k + 4.0 * m);
+        }
+
+        bool should_par_trees_bgs(size_t st, size_t n_sub, size_t node, size_t ncol)
+        {
+            if (omp_in_parallel() || st < 2) {
+                return false;
+            }
+            const int max_t = omp_get_max_threads();
+            if (max_t < 2) {
+                return false;
+            }
+            if ((int)st >= max_t) {
+                return true;
+            }
+            const int inner_nt = choose_omp_threads<double>((ptrdiff_t)n_sub, condenser_block_factor_flops(node, ncol), 8.0e5);
+            return inner_nt <= (int)st;
+        }
+
+        bool should_par_trees_hw(size_t n_real, size_t n_complex, size_t n_sub, size_t node, size_t ncol, double flops_blk, double min_thresh)
+        {
+            const size_t n_trees = n_real + n_complex;
+            if (omp_in_parallel() || n_trees < 2) {
+                return false;
+            }
+            const int max_t = omp_get_max_threads();
+            if (max_t < 2) {
+                return false;
+            }
+            const int inner_nt = (n_complex > 0)
+                ? choose_omp_threads<std::complex<double>>((ptrdiff_t)n_sub, flops_blk, min_thresh)
+                : choose_omp_threads<double>((ptrdiff_t)n_sub, flops_blk, min_thresh);
+            const double par_speedup = (n_real > 0 && n_complex > 0)
+                ? ((double)n_real + 4.0 * (double)n_complex) / 4.0
+                : (double)std::min<size_t>(n_trees, (size_t)max_t);
+            return par_speedup >= 0.9 * (double)inner_nt;
+        }
     } // namespace
 
     SubintervalCondenser::~SubintervalCondenser()
@@ -308,14 +357,16 @@ namespace TWIST
 
         // Evaluate raw stage Jacobians for BGS, Hybrid, Umfpack, UmfpackPrecond
         if (m_mode != LocalStageSolverMode::HairerWanner) {
-            for (size_t l = 0; l < st; l++) {
-                const double *yl = &y_stages[l * n_space];
-                double *fj_l = &m_delta_fjac[l * fjac_stride];
-                for (size_t k = 0; k < n_sub; k++) {
-                    const double *ylk = &yl[k * node * (ncol + 1) + node];
-                    for (size_t i = 0; i < ncol; i++) {
-                        slice->fjac(&ylk[i * node], p, &fj_l[(k * ncol + i) * node2]);
-                    }
+            const size_t total_lk = st * n_sub;
+            const int nt_fj = choose_omp_threads<double>((ptrdiff_t)total_lk, (double)ncol * ((double)node2 + 60.0 * (double)node), 2.0e5);
+#pragma omp parallel for schedule(static) if (nt_fj > 1) num_threads(nt_fj)
+            for (size_t lk = 0; lk < total_lk; lk++) {
+                const size_t l = lk / n_sub;
+                const size_t k = lk % n_sub;
+                const double *ylk = &y_stages[l * n_space + k * node * (ncol + 1) + node];
+                double *dst_lk = &m_delta_fjac[l * fjac_stride + k * ncol * node2];
+                for (size_t i = 0; i < ncol; i++) {
+                    slice->fjac(&ylk[i * node], p, &dst_lk[i * node2]);
                 }
             }
         }
@@ -360,8 +411,10 @@ namespace TWIST
         if (m_mode == LocalStageSolverMode::Hybrid) {
             double max_dj = 0.0;
             const double *fj0 = &m_delta_fjac[0];
+            const int nt_dj = choose_omp_threads<double>((ptrdiff_t)n_sub, (double)st * (double)ncol * (double)node2, 2.0e5);
             for (size_t l = 1; l < st; l++) {
                 const double *fjl = &m_delta_fjac[l * fjac_stride];
+#pragma omp parallel for reduction(max : max_dj) if (nt_dj > 1) num_threads(nt_dj)
                 for (size_t q = 0; q < fjac_stride; q++) {
                     const double ad = std::abs(fjl[q] - fj0[q]);
                     if (ad > max_dj) {
@@ -377,7 +430,7 @@ namespace TWIST
             m_has_stage_jacs = true;
             m_max_delta_fjac = 1.0;
             build_loc_weights(m_delta_fjac, st);
-            const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (st >= 2);
+            const bool par_trees = should_par_trees_bgs(st, n_sub, node, ncol);
             OpenBLASThreadContext __openblas_context(1);
 #pragma omp parallel for schedule(static) if (par_trees)
             for (size_t l = 0; l < st; l++) {
@@ -410,6 +463,8 @@ namespace TWIST
         }
 
         // Evaluate fjac at y_avg once into m_avg_fjac, then assemble m_avg_jac directly without re-calling fjac or latrn
+        const int nt_avg = choose_omp_threads<double>((ptrdiff_t)n_sub, (double)ncol * ((double)node2 + 60.0 * (double)node), 2.0e5);
+#pragma omp parallel for schedule(static) if (nt_avg > 1) num_threads(nt_avg)
         for (size_t k = 0; k < n_sub; k++) {
             const double *yk = &m_y_avg[k * node * (ncol + 1) + node];
             for (size_t i = 0; i < ncol; i++) {
@@ -422,9 +477,11 @@ namespace TWIST
             double max_dj = 0.0;
             if (m_mode == LocalStageSolverMode::Hybrid || m_mode == LocalStageSolverMode::HybridUmfpack) {
                 build_loc_weights(m_delta_fjac, st);
+                const int nt_dj = choose_omp_threads<double>((ptrdiff_t)n_sub, (double)st * (double)ncol * (double)node2, 2.0e5);
                 // m_delta_fjac already holds raw stage Jacobians; convert to delta = stage - avg in place
                 for (size_t l = 0; l < st; l++) {
                     double *dl_fjac = &m_delta_fjac[l * fjac_stride];
+#pragma omp parallel for reduction(max : max_dj) if (nt_dj > 1) num_threads(nt_dj)
                     for (size_t q = 0; q < fjac_stride; q++) {
                         const double d = dl_fjac[q] - m_avg_fjac[q];
                         dl_fjac[q] = d;
@@ -437,23 +494,26 @@ namespace TWIST
             }
             else {
                 build_loc_weights(m_avg_fjac, 1);
-                for (size_t l = 0; l < st; l++) {
-                    const double *yl = &y_stages[l * n_space];
-                    double *dl_fjac = &m_delta_fjac[l * fjac_stride];
-                    for (size_t k = 0; k < n_sub; k++) {
-                        const double *ylk = &yl[k * node * (ncol + 1) + node];
-                        for (size_t i = 0; i < ncol; i++) {
-                            const size_t off = (k * ncol + i) * node2;
-                            double *dst = &dl_fjac[off];
-                            const double *avg = &m_avg_fjac[off];
-                            slice->fjac(&ylk[i * node], p, dst);
-                            for (size_t q = 0; q < node2; q++) {
-                                const double d = dst[q] - avg[q];
-                                dst[q] = d;
-                                const double ad = std::abs(d);
-                                if (ad > max_dj) {
-                                    max_dj = ad;
-                                }
+                const size_t total_lk = st * n_sub;
+                const int nt_fj = choose_omp_threads<double>((ptrdiff_t)total_lk, (double)ncol * ((double)node2 + 60.0 * (double)node), 2.0e5);
+#pragma omp parallel for schedule(static) reduction(max : max_dj) if (nt_fj > 1) num_threads(nt_fj)
+                for (size_t lk = 0; lk < total_lk; lk++) {
+                    const size_t l = lk / n_sub;
+                    const size_t k = lk % n_sub;
+                    const double *ylk = &y_stages[l * n_space + k * node * (ncol + 1) + node];
+                    double *dl_k = &m_delta_fjac[l * fjac_stride + k * ncol * node2];
+                    const double *avg_k = &m_avg_fjac[k * ncol * node2];
+                    for (size_t i = 0; i < ncol; i++) {
+                        const size_t off = i * node2;
+                        double *dst = &dl_k[off];
+                        const double *avg = &avg_k[off];
+                        slice->fjac(&ylk[i * node], p, dst);
+                        for (size_t q = 0; q < node2; q++) {
+                            const double d = dst[q] - avg[q];
+                            dst[q] = d;
+                            const double ad = std::abs(d);
+                            if (ad > max_dj) {
+                                max_dj = ad;
                             }
                         }
                     }
@@ -463,7 +523,7 @@ namespace TWIST
         }
 
         const size_t n_trees = m.n_real + m.n_complex;
-        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        const bool par_trees = should_par_trees_hw(m.n_real, m.n_complex, n_sub, node, ncol, condenser_block_factor_flops(node, ncol), 8.0e5);
         {
             OpenBLASThreadContext __openblas_context(1);
 #pragma omp parallel for schedule(dynamic, 1) if (par_trees)
@@ -508,7 +568,7 @@ namespace TWIST
         }
         m_avg_jac.updateFromFjacs(m_avg_fjac, (ptrdiff_t)m_slice->nnodes, (ptrdiff_t)node, (ptrdiff_t)ncol, m_slice->unscaled_spatial_period, m_slice->h, &m_real_bc, true);
         const size_t n_trees = m.n_real + m.n_complex;
-        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        const bool par_trees = should_par_trees_hw(m.n_real, m.n_complex, n_sub, node, ncol, condenser_block_factor_flops(node, ncol), 8.0e5);
         {
             OpenBLASThreadContext __openblas_context(1);
 #pragma omp parallel for schedule(dynamic, 1) if (par_trees)
@@ -540,9 +600,11 @@ namespace TWIST
         const double *c_A = m_slice->c_A;
         const double *c_b = m_slice->c_b;
         const double *h = m_slice->h;
-        double tmp[m];
 
+        const int nt_j = choose_omp_threads<double>((ptrdiff_t)n_sub, 2.0 * (double)ncol * (double)m * ((double)m + (double)ncol), 3.0e5);
+#pragma omp parallel for schedule(static) if (nt_j > 1) num_threads(nt_j)
         for (size_t k = 0; k < n_sub; k++) {
+            double tmp[m];
             const size_t stride_k = k * (ncol + 1) * m;
             const size_t stride_k1 = (k + 1) * (ncol + 1) * m;
             const double Lh = L0 * h[k];
@@ -1017,7 +1079,7 @@ namespace TWIST
 
         double *z_hat = m_work + n * st;
         const size_t n_trees = m.n_real + m.n_complex;
-        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        const bool par_trees = should_par_trees_hw(m.n_real, m.n_complex, m_slice->nSub(), m_slice->node, m_slice->nstages, condenser_block_solve_flops(m_slice->node, m_slice->nstages, 1), 4.0e5);
         {
             OpenBLASThreadContext __openblas_context(1);
 #pragma omp parallel for schedule(dynamic, 1) if (par_trees)
@@ -1707,7 +1769,7 @@ namespace TWIST
         }
 
         const size_t n_trees = m.n_real + m.n_complex;
-        const bool par_trees = (!omp_in_parallel()) && (omp_get_max_threads() >= 2) && (n_trees >= 2);
+        const bool par_trees = should_par_trees_hw(m.n_real, m.n_complex, m_slice->nSub(), m_slice->node, m_slice->nstages, condenser_block_solve_flops(m_slice->node, m_slice->nstages, K), 4.0e5);
         {
             OpenBLASThreadContext __openblas_context(1);
 #pragma omp parallel for schedule(dynamic, 1) if (par_trees)

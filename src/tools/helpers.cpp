@@ -4,8 +4,15 @@
 #include "shared.h"
 
 
-OpenBLASThreadContext::OpenBLASThreadContext(const int nwanted) : m_nwanted(nwanted), m_ndefault(openblas_get_num_threads())
+#include <omp.h>
+
+OpenBLASThreadContext::OpenBLASThreadContext(const int nwanted) : m_nwanted(nwanted), m_ndefault(1)
 {
+    if (omp_in_parallel()) {
+        m_nwanted = 1;
+        return;
+    }
+    m_ndefault = openblas_get_num_threads();
     if (m_nwanted != m_ndefault) {
         openblas_set_num_threads_(&m_nwanted);
     }

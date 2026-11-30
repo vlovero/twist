@@ -368,6 +368,8 @@ namespace TWIST
         const size_t s = nstages;
         const double scale = unscaled_spatial_period;
 
+        const int nt_res = choose_omp_threads<double>((ptrdiff_t)n, (double)s * ((double)m * 60.0 + 2.0 * (double)s * (double)m), 2.0e5);
+#pragma omp parallel for schedule(static) if (nt_res > 1) num_threads(nt_res)
         for (size_t k = 0; k < n; k++) {
             const double hk = h[k];
             const size_t stride_k = m * (s + 1) * k;

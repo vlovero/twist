@@ -1678,7 +1678,8 @@ namespace DEV
                     return;
                 }
 
-#pragma omp parallel for private(i, block) if (m_nblocks >= 64)
+                const int nt_fac = choose_omp_threads<data_t>(m_nblocks, 7.7 * (double)m_node * (double)m_node * (double)m_node + 4.0 * (double)m_nparam * (double)m_node * (double)m_node, 8.0e5);
+#pragma omp parallel for private(i, block) if (nt_fac > 1) num_threads(nt_fac)
                 for (i = 0; i < m_nblocks; i++) {
                     block = &m_partitions[i];
                     block->condense();
@@ -1741,10 +1742,21 @@ namespace DEV
                 factor();
 
                 // condense rhs and form rhs to subsystem
-                for (i = 0; i < m_nblocks; i++) {
-                    block = &m_partitions[i];
-                    block->condenseVector(x, N, i);
-                    memcpy(&v[i * m_node], &x[(2 * i + 1) * m_node], m_node * sizeof(data_t));
+                const int nt_s = choose_omp_threads<data_t>(m_nblocks, 5.0 * (double)m_node * (double)m_node, 4.0e5);
+                if (m_nparam == 0 && nt_s > 1) {
+#pragma omp parallel for private(i, block) num_threads(nt_s)
+                    for (i = 0; i < m_nblocks; i++) {
+                        block = &m_partitions[i];
+                        block->condenseVector(x, N, i);
+                        memcpy(&v[i * m_node], &x[(2 * i + 1) * m_node], m_node * sizeof(data_t));
+                    }
+                }
+                else {
+                    for (i = 0; i < m_nblocks; i++) {
+                        block = &m_partitions[i];
+                        block->condenseVector(x, N, i);
+                        memcpy(&v[i * m_node], &x[(2 * i + 1) * m_node], m_node * sizeof(data_t));
+                    }
                 }
                 // handle trailing block
                 if (hasTrailing()) {
@@ -1779,6 +1791,7 @@ namespace DEV
                 }
 
                 // backsub to get remaining solution
+#pragma omp parallel for private(i, block) if (nt_s > 1) num_threads(nt_s)
                 for (i = 0; i < m_nblocks; i++) {
                     block = &m_partitions[i];
                     block->backsubstitute(x, y, N, i);
@@ -1804,10 +1817,21 @@ namespace DEV
                 factor();
 
                 // condense rhs and form rhs to subsystem
-                for (i = 0; i < m_nblocks; i++) {
-                    block = &m_partitions[i];
-                    block->condenseVector(nrhs, x, N, i);
-                    lacpy("A", m_node, nrhs, &x[(2 * i + 1) * m_node], N, &v[i * m_node], Ns);
+                const int nt_sb = choose_omp_threads<data_t>(m_nblocks, 5.0 * (double)nrhs * (double)m_node * (double)m_node, 4.0e5);
+                if (m_nparam == 0 && nt_sb > 1) {
+#pragma omp parallel for private(i, block) num_threads(nt_sb)
+                    for (i = 0; i < m_nblocks; i++) {
+                        block = &m_partitions[i];
+                        block->condenseVector(nrhs, x, N, i);
+                        lacpy("A", m_node, nrhs, &x[(2 * i + 1) * m_node], N, &v[i * m_node], Ns);
+                    }
+                }
+                else {
+                    for (i = 0; i < m_nblocks; i++) {
+                        block = &m_partitions[i];
+                        block->condenseVector(nrhs, x, N, i);
+                        lacpy("A", m_node, nrhs, &x[(2 * i + 1) * m_node], N, &v[i * m_node], Ns);
+                    }
                 }
                 // handle trailing block
                 if (hasTrailing()) {
@@ -1843,7 +1867,7 @@ namespace DEV
                 }
 
 // backsub to get remaining solution
-#pragma omp parallel for private(i, block) if (m_nblocks >= 64)
+#pragma omp parallel for private(i, block) if (nt_sb > 1) num_threads(nt_sb)
                 for (i = 0; i < m_nblocks; i++) {
                     block = &m_partitions[i];
                     block->backsubstitute(nrhs, x, y, N, i);
@@ -1974,7 +1998,8 @@ namespace DEV
                 }
 
 // go through and update each block
-#pragma omp parallel for private(i, Yi, prowi) if (node > 5 && m_nblocks >= 64)
+                const int nt_upd = choose_omp_threads<data_t>(m_nblocks, (double)ncol * (8.0 * (double)node * (double)node + 60.0 * (double)node), 2.5e5);
+#pragma omp parallel for private(i, Yi, prowi) if (nt_upd > 1) num_threads(nt_upd)
                 for (i = 0; i < m_nblocks; i++) {
                     double *local_work = ((double *)m_work) + (omp_get_thread_num() * ncol * node * node);
                     Partition<data_t> *partition = &m_partitions[i];
@@ -2030,7 +2055,8 @@ namespace DEV
                 }
 
                 m_bc = bc;
-#pragma omp parallel for private(i) if (node > 5 && m_nblocks >= 64)
+                const int nt_fj = choose_omp_threads<data_t>(m_nblocks, (double)ncol * 4.0 * (double)node * (double)node, 4.0e5);
+#pragma omp parallel for private(i) if (nt_fj > 1) num_threads(nt_fj)
                 for (i = 0; i < m_nblocks; i++) {
                     m_partitions[i].updateFromFjacs(&fjacs_rowmajor[i * block_fjac_stride], node, ncol, L * h[i]);
                     if (keep_mm) {
@@ -2104,6 +2130,8 @@ namespace DEV
                     }
                 }
 
+                const int nt_cp = choose_omp_threads<data_t>(m_nblocks, 2.0 * (double)A_len, 4.0e5);
+#pragma omp parallel for private(i) if (nt_cp > 1) num_threads(nt_cp)
                 for (i = 0; i < m_nblocks; i++) {
                     if constexpr (std::is_same_v<data_t, double>) {
                         memcpy(m_partitions[i].A, src_parts[i].A, A_len * sizeof(double));
@@ -2183,6 +2211,8 @@ namespace DEV
                 const ptrdiff_t ldblock = m_partitions->ldA();
                 const bool do_mm = update_mm && (m_partitions_mm != nullptr);
 
+                const int nt_mm = choose_omp_threads<data_t>(m_nblocks, 2.0 * (double)nnz * (double)nstages * (double)nstages, 4.0e5);
+#pragma omp parallel for if (nt_mm > 1) num_threads(nt_mm)
                 for (ptrdiff_t block_idx = 0; block_idx < m_nblocks; block_idx++) {
                     const data_t mu = scale * h[block_idx];
                     data_t *A_blk = m_partitions[block_idx].A;
@@ -2232,7 +2262,10 @@ namespace DEV
 
                 TWIST_MARK_BEGIN("condense");
 
-#pragma omp parallel for private(i) if (m_nblocks >= 64)
+                const ptrdiff_t kblk = bsize - node;
+                const double flops_blk = (double)kblk * ((2.0 / 3.0) * (double)kblk * (double)kblk + 3.0 * (double)node * (double)kblk + 4.0 * (double)node * (double)node + 2.0 * (double)nparam * ((double)node + (double)kblk));
+                const int nt_fac = choose_omp_threads<data_t>(m_nblocks, flops_blk, 8.0e5);
+#pragma omp parallel for private(i) if (nt_fac > 1) num_threads(nt_fac)
                 for (i = 0; i < m_nblocks; i++) {
                     Partition<data_t> *partition = &m_partitions[i];
                     partition->condense();
@@ -2321,11 +2354,24 @@ namespace DEV
                 memcpy(x, b, N * sizeof(data_t));
 
                 // condense x
-                for (i = 0; i < m_nblocks; i++) {
-                    const Partition<data_t> &partition = m_partitions[i];
-                    partition.condenseVector(x, N, i);
-                    // copy condensed rhs node section into subsystem RHS
-                    memcpy(&v[i * node], &x[(i + 1) * bsize - node], node * sizeof(data_t));
+                const ptrdiff_t kblk = bsize - node;
+                const int nt_s = choose_omp_threads<data_t>(m_nblocks, (double)kblk * ((double)kblk + 4.0 * (double)node), 4.0e5);
+                if (nparam == 0 && nt_s > 1) {
+#pragma omp parallel for private(i) num_threads(nt_s)
+                    for (i = 0; i < m_nblocks; i++) {
+                        const Partition<data_t> &partition = m_partitions[i];
+                        partition.condenseVector(x, N, i);
+                        // copy condensed rhs node section into subsystem RHS
+                        memcpy(&v[i * node], &x[(i + 1) * bsize - node], node * sizeof(data_t));
+                    }
+                }
+                else {
+                    for (i = 0; i < m_nblocks; i++) {
+                        const Partition<data_t> &partition = m_partitions[i];
+                        partition.condenseVector(x, N, i);
+                        // copy condensed rhs node section into subsystem RHS
+                        memcpy(&v[i * node], &x[(i + 1) * bsize - node], node * sizeof(data_t));
+                    }
                 }
                 // don't forget last node and parameter RHS
                 memcpy(&v[Ns - node - nparam], &x[N - node - nparam], (node + nparam) * sizeof(data_t));
@@ -2357,7 +2403,7 @@ namespace DEV
                 }
 
                 // back substitution on final blocks and inverse column swaps
-#pragma omp parallel for private(i) firstprivate(x, y, N) if (m_nblocks >= 64)
+#pragma omp parallel for private(i) firstprivate(x, y, N) if (nt_s > 1) num_threads(nt_s)
                 for (i = 0; i < m_nblocks; i++) {
                     const Partition<data_t> &partition = m_partitions[i];
                     partition.backsubstitute(x, y, N, i);
@@ -2410,11 +2456,24 @@ namespace DEV
                 memcpy(x, b, nrhs * N * sizeof(data_t));
 
                 // condense x
-                for (i = 0; i < m_nblocks; i++) {
-                    const Partition<data_t> &partition = m_partitions[i];
-                    partition.condenseVector(nrhs, x, N, i);
-                    // copy condensed rhs node section into subsystem RHS
-                    lacpy("A", node, nrhs, &x[(i + 1) * bsize - node], N, &v[i * node], Ns);
+                const ptrdiff_t kblk = bsize - node;
+                const int nt_sb = choose_omp_threads<data_t>(m_nblocks, (double)nrhs * (double)kblk * ((double)kblk + 4.0 * (double)node), 4.0e5);
+                if (nparam == 0 && nt_sb > 1) {
+#pragma omp parallel for private(i) num_threads(nt_sb)
+                    for (i = 0; i < m_nblocks; i++) {
+                        const Partition<data_t> &partition = m_partitions[i];
+                        partition.condenseVector(nrhs, x, N, i);
+                        // copy condensed rhs node section into subsystem RHS
+                        lacpy("A", node, nrhs, &x[(i + 1) * bsize - node], N, &v[i * node], Ns);
+                    }
+                }
+                else {
+                    for (i = 0; i < m_nblocks; i++) {
+                        const Partition<data_t> &partition = m_partitions[i];
+                        partition.condenseVector(nrhs, x, N, i);
+                        // copy condensed rhs node section into subsystem RHS
+                        lacpy("A", node, nrhs, &x[(i + 1) * bsize - node], N, &v[i * node], Ns);
+                    }
                 }
                 // don't forget last node and parameter RHS
                 lacpy("A", node + nparam, nrhs, &x[N - node - nparam], N, &v[Ns - node - nparam], Ns);
@@ -2448,7 +2507,7 @@ namespace DEV
                 }
 
                 // back substitution on final blocks and inverse column swaps
-#pragma omp parallel for private(i) if (m_nblocks >= 64)
+#pragma omp parallel for private(i) if (nt_sb > 1) num_threads(nt_sb)
                 for (i = 0; i < m_nblocks; i++) {
                     const Partition<data_t> &partition = m_partitions[i];
                     partition.backsubstitute(nrhs, x, y, N, i);
