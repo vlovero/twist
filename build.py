@@ -291,7 +291,7 @@ if __name__ == "__main__":
         "--with-traveling-pulse",
         action="store_true",
         default=False,
-        help="build TWIST with traveling pulse continuation support ('pulse' command)",
+        help="[EXPERIMENTAL] build TWIST with traveling pulse continuation support ('pulse' and 'initialize-pulse' commands)",
     )
     parser.add_argument(
         "--use-better-aux",
