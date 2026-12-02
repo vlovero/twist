@@ -330,8 +330,8 @@ _twist() {
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '--parameter-set=[which parameter set to use]:parameter_set:' \
-                        '--from-data=[input HDF5 file and optional solution index]:from_data:_files' \
-                        '--rest-state=[override initial asymptotic equilibrium state vector]:rest_state:' \
+                        '*--from-data=[input HDF5 file and optional solution index]:from_data:_files' \
+                        '*--rest-state=[override initial asymptotic equilibrium state vector]:rest_state:' \
                         '--rest-from-endpoints[initialize equilibrium guess from endpoint average]' \
                         '--no-center[do not cyclically rotate periodic input profiles]' \
                         '--eps=[target endpoint distance (Free-L mode)]:eps:' \
