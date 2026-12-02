@@ -1029,6 +1029,43 @@ namespace TWIST
         return false;
     }
 
+    bool PulseCollocator::warmupFreeLengthFromPeriodic(const T solve_tol, const T min_damp, const int max_iter, const int parnum, const bool verbose)
+    {
+        setFreeLength(false);
+        ContinuationBounds bounds{};
+        const bool fixed_failed = solveTWave(1, bounds, solve_tol, min_damp, max_iter, false);
+        if (!fixed_failed) {
+            double d0_settled = 0.0, d1_settled = 0.0;
+            endpointDistances(d0_settled, d1_settled);
+            const size_t npts = NUnknowns() / m_node;
+            double peak_d2 = 0.0;
+            for (size_t k = 0; k < npts; k++) {
+                double d2 = 0.0;
+                for (size_t j = 0; j < m_node; j++) {
+                    const double diff_j = m_state_curr[k * m_node + j] - m_yhat[j];
+                    d2 += diff_j * diff_j;
+                }
+                peak_d2 = std::max(peak_d2, d2);
+            }
+            const double eps_floor = std::min(1e-6, 1e-3 * std::sqrt(peak_d2));
+            if ((d0_settled < eps_floor) || (d1_settled < eps_floor)) {
+                const double t0 = std::max(d0_settled, eps_floor);
+                const double t1 = std::max(d1_settled, eps_floor);
+                setFreeLength(true);
+                if (parnum > 0) {
+                    setContinuationParameter(parnum);
+                }
+                return prepareFreeLengthTarget(t0, t1, solve_tol, min_damp, max_iter, verbose);
+            }
+            setEndpointDistances(d0_settled, d1_settled);
+        }
+        setFreeLength(true);
+        if (parnum > 0) {
+            setContinuationParameter(parnum);
+        }
+        return !fixed_failed;
+    }
+
     void PulseCollocator::evaluatePulseResidual(RP(T) residual, RP(T) yp) const
     {
         evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, residual, yp);
@@ -1054,69 +1091,55 @@ namespace TWIST
         m_colmat.solve(b, x);
     }
 
-    void PulseCollocator::serializePulse(
-        const std::string &name,
-        const std::string &parameter_set,
-        const std::string &parameter,
-        const std::string &tag,
-        const std::string &prefix,
-        const SolutionTypes solution_type)
+    void PulseCollocator::writePulseHeader(H5::H5File &file, const std::string &name) const
     {
-        if (m_serialization_index == -1) {
-            m_serialization_index = 0;
-            std::vector<int> diffusion_indices;
-            std::vector<double> diffusion_coeffs;
-            const int ndiff = (int)m_diffusion.size();
-            diffusion_indices.reserve((size_t)ndiff);
-            diffusion_coeffs.reserve((size_t)ndiff);
-            for (const auto &[index, coeff] : m_diffusion) {
-                diffusion_indices.emplace_back(index);
-                diffusion_coeffs.emplace_back(coeff);
-            }
-
-            std::filesystem::path p_prefix(prefix);
-            if (!prefix.empty()) {
-                std::filesystem::create_directories(prefix);
-            }
-            std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
-            std::filesystem::path p_fpath = p_prefix / p_name;
-            m_serialization_file = H5::H5File(p_fpath.c_str(), H5F_ACC_TRUNC);
-            {
-                H5::Group meta(m_serialization_file.createGroup("meta_data"));
-                const std::string program_argv{ get_program_argv() };
-                const std::string cwd = std::filesystem::current_path();
-                ::serialize<int>(meta, "file_type", (int)FileType::pulse_continuation);
-                ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
-                ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
-            }
-            H5::Group basic(m_serialization_file.createGroup("basic_info"));
-            const int alpha_idx = (m_pmask[contNParam() - 1] >= 0) ? m_pmask[contNParam() - 1] : m_sps_idx;
-            const int vis_pmask[max_nparam] = { 0, alpha_idx };
-            const std::string btype = "projection";
-            const int free_len_flag = m_free_length ? 1 : 0;
-
-            ::serialize<size_t>(basic, "node", m_node);
-            ::serialize<size_t>(basic, "np", m_np);
-            ::serialize<size_t>(basic, "nparam", (size_t)m_nparam);
-            ::serialize<size_t>(basic, "nstages", c_nstages);
-            ::serialize<double>(basic, "spatial_period", m_spatial_period);
-            ::serialize<int, 1>(basic, "pmask", vis_pmask, { (hsize_t)max_nparam });
-            ::serialize<int, 1>(basic, "pulse_pmask", m_pmask, { (hsize_t)pulse_max_nparam });
-            ::serialize<int>(basic, "sps_idx", m_sps_idx);
-            ::serialize<int>(basic, "free_length", free_len_flag);
-            ::serialize<double>(basic, "eps0_target", m_eps0);
-            ::serialize<double>(basic, "eps1_target", m_eps1);
-            ::serialize<char, 1>(basic, "boundary_type", btype.c_str(), { btype.size() });
-            ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
-            ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
-            ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
-            ::serialize<int>(basic, "ndiff", ndiff);
-            ::serialize<double, 2>(basic, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
+        std::vector<int> diffusion_indices;
+        std::vector<double> diffusion_coeffs;
+        const int ndiff = (int)m_diffusion.size();
+        diffusion_indices.reserve((size_t)ndiff);
+        diffusion_coeffs.reserve((size_t)ndiff);
+        for (const auto &[index, coeff] : m_diffusion) {
+            diffusion_indices.emplace_back(index);
+            diffusion_coeffs.emplace_back(coeff);
         }
 
+        {
+            H5::Group meta(file.createGroup("meta_data"));
+            const std::string program_argv{ get_program_argv() };
+            const std::string cwd = std::filesystem::current_path();
+            ::serialize<int>(meta, "file_type", (int)FileType::pulse_continuation);
+            ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
+            ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
+        }
+        H5::Group basic(file.createGroup("basic_info"));
+        const int alpha_idx = (m_pmask[contNParam() - 1] >= 0) ? m_pmask[contNParam() - 1] : m_sps_idx;
+        const int vis_pmask[max_nparam] = { 0, alpha_idx };
+        const std::string btype = "projection";
+        const int free_len_flag = m_free_length ? 1 : 0;
+
+        ::serialize<size_t>(basic, "node", m_node);
+        ::serialize<size_t>(basic, "np", m_np);
+        ::serialize<size_t>(basic, "nparam", (size_t)m_nparam);
+        ::serialize<size_t>(basic, "nstages", c_nstages);
+        ::serialize<double>(basic, "spatial_period", m_spatial_period);
+        ::serialize<int, 1>(basic, "pmask", vis_pmask, { (hsize_t)max_nparam });
+        ::serialize<int, 1>(basic, "pulse_pmask", m_pmask, { (hsize_t)pulse_max_nparam });
+        ::serialize<int>(basic, "sps_idx", m_sps_idx);
+        ::serialize<int>(basic, "free_length", free_len_flag);
+        ::serialize<double>(basic, "eps0_target", m_eps0);
+        ::serialize<double>(basic, "eps1_target", m_eps1);
+        ::serialize<char, 1>(basic, "boundary_type", btype.c_str(), { btype.size() });
+        ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
+        ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
+        ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
+        ::serialize<int>(basic, "ndiff", ndiff);
+        ::serialize<double, 2>(basic, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
+    }
+
+    void PulseCollocator::writePulseSolutionGroup(H5::H5File &file, const int index, const SolutionTypes solution_type) const
+    {
         const hsize_t N = (hsize_t)getNumberOfUnknowns(m_nnodes, c_nstages, m_node, maxNParam());
-        H5::Group group = m_serialization_file.createGroup(fmt::format("{}", m_serialization_index));
-        m_serialization_index++;
+        H5::Group group = file.createGroup(fmt::format("{}", index));
 
         T d0 = 0.0, d1 = 0.0;
         endpointDistances(d0, d1);
@@ -1139,6 +1162,44 @@ namespace TWIST
         ::serialize<int>(group, "ns", (int)m_proj_ws.m_ns);
         ::serialize<int>(group, "nu", (int)m_proj_ws.m_nu);
         ::serialize<double>(group, "domain_length", spatialPeriod());
+    }
+
+    void PulseCollocator::serializePulse(
+        const std::string &name,
+        const std::string &parameter_set,
+        const std::string &parameter,
+        const std::string &tag,
+        const std::string &prefix,
+        const SolutionTypes solution_type)
+    {
+        if (m_serialization_index == -1) {
+            m_serialization_index = 0;
+            std::filesystem::path p_prefix(prefix);
+            if (!prefix.empty()) {
+                std::filesystem::create_directories(prefix);
+            }
+            std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
+            std::filesystem::path p_fpath = p_prefix / p_name;
+            m_serialization_file = H5::H5File(p_fpath.c_str(), H5F_ACC_TRUNC);
+            writePulseHeader(m_serialization_file, name);
+        }
+
+        writePulseSolutionGroup(m_serialization_file, m_serialization_index, solution_type);
+        m_serialization_index++;
+    }
+
+    void PulseCollocator::serializePulseToFile(
+        const std::string &file_path,
+        const std::string &name,
+        const SolutionTypes solution_type) const
+    {
+        const std::filesystem::path out_path(file_path);
+        if (out_path.has_parent_path()) {
+            std::filesystem::create_directories(out_path.parent_path());
+        }
+        H5::H5File file(out_path.c_str(), H5F_ACC_TRUNC);
+        writePulseHeader(file, name);
+        writePulseSolutionGroup(file, 0, solution_type);
     }
 
     PulseCollocator PulseCollocator::initFromRadauResult(

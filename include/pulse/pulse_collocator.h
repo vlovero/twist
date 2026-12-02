@@ -43,6 +43,8 @@ namespace TWIST
         void onGridAdapted(size_t nnodes_new) override;
         void evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const override;
         void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr) override;
+        void writePulseHeader(H5::H5File &file, const std::string &name) const;
+        void writePulseSolutionGroup(H5::H5File &file, int index, SolutionTypes solution_type) const;
 
     public:
         PulseCollocator() = default;
@@ -95,6 +97,9 @@ namespace TWIST
         void setContinuationParameter(int parnum);
         bool prepareFreeLengthTarget(T eps0_target, T eps1_target, T tol = 1e-12, T min_damp = 3.0517578125e-05, int max_iter = 50, bool verbose = false);
 
+        /// Refine a periodic-derived guess in Fixed-L mode before switching to Free-L mode with a safe endpoint floor.
+        bool warmupFreeLengthFromPeriodic(T solve_tol = 0.0, T min_damp = 3.0517578125e-05, int max_iter = 100, int parnum = -1, bool verbose = false);
+
         // Expose protected helpers for verification and diagnostics
         void evaluatePulseResidual(RP(T) residual, RP(T) yp) const;
         void updatePulseJacobianColmat(RP(T) v = nullptr);
@@ -108,6 +113,12 @@ namespace TWIST
             const std::string &tag,
             const std::string &prefix = "",
             const SolutionTypes solution_type = SolutionTypes::regular);
+
+        /// Serialize a single converged PulseCollocator snapshot to an explicit HDF5 file path.
+        void serializePulseToFile(
+            const std::string &file_path,
+            const std::string &name,
+            const SolutionTypes solution_type = SolutionTypes::regular) const;
 
         /// Build a PulseCollocator from a completed RadauIVPInitializer run.
         static PulseCollocator initFromRadauResult(

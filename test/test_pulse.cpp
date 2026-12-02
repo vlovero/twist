@@ -1157,6 +1157,28 @@ namespace
         require(rnorm3 < 1e-12 && std::abs(pulse_nodal.waveSpeed() - c_ref) < 1e-9,
             "Test 6 nodal DAE Radau relaxation failed to recover stable pulse");
 
+        // 4. Verify warmupFreeLengthFromPeriodic and serializePulseToFile round-trip
+        TWIST::PulseCollocator pulse_auto = TWIST::PulseCollocator::initFromODEWithRadau(
+            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
+            2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
+            cfg, yhat, true, 0.0, 0.0, true, false);
+        require(pulse_auto.warmupFreeLengthFromPeriodic(0.0, std::pow(0.5, 15), 100, -1, false),
+            "Test 6 warmupFreeLengthFromPeriodic failed");
+        require(!pulse_auto.solveWithAdaptation(2, 1e-12, 20, 200, 0.0, std::pow(0.5, 15), 100, false),
+            "Test 6 solveWithAdaptation after warmup failed");
+
+        const std::string init_snap_path = "/tmp/twist_test_pulse_init_snap/fhn-default.h5";
+        pulse_auto.serializePulseToFile(init_snap_path, "fhn");
+        {
+            TWIST::PulseCollocator reloaded_init(init_snap_path, 0);
+            std::vector<double> r4(reloaded_init.NUnknowns() + 2, 0.0), yp4(reloaded_init.NUnknowns() + 2, 0.0);
+            reloaded_init.evaluatePulseResidual(r4.data(), yp4.data());
+            const double rnorm4 = norm2(r4.data(), reloaded_init.NUnknowns() + 2);
+            require(rnorm4 < 1e-12 && std::abs(reloaded_init.waveSpeed() - pulse_auto.waveSpeed()) < 1e-14,
+                "Test 6 serializePulseToFile round-trip mismatch");
+        }
+        std::filesystem::remove_all("/tmp/twist_test_pulse_init_snap");
+
         dlclose(lib);
     }
 } // namespace
