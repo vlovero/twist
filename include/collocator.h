@@ -98,7 +98,7 @@ namespace TWIST
         virtual bool hasIntegralPhaseCondition() const;
         virtual bool isPeriodicDomain() const;
         virtual bool useTreeMat() const;
-        virtual void onParametersUpdated(const RP(T) p);
+        virtual bool onParametersUpdated(const RP(T) p);
         virtual void onStepAccepted();
         virtual void onGridAdapted(size_t nnodes_new);
         virtual void evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const;

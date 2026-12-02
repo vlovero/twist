@@ -62,8 +62,9 @@ namespace TWIST
         return use_tree_mat();
     }
 
-    void Collocator::onParametersUpdated(const RP(T))
+    bool Collocator::onParametersUpdated(const RP(T))
     {
+        return true;
     }
 
     void Collocator::onStepAccepted()
@@ -1976,7 +1977,9 @@ namespace TWIST
         for (i = 0; i < (size_t)m_nparam; i++) {
             m_state_curr[N - m_nparam + i] = m_p[m_pmask[i]];
         }
-        onParametersUpdated(m_p);
+        if (!onParametersUpdated(m_p)) {
+            return true;
+        }
 
         if (performing_continuation) {
             for (i = 0; i < ((c_nstages + 1) * (m_nnodes - 1) + 1); i++) {
@@ -1988,7 +1991,14 @@ namespace TWIST
             //     ds = TWIST::sign(ds) * abs(0.1 * dsmin / m_nullspacev[N - 1]);
             // }
             ds = predict(ds, parmin, parmax);
-            onParametersUpdated(m_p);
+            if (!onParametersUpdated(m_p)) {
+                memcpy(m_state_curr, m_state_prev, N * sizeof(T));
+                for (i = 0; i < (size_t)m_nparam; i++) {
+                    m_p[m_pmask[i]] = m_state_curr[N - m_nparam + i];
+                }
+                onParametersUpdated(m_p);
+                return true;
+            }
         }
 
         evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, rhs, yp);
@@ -2098,6 +2108,7 @@ namespace TWIST
             TWIST_MARK_BEGIN("newton loop");
             // damped newton work loop
             damp = std::min(2 * damp, 1.0);
+            bool trial_valid = true;
             while (min_damp < damp) {
                 for (i = 0; i < N; i++) {
                     m_state_next[i] = m_state_curr[i] - damp * delta[i];
@@ -2105,7 +2116,12 @@ namespace TWIST
                 for (i = 0; i < (size_t)m_nparam; i++) {
                     m_p[m_pmask[i]] = m_state_next[N - m_nparam + i];
                 }
-                onParametersUpdated(m_p);
+                if (!onParametersUpdated(m_p)) {
+                    trial_valid = false;
+                    damp *= 0.5;
+                    continue;
+                }
+                trial_valid = true;
                 evaluateResidual(m_state_next, m_state_curr, m_ypold, m_p, rhs1, ypnext);
                 // if (performing_continuation) {
                 //     rhs1[N - 1] = (inner(m_state_curr, m_nullspacev, N) - inner(m_state_prev, m_nullspacev, N)) - ds;
@@ -2130,10 +2146,18 @@ namespace TWIST
 
                 cond1 = norm_deltab <= ((1 - 0.5 * damp) * norm_delta);
                 cond2 = norm_rhs1 < norm_rhs;
-                if (cond1 && cond2) {
+                if ((cond1 && cond2) || ((norm_rhs1 < tol) && (norm_rhs1 < norm_rhs))) {
                     break;
                 }
                 damp *= 0.5;
+            }
+            if (!trial_valid) {
+                for (i = 0; i < (size_t)m_nparam; i++) {
+                    m_p[m_pmask[i]] = m_state_curr[N - m_nparam + i];
+                }
+                onParametersUpdated(m_p);
+                failed_to_converge = true;
+                break;
             }
             TWIST_MARK_END("newton loop");
 

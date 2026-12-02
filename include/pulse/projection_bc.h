@@ -4,6 +4,7 @@
 
 #include "shared.h"
 #include <cstddef>
+#include <string>
 
 namespace TWIST::Pulse
 {
@@ -75,6 +76,7 @@ namespace TWIST::Pulse
         void commitReferenceBases();
 
         bool refineEquilibrium(func_t func, func_t fjac, const double *p, double *yhat, int max_iter = 30, double tol = 1e-14);
+        bool tryEvaluateSubspaces(func_t fjac, const double *yhat, const double *p, double sps, std::string *err_msg = nullptr);
         void evaluateSubspaces(func_t fjac, const double *yhat, const double *p, double sps);
 
         void computeResidualBC(const RP(double) y0, const RP(double) yn, const RP(double) yhat, RP(double) out) const;

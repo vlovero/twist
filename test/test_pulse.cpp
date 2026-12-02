@@ -1,0 +1,1058 @@
+#include "cli/load.h"
+#include "collocator.h"
+#include "libloader.h"
+#include "pulse/projection_bc.h"
+#include "pulse/pulse_collocator.h"
+#include "serialize.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fmt/core.h>
+#include <functional>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace
+{
+    void require(bool cond, const std::string &msg)
+    {
+        if (!cond) {
+            throw std::runtime_error("TEST FAILED: " + msg);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Model 1: 3D synthetic traveling-wave system with moving equilibrium,
+    // quadratic nonlinearities, explicit parameter derivatives, and sps scaling.
+    // p = [c, mu, gamma, sps], sps_idx = 3, node = 3
+    // Equilibrium: yhat(mu) = [r(mu), 0, mu], r(mu) = 0.3*mu + 0.1*mu^2
+    // -------------------------------------------------------------------------
+    inline double m1_r(double mu) { return 0.3 * mu + 0.1 * mu * mu; }
+    inline double m1_rp(double mu) { return 0.3 + 0.2 * mu; }
+
+    void m1_func(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], mu = p[1], gamma = p[2], sps = p[3];
+        const double u = z[0] - m1_r(mu);
+        const double w = z[1];
+        const double v = z[2] - mu;
+        out[0] = sps * w;
+        out[1] = sps * (c * w + u + 0.4 * u * u - 0.5 * v + 0.3 * u * v);
+        out[2] = sps * (-(1.08 + 0.2 * gamma + 0.1 * mu) * v + 0.4 * u + 0.2 * v * v - 0.15 * u * w);
+    }
+
+    void m1_fjac(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], mu = p[1], gamma = p[2], sps = p[3];
+        const double u = z[0] - m1_r(mu);
+        const double w = z[1];
+        const double v = z[2] - mu;
+        out[0] = 0.0;
+        out[1] = sps * 1.0;
+        out[2] = 0.0;
+
+        out[3] = sps * (1.0 + 0.8 * u + 0.3 * v);
+        out[4] = sps * c;
+        out[5] = sps * (-0.5 + 0.3 * u);
+
+        out[6] = sps * (0.4 - 0.15 * w);
+        out[7] = sps * (-0.15 * u);
+        out[8] = sps * (-(1.08 + 0.2 * gamma + 0.1 * mu) + 0.4 * v);
+    }
+
+    void m1_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], mu = p[1], gamma = p[2], sps = p[3];
+        const double u = z[0] - m1_r(mu);
+        const double w = z[1];
+        const double v = z[2] - mu;
+        const double rp = m1_rp(mu);
+        for (int q = 0; q < nparam; q++) {
+            const int pid = pmask[q];
+            double d0 = 0.0, d1 = 0.0, d2 = 0.0;
+            if (pid == 0) {
+                d1 = sps * w;
+            }
+            else if (pid == 1) {
+                d1 = sps * ((1.0 + 0.8 * u + 0.3 * v) * (-rp) + (-0.5 + 0.3 * u) * (-1.0));
+                d2 = sps * ((0.4 - 0.15 * w) * (-rp) + (-(1.08 + 0.2 * gamma + 0.1 * mu) + 0.4 * v) * (-1.0) - 0.1 * v);
+            }
+            else if (pid == 2) {
+                d2 = sps * (-0.2 * v);
+            }
+            else if (pid == 3) {
+                d0 = w;
+                d1 = c * w + u + 0.4 * u * u - 0.5 * v + 0.3 * u * v;
+                d2 = -(1.08 + 0.2 * gamma + 0.1 * mu) * v + 0.4 * u + 0.2 * v * v - 0.15 * u * w;
+            }
+            out[0 * nparam + q] = d0;
+            out[1 * nparam + q] = d1;
+            out[2 * nparam + q] = d2;
+        }
+    }
+
+    void m1_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], mu = p[1], gamma = p[2], sps = p[3];
+        const double u = z[0] - m1_r(mu);
+        const double w = z[1];
+        const double v = z[2] - mu;
+        const double rp = m1_rp(mu);
+        memset(out, 0, (size_t)nparam * 9 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 9];
+            const int pid = pmask[q];
+            if (pid == 0) {
+                blk[4] = sps * 1.0;
+            }
+            else if (pid == 1) {
+                blk[3] = sps * (0.8 * (-rp) + 0.3 * (-1.0));
+                blk[5] = sps * (0.3 * (-rp));
+                blk[7] = sps * (-0.15 * (-rp));
+                blk[8] = sps * (0.4 * (-1.0) - 0.1);
+            }
+            else if (pid == 2) {
+                blk[8] = sps * (-0.2);
+            }
+            else if (pid == 3) {
+                blk[1] = 1.0;
+                blk[3] = 1.0 + 0.8 * u + 0.3 * v;
+                blk[4] = c;
+                blk[5] = -0.5 + 0.3 * u;
+                blk[6] = 0.4 - 0.15 * w;
+                blk[7] = -0.15 * u;
+                blk[8] = -(1.08 + 0.2 * gamma + 0.1 * mu) + 0.4 * v;
+            }
+        }
+    }
+
+    void m1_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        const double sps = p[3];
+        out[0] = 0.0;
+        out[1] = 0.0;
+        out[2] = 0.0;
+
+        out[3] = sps * (0.8 * vec[0] + 0.3 * vec[2]);
+        out[4] = 0.0;
+        out[5] = sps * (0.3 * vec[0]);
+
+        out[6] = sps * (-0.15 * vec[1]);
+        out[7] = sps * (-0.15 * vec[0]);
+        out[8] = sps * (0.4 * vec[2]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Model 2: Complex-conjugate eigenvalue crossing family
+    // p = [c, mu, sps], yhat = 0, node = 3
+    // -------------------------------------------------------------------------
+    void m2_fjac(const double *z, const double *p, double *out)
+    {
+        (void)z;
+        const double c = p[0], mu = p[1], sps = p[2];
+        out[0] = sps * (-1.0);
+        out[1] = sps * (1.0 + 0.2 * mu);
+        out[2] = sps * (0.3 + 0.15 * mu);
+        out[3] = sps * mu;
+        out[4] = sps * (-1.0);
+        out[5] = sps * (0.2 - 0.1 * mu);
+        out[6] = sps * (0.1 * mu);
+        out[7] = 0.0;
+        out[8] = sps * (1.5 + 0.1 * c);
+    }
+
+    void m2_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], mu = p[1], sps = p[2];
+        for (int q = 0; q < nparam; q++) {
+            const int pid = pmask[q];
+            double d0 = 0.0, d1 = 0.0, d2 = 0.0;
+            if (pid == 0) {
+                d2 = sps * 0.1 * z[2];
+            }
+            else if (pid == 1) {
+                d0 = sps * (0.2 * z[1] + 0.15 * z[2]);
+                d1 = sps * (z[0] - 0.1 * z[2]);
+                d2 = sps * 0.1 * z[0];
+            }
+            else if (pid == 2) {
+                d0 = -z[0] + (1.0 + 0.2 * mu) * z[1] + (0.3 + 0.15 * mu) * z[2];
+                d1 = mu * z[0] - z[1] + (0.2 - 0.1 * mu) * z[2];
+                d2 = 0.1 * mu * z[0] + (1.5 + 0.1 * c) * z[2];
+            }
+            out[0 * nparam + q] = d0;
+            out[1 * nparam + q] = d1;
+            out[2 * nparam + q] = d2;
+        }
+    }
+
+    void m2_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        (void)z;
+        const double c = p[0], mu = p[1], sps = p[2];
+        memset(out, 0, (size_t)nparam * 9 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 9];
+            const int pid = pmask[q];
+            if (pid == 0) {
+                blk[8] = sps * 0.1;
+            }
+            else if (pid == 1) {
+                blk[1] = sps * 0.2;
+                blk[2] = sps * 0.15;
+                blk[3] = sps * 1.0;
+                blk[5] = sps * (-0.1);
+                blk[6] = sps * 0.1;
+            }
+            else if (pid == 2) {
+                blk[0] = -1.0;
+                blk[1] = 1.0 + 0.2 * mu;
+                blk[2] = 0.3 + 0.15 * mu;
+                blk[3] = mu;
+                blk[4] = -1.0;
+                blk[5] = 0.2 - 0.1 * mu;
+                blk[6] = 0.1 * mu;
+                blk[8] = 1.5 + 0.1 * c;
+            }
+        }
+    }
+
+    void m2_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        (void)p;
+        (void)vec;
+        memset(out, 0, 9 * sizeof(double));
+    }
+
+    // -------------------------------------------------------------------------
+    // Model 3: Exact sech^2 homoclinic pulse with speed c_* = 0.7
+    // p = [c, sps], sps_idx = 1, node = 2, yhat = [0, 0]
+    // -------------------------------------------------------------------------
+    void m3_func(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        out[0] = sps * z[1];
+        out[1] = sps * (z[0] - 1.5 * z[0] * z[0] + (c - 0.7) * z[1]);
+    }
+
+    void m3_fjac(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        out[0] = 0.0;
+        out[1] = sps * 1.0;
+        out[2] = sps * (1.0 - 3.0 * z[0]);
+        out[3] = sps * (c - 0.7);
+    }
+
+    void m3_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        for (int q = 0; q < nparam; q++) {
+            if (pmask[q] == 0) {
+                out[0 * nparam + q] = 0.0;
+                out[1 * nparam + q] = sps * z[1];
+            }
+            else if (pmask[q] == 1) {
+                out[0 * nparam + q] = z[1];
+                out[1 * nparam + q] = z[0] - 1.5 * z[0] * z[0] + (c - 0.7) * z[1];
+            }
+            else {
+                out[0 * nparam + q] = 0.0;
+                out[1 * nparam + q] = 0.0;
+            }
+        }
+    }
+
+    void m3_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        memset(out, 0, (size_t)nparam * 4 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 4];
+            if (pmask[q] == 0) {
+                blk[3] = sps * 1.0;
+            }
+            else if (pmask[q] == 1) {
+                blk[1] = 1.0;
+                blk[2] = 1.0 - 3.0 * z[0];
+                blk[3] = c - 0.7;
+            }
+        }
+    }
+
+    void m3_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        const double sps = p[1];
+        out[0] = 0.0;
+        out[1] = 0.0;
+        out[2] = sps * (-3.0 * vec[0]);
+        out[3] = 0.0;
+    }
+
+    // -------------------------------------------------------------------------
+    // Model 5: 3D moving-equilibrium homoclinic branch
+    // p = [c, mu, sps], sps_idx = 2, node = 3
+    // yhat(mu) = [r(mu), 0, -mu], r(mu) = mu + 0.2*mu^2
+    // Exact pulse: z0 = r(mu) + sech^2(xi/2), z1 = z0', z2 = -mu, c(mu) = 0.7 + 0.15*mu
+    // -------------------------------------------------------------------------
+    inline double m5_r(double mu) { return mu + 0.2 * mu * mu; }
+    inline double m5_rp(double mu) { return 1.0 + 0.4 * mu; }
+
+    void m5_func(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], mu = p[1], sps = p[2];
+        const double u = z[0] - m5_r(mu);
+        const double w = z[1];
+        const double v = z[2] + mu;
+        out[0] = sps * w;
+        out[1] = sps * (u - 1.5 * u * u + (c - (0.7 + 0.15 * mu)) * w + 0.1 * u * v);
+        out[2] = sps * (-2.0 * v + 0.2 * v * v);
+    }
+
+    void m5_fjac(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], mu = p[1], sps = p[2];
+        const double u = z[0] - m5_r(mu);
+        const double v = z[2] + mu;
+        out[0] = 0.0;
+        out[1] = sps * 1.0;
+        out[2] = 0.0;
+
+        out[3] = sps * (1.0 - 3.0 * u + 0.1 * v);
+        out[4] = sps * (c - (0.7 + 0.15 * mu));
+        out[5] = sps * (0.1 * u);
+
+        out[6] = 0.0;
+        out[7] = 0.0;
+        out[8] = sps * (-2.0 + 0.4 * v);
+    }
+
+    void m5_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], mu = p[1], sps = p[2];
+        const double u = z[0] - m5_r(mu);
+        const double w = z[1];
+        const double v = z[2] + mu;
+        const double rp = m5_rp(mu);
+        for (int q = 0; q < nparam; q++) {
+            const int pid = pmask[q];
+            double d0 = 0.0, d1 = 0.0, d2 = 0.0;
+            if (pid == 0) {
+                d1 = sps * w;
+            }
+            else if (pid == 1) {
+                d1 = sps * ((1.0 - 3.0 * u + 0.1 * v) * (-rp) - 0.15 * w + 0.1 * u * 1.0);
+                d2 = sps * ((-2.0 + 0.4 * v) * 1.0);
+            }
+            else if (pid == 2) {
+                d0 = w;
+                d1 = u - 1.5 * u * u + (c - (0.7 + 0.15 * mu)) * w + 0.1 * u * v;
+                d2 = -2.0 * v + 0.2 * v * v;
+            }
+            out[0 * nparam + q] = d0;
+            out[1 * nparam + q] = d1;
+            out[2 * nparam + q] = d2;
+        }
+    }
+
+    void m5_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], mu = p[1], sps = p[2];
+        const double u = z[0] - m5_r(mu);
+        const double v = z[2] + mu;
+        const double rp = m5_rp(mu);
+        memset(out, 0, (size_t)nparam * 9 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 9];
+            const int pid = pmask[q];
+            if (pid == 0) {
+                blk[4] = sps * 1.0;
+            }
+            else if (pid == 1) {
+                blk[3] = sps * (3.0 * rp + 0.1);
+                blk[4] = sps * (-0.15);
+                blk[5] = sps * (-0.1 * rp);
+                blk[8] = sps * 0.4;
+            }
+            else if (pid == 2) {
+                blk[1] = 1.0;
+                blk[3] = 1.0 - 3.0 * u + 0.1 * v;
+                blk[4] = c - (0.7 + 0.15 * mu);
+                blk[5] = 0.1 * u;
+                blk[8] = -2.0 + 0.4 * v;
+            }
+        }
+    }
+
+    void m5_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        const double sps = p[2];
+        out[0] = 0.0;
+        out[1] = 0.0;
+        out[2] = 0.0;
+
+        out[3] = sps * (-3.0 * vec[0] + 0.1 * vec[2]);
+        out[4] = 0.0;
+        out[5] = sps * (0.1 * vec[0]);
+
+        out[6] = 0.0;
+        out[7] = 0.0;
+        out[8] = sps * (0.4 * vec[2]);
+    }
+
+    // Build a PulseCollocator initialized on nodal mesh t[i] via eval_xi(L*(tau-0.5), y)
+    TWIST::PulseCollocator build_pulse_collocator(
+        size_t ncol,
+        func_t func,
+        func_t fjac,
+        pjac_t pjac,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        size_t node,
+        size_t nnodes,
+        size_t np,
+        const double *p,
+        double L0,
+        const double *yhat_init,
+        bool free_length,
+        double eps0,
+        double eps1,
+        const std::function<void(double xi, double *y_ptr)> &eval_xi)
+    {
+        std::vector<double> t(nnodes);
+        std::vector<double> y_nodal(nnodes * node, 0.0);
+        const double L = 2.0 * L0 * p[np - 1];
+        for (size_t i = 0; i < nnodes; i++) {
+            t[i] = (double)i / (double)(nnodes - 1);
+            eval_xi(L * (t[i] - 0.5), &y_nodal[i * node]);
+        }
+        return TWIST::PulseCollocator(
+            ncol, func, fjac, pjac, fpjac, fhess_vec,
+            node, nnodes, t.data(), y_nodal.data(), np, p, {}, L0, yhat_init, free_length, eps0, eps1);
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 1: Central FD vs Analytical Jacobian (ProjectionBCWorkspace & DEV::Matrix)
+    // -------------------------------------------------------------------------
+    void test_1_analytical_jacobian_vs_fd()
+    {
+        fmt::println("[Test 1] Analytical Jacobian (BC0, BC1, BCp, DEV::Matrix::gemv/solve) vs Central FD...");
+        constexpr size_t node = 3;
+        constexpr size_t np = 4;
+        const double L0 = 5.0;
+        double p[np] = { 1.2, 0.5, 0.4, 1.3 };
+        const int pmask[3] = { 0, 1, 3 };
+        const double y0[node] = { m1_r(p[1]) + 0.08, -0.05, p[1] + 0.04 };
+        const double yn[node] = { m1_r(p[1]) - 0.06, 0.07, p[1] - 0.03 };
+
+        TWIST::Pulse::ProjectionBCWorkspace ws;
+        ws.reserve(node, 3);
+        double yhat[node] = { 0.0, 0.0, 0.0 };
+        require(ws.refineEquilibrium(m1_func, m1_fjac, p, yhat), "Test 1 refineEquilibrium failed");
+        ws.evaluateSubspaces(m1_fjac, yhat, p, p[3]);
+        ws.commitReferenceBases();
+
+        double BCp[3 * node] = { 0 };
+        double dyhat[3 * node] = { 0 };
+        ws.computeLinearizationBCp(m1_fjac, m1_pjac, m1_fpjac, m1_fhess_vec, y0, yn, yhat, p, pmask, 3, 3, BCp, dyhat);
+
+        // 1a. Verify isolated BCp via central FD of computeResidualBC while holding Q_ref fixed
+        const double fd_h = 1e-6;
+        double max_bcp_err = 0.0;
+        for (int q = 0; q < 3; q++) {
+            double pp[np], pm[np];
+            memcpy(pp, p, sizeof(p));
+            memcpy(pm, p, sizeof(p));
+            pp[pmask[q]] += fd_h;
+            pm[pmask[q]] -= fd_h;
+
+            TWIST::Pulse::ProjectionBCWorkspace wsp = ws;
+            double yp[node] = { yhat[0], yhat[1], yhat[2] };
+            require(wsp.refineEquilibrium(m1_func, m1_fjac, pp, yp), "wsp refineEquilibrium");
+            wsp.evaluateSubspaces(m1_fjac, yp, pp, pp[3]);
+            double rp[node] = { 0 };
+            wsp.computeResidualBC(y0, yn, yp, rp);
+
+            TWIST::Pulse::ProjectionBCWorkspace wsm = ws;
+            double ym[node] = { yhat[0], yhat[1], yhat[2] };
+            require(wsm.refineEquilibrium(m1_func, m1_fjac, pm, ym), "wsm refineEquilibrium");
+            wsm.evaluateSubspaces(m1_fjac, ym, pm, pm[3]);
+            double rm[node] = { 0 };
+            wsm.computeResidualBC(y0, yn, ym, rm);
+
+            for (size_t i = 0; i < node; i++) {
+                const double fd = (rp[i] - rm[i]) / (2.0 * fd_h);
+                max_bcp_err = std::max(max_bcp_err, std::abs(BCp[q * node + i] - fd));
+            }
+        }
+        fmt::println("  isolated ProjectionBC BCp max error vs central FD : {:.3e}", max_bcp_err);
+        require(max_bcp_err < 1e-9, fmt::format("ProjectionBC BCp mismatch: {:.3e}", max_bcp_err));
+
+        // 1b. Verify full PulseCollocator DEV::Matrix::gemv (nparam=2 solve mode) vs central FD
+        constexpr size_t ncol = 6;
+        constexpr size_t nnodes = 12;
+        TWIST::PulseCollocator col = build_pulse_collocator(
+            ncol, m1_func, m1_fjac, m1_pjac, m1_fpjac, m1_fhess_vec,
+            node, nnodes, np, p, L0, yhat, true, 0.0, 0.0,
+            [&](double xi, double *dst) {
+                dst[0] = m1_r(p[1]) + 0.1 * std::exp(-0.2 * xi * xi) + 0.05 * std::sin(0.3 * xi);
+                dst[1] = 0.04 * std::cos(0.4 * xi);
+                dst[2] = p[1] + 0.06 * std::tanh(0.25 * xi);
+            });
+        col.setContinuationParameter(1);
+        col.updatePulseJacobianColmat();
+        const size_t N = col.NUnknowns();
+        const size_t nvar = N + 2;
+
+        std::mt19937_64 rng(42);
+        std::uniform_real_distribution<double> dist(-1.0, 1.0);
+        std::vector<double> x(nvar), r_mat(nvar, 0.0), r_p(nvar, 0.0), r_m(nvar, 0.0), yp_tmp(nvar, 0.0);
+        for (size_t i = 0; i < nvar; i++) {
+            x[i] = dist(rng);
+        }
+        col.pulseJacobianGemv(0.0, r_mat.data(), 1.0, x.data());
+
+        double max_gemv_err = 0.0;
+        {
+            const double h = 1e-6;
+            TWIST::PulseCollocator colp(col), colm(col);
+            colp.p()[col.pmask()[0]] += h * x[N];
+            colp.p()[col.pmask()[1]] += h * x[N + 1];
+            colm.p()[col.pmask()[0]] -= h * x[N];
+            colm.p()[col.pmask()[1]] -= h * x[N + 1];
+            for (size_t i = 0; i < N; i++) {
+                colp.y()[i] += h * x[i];
+                colm.y()[i] -= h * x[i];
+            }
+            colp.updatePulseJacobianColmat();
+            colm.updatePulseJacobianColmat();
+            colp.evaluatePulseResidual(r_p.data(), yp_tmp.data());
+            colm.evaluatePulseResidual(r_m.data(), yp_tmp.data());
+            for (size_t i = 0; i < nvar; i++) {
+                const double fd = (r_p[i] - r_m[i]) / (2.0 * h);
+                max_gemv_err = std::max(max_gemv_err, std::abs(r_mat[i] - fd));
+            }
+        }
+        fmt::println("  DEV::Matrix::gemv (solve) max error vs FD       : {:.3e}", max_gemv_err);
+        require(max_gemv_err < 1e-8, fmt::format("DEV::Matrix::gemv mismatch: {:.3e}", max_gemv_err));
+
+        // 1b-solve. Check DEV::Matrix::solve at nparam=2 as well
+        {
+            std::vector<double> rhs2(nvar), sol2(nvar), res2(nvar);
+            for (size_t i = 0; i < nvar; i++) {
+                rhs2[i] = dist(rng);
+            }
+            col.pulseJacobianSolve(rhs2.data(), sol2.data());
+            memcpy(res2.data(), rhs2.data(), nvar * sizeof(double));
+            col.pulseJacobianGemv(1.0, res2.data(), -1.0, sol2.data());
+            const double berr2 = norminf(res2.data(), nvar) / (1.0 + norminf(rhs2.data(), nvar));
+            fmt::println("  DEV::Matrix::solve (nparam=2) rel backward err  : {:.3e}", berr2);
+        }
+
+        // 1c. Test moving-parameter column (mu) in full continuation matrix (nparam=3)
+        col.generateNullspace();
+        const size_t nvar3 = N + 3;
+        std::vector<double> x3(nvar3), mat3(nvar3, 0.0), rp3(nvar3, 0.0), rm3(nvar3, 0.0), yp3(nvar3, 0.0);
+        for (size_t i = 0; i < nvar3; i++) {
+            x3[i] = dist(rng);
+        }
+        x3[N + 2] = 1.0; // excite continuation parameter mu column
+        col.updatePulseJacobianColmat(col.nullspace());
+        {
+            std::vector<double> ns_chk(nvar3, 0.0);
+            col.pulseJacobianGemv(0.0, ns_chk.data(), 1.0, col.nullspace());
+            fmt::println("  nullspace check: ||J*v||_inf (0..nvar3-2) = {:.3e}, last = {:.3e}",
+                norminf(ns_chk.data(), nvar3 - 1), ns_chk[nvar3 - 1]);
+        }
+        col.pulseJacobianGemv(0.0, mat3.data(), 1.0, x3.data());
+        {
+            const double h = 1e-6;
+            TWIST::PulseCollocator cp(col), cm(col);
+            for (int q = 0; q < 3; q++) {
+                cp.p()[col.pmask()[q]] += h * x3[N + q];
+                cm.p()[col.pmask()[q]] -= h * x3[N + q];
+            }
+            for (size_t i = 0; i < N; i++) {
+                cp.y()[i] += h * x3[i];
+                cm.y()[i] -= h * x3[i];
+            }
+            cp.updatePulseJacobianColmat(col.nullspace());
+            cm.updatePulseJacobianColmat(col.nullspace());
+            cp.evaluatePulseResidual(rp3.data(), yp3.data());
+            cm.evaluatePulseResidual(rm3.data(), yp3.data());
+            double max_cont_err = 0.0;
+            for (size_t i = 0; i < nvar3 - 1; i++) {
+                const double fd = (rp3[i] - rm3[i]) / (2.0 * h);
+                max_cont_err = std::max(max_cont_err, std::abs(mat3[i] - fd));
+            }
+            fmt::println("  DEV::Matrix::gemv (cont mu) max error vs FD     : {:.3e}", max_cont_err);
+            require(max_cont_err < 1e-8, fmt::format("cont mu DEV::Matrix mismatch: {:.3e}", max_cont_err));
+        }
+
+        // 1d. DEV::Matrix::solve backward error
+        std::vector<double> rhs(nvar3), sol(nvar3), res(nvar3);
+        for (size_t i = 0; i < nvar3; i++) {
+            rhs[i] = dist(rng);
+        }
+        col.pulseJacobianSolve(rhs.data(), sol.data());
+        memcpy(res.data(), rhs.data(), nvar3 * sizeof(double));
+        col.pulseJacobianGemv(1.0, res.data(), -1.0, sol.data());
+        const double berr = norminf(res.data(), nvar3) / (1.0 + norminf(rhs.data(), nvar3));
+        fmt::println("  DEV::Matrix::solve (nparam=3) rel backward err  : {:.3e}", berr);
+        require(berr < 1e-13, fmt::format("DEV::Matrix::solve backward error too large: {:.3e}", berr));
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 2: Smoothness across real-to-complex-conjugate eigenvalue crossing
+    // -------------------------------------------------------------------------
+    void test_2_complex_conjugate_crossing()
+    {
+        fmt::println("[Test 2] Smoothness of Qs(mu) & dQs/dmu across real <-> complex-conjugate crossing...");
+        constexpr size_t node = 3;
+        constexpr size_t np = 3;
+        const double yhat[node] = { 0.0, 0.0, 0.0 };
+        const double mus[5] = { -0.2, -0.05, 0.0, 0.05, 0.2 };
+
+        TWIST::Pulse::ProjectionBCWorkspace ws_anchor;
+        ws_anchor.reserve(node, 1);
+        double p0[np] = { 0.3, mus[0], 1.1 };
+        ws_anchor.evaluateSubspaces(m2_fjac, yhat, p0, p0[2]);
+        ws_anchor.commitReferenceBases();
+        require(ws_anchor.m_ns == 2 && ws_anchor.m_nu == 1, "Test 2 expected ns=2, nu=1");
+
+        const int pmask[1] = { 1 };
+        const double fd_h = 1e-6;
+        double max_inv_res = 0.0;
+        double max_deriv_err = 0.0;
+
+        for (double mu : mus) {
+            double p[np] = { 0.3, mu, 1.1 };
+            TWIST::Pulse::ProjectionBCWorkspace ws = ws_anchor;
+            ws.evaluateSubspaces(m2_fjac, yhat, p, p[2]);
+
+            double B_col[9];
+            m2_fjac(yhat, p, B_col);
+            for (int r = 0; r < 9; r++) {
+                B_col[r] /= p[2];
+            }
+            // Note: fjac row-major A is col-major B = A^T; compute (I - Qs Qs^T) (B Qs)
+            double BQs[6] = { 0 };
+            for (int c = 0; c < 2; c++) {
+                for (int i = 0; i < 3; i++) {
+                    for (int j = 0; j < 3; j++) {
+                        BQs[c * 3 + i] += B_col[j * 3 + i] * ws.m_Qs[c * 3 + j];
+                    }
+                }
+            }
+            for (int c = 0; c < 2; c++) {
+                double p0c = 0.0, p1c = 0.0;
+                for (int i = 0; i < 3; i++) {
+                    p0c += ws.m_Qs[0 * 3 + i] * BQs[c * 3 + i];
+                    p1c += ws.m_Qs[1 * 3 + i] * BQs[c * 3 + i];
+                }
+                for (int i = 0; i < 3; i++) {
+                    const double rem = BQs[c * 3 + i] - p0c * ws.m_Qs[0 * 3 + i] - p1c * ws.m_Qs[1 * 3 + i];
+                    max_inv_res = std::max(max_inv_res, std::abs(rem));
+                }
+            }
+
+            for (int j = 0; j < 3; j++) {
+                double y0[3] = { 0.0, 0.0, 0.0 };
+                double yn[3] = { 0.0, 0.0, 0.0 };
+                y0[j] = 1.0;
+                yn[j] = 1.0;
+
+                double BCp[3] = { 0 }, dyhat[3] = { 0 };
+                ws.computeLinearizationBCp(m2_fjac, m2_pjac, m2_fpjac, m2_fhess_vec, y0, yn, yhat, p, pmask, 1, 2, BCp, dyhat);
+
+                double pp[np] = { 0.3, mu + fd_h, 1.1 };
+                double pm[np] = { 0.3, mu - fd_h, 1.1 };
+                TWIST::Pulse::ProjectionBCWorkspace wsp = ws_anchor;
+                TWIST::Pulse::ProjectionBCWorkspace wsm = ws_anchor;
+                wsp.evaluateSubspaces(m2_fjac, yhat, pp, pp[2]);
+                wsm.evaluateSubspaces(m2_fjac, yhat, pm, pm[2]);
+                double rp[3] = { 0 }, rm[3] = { 0 };
+                wsp.computeResidualBC(y0, yn, yhat, rp);
+                wsm.computeResidualBC(y0, yn, yhat, rm);
+
+                for (size_t k = 0; k < 3; k++) {
+                    const double fd = (rp[k] - rm[k]) / (2.0 * fd_h);
+                    max_deriv_err = std::max(max_deriv_err, std::abs(BCp[k] - fd));
+                }
+            }
+        }
+        fmt::println("  invariant subspace max residual                 : {:.3e}", max_inv_res);
+        fmt::println("  d(Qs, Qu)/dmu max error across crossing vs FD   : {:.3e}", max_deriv_err);
+        require(max_inv_res < 1e-13, fmt::format("Subspace invariance failed: {:.3e}", max_inv_res));
+        require(max_deriv_err < 1e-9, fmt::format("Complex-conjugate crossing smoothness failed: {:.3e}", max_deriv_err));
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 3: Closed-form sech^2 analytical homoclinic pulse
+    // -------------------------------------------------------------------------
+    void test_3_exact_sech2_pulse()
+    {
+        fmt::println("[Test 3] Exact sech^2 analytical homoclinic pulse...");
+        constexpr size_t node = 2;
+        constexpr size_t np = 2;
+        constexpr size_t ncol = 10;
+        constexpr size_t nnodes = 41;
+        const double L0 = 18.0; // L = 36
+        const double c_exact = 0.7;
+
+        auto exact_sech2 = [](double xi, double *dst) {
+            const double ch = std::cosh(0.5 * xi);
+            const double s2 = 1.0 / (ch * ch);
+            const double th = std::tanh(0.5 * xi);
+            dst[0] = s2;
+            dst[1] = -th * s2;
+        };
+
+        const double yhat_init[node] = { 0.0, 0.0 };
+        double p_fixed[np] = { 0.62, 1.0 };
+
+        TWIST::PulseCollocator col = build_pulse_collocator(
+            ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec,
+            node, nnodes, np, p_fixed, L0, yhat_init, false, 0.0, 0.0,
+            [&](double xi, double *dst) {
+                exact_sech2(xi, dst);
+                dst[0] *= 0.90;
+                dst[1] *= 0.90;
+            });
+
+        require(!col.solveWithAdaptation(2, 1e-12, 20, 150, 1e-13, std::pow(0.5, 15), 50, false), "Test 3 Fixed-L solve failed");
+
+        std::vector<double> res(col.NUnknowns() + 1, 0.0);
+        std::vector<double> yp_tmp(col.NUnknowns() + 1, 0.0);
+        col.evaluatePulseResidual(res.data(), yp_tmp.data());
+        const double rnorm = norm2(res.data(), col.NUnknowns() + 1);
+        const double c_err = std::abs(col.waveSpeed() - c_exact);
+
+        // Find pulse peak tau_peak via bisection where z_1(tau) == 0 near 0.5
+        double tau_lo = 0.45, tau_hi = 0.55;
+        for (int it = 0; it < 50; it++) {
+            const double mid = 0.5 * (tau_lo + tau_hi);
+            double val[2];
+            col.denseOutput(&mid, 1, val);
+            if (val[1] > 0.0) {
+                tau_lo = mid;
+            }
+            else {
+                tau_hi = mid;
+            }
+        }
+        const double xi_shift = (0.5 * (tau_lo + tau_hi) - 0.5) * (2.0 * L0);
+
+        const size_t ncheck = 200;
+        std::vector<double> tout(ncheck), yout(ncheck * node);
+        for (size_t i = 0; i < ncheck; i++) {
+            tout[i] = (double)i / (double)(ncheck - 1);
+        }
+        col.denseOutput(tout.data(), ncheck, yout.data());
+        double max_prof_err = 0.0;
+        for (size_t i = 0; i < ncheck; i++) {
+            const double xi = (tout[i] - 0.5) * (2.0 * L0) - xi_shift;
+            double ex[2];
+            exact_sech2(xi, ex);
+            max_prof_err = std::max(max_prof_err, std::abs(yout[i * 2 + 0] - ex[0]));
+        }
+
+        fmt::println("  Fixed-L ||F||_2 = {:.3e}, |c - 0.7| = {:.3e}, max |u - sech^2| = {:.3e} (shift={:.3e})",
+            rnorm, c_err, max_prof_err, xi_shift);
+        require(rnorm < 1e-12, fmt::format("Test 3 residual too large: {:.3e}", rnorm));
+        require(c_err < 1e-11, fmt::format("Test 3 wave speed error too large: {:.3e}", c_err));
+        require(max_prof_err < 1e-11, fmt::format("Test 3 profile error too large: {:.3e}", max_prof_err));
+
+        // Free-L solve check
+        double ex0[2], ex1[2];
+        exact_sech2(-L0, ex0);
+        exact_sech2(+L0, ex1);
+        const double eps0_ex = std::hypot(ex0[0], ex0[1]);
+        const double eps1_ex = std::hypot(ex1[0], ex1[1]);
+        double p_fl[np] = { 0.65, 1.03 };
+        TWIST::PulseCollocator col_fl = build_pulse_collocator(
+            ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec,
+            node, nnodes, np, p_fl, L0, yhat_init, true, eps0_ex, eps1_ex, exact_sech2);
+        require(!col_fl.solveWithAdaptation(1, 1e-12, 20, 150, 1e-13, std::pow(0.5, 15), 50, false), "Test 3 Free-L solve failed");
+        double d0 = 0.0, d1 = 0.0;
+        col_fl.endpointDistances(d0, d1);
+        fmt::println("  Free-L sech^2: |c - 0.7| = {:.3e}, |sps - 1| = {:.3e}, |d0 - eps0| = {:.3e}",
+            std::abs(col_fl.waveSpeed() - c_exact), std::abs(col_fl.p()[1] - 1.0), std::abs(d0 - eps0_ex));
+        require(std::abs(col_fl.waveSpeed() - c_exact) < 1e-11, "Free-L sech^2 speed error");
+        require(std::abs(col_fl.p()[1] - 1.0) < 1e-7, "Free-L sech^2 sps recovery error");
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 5: Moving-equilibrium continuation
+    // -------------------------------------------------------------------------
+    void test_5_moving_equilibrium_continuation()
+    {
+        fmt::println("[Test 5] Moving-equilibrium continuation...");
+        constexpr size_t node = 3;
+        constexpr size_t np = 3;
+        constexpr size_t ncol = 10;
+        constexpr size_t nnodes = 35;
+        const double L0 = 15.0; // L = 30
+        const double mu0 = 0.0;
+
+        auto eval_m5 = [&](double xi, double *dst) {
+            const double ch = std::cosh(0.5 * xi);
+            const double s2 = 1.0 / (ch * ch);
+            const double th = std::tanh(0.5 * xi);
+            dst[0] = m5_r(mu0) + s2;
+            dst[1] = -th * s2;
+            dst[2] = -mu0;
+        };
+
+        double yhat_init[node] = { 0.0, 0.0, 0.0 };
+        double p[np] = { 0.7, mu0, 1.0 };
+
+        TWIST::PulseCollocator col = build_pulse_collocator(
+            ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec,
+            node, nnodes, np, p, L0, yhat_init, true, 1e-4, 1e-4, eval_m5);
+
+        require(!col.solveWithAdaptation(1, 1e-11, 20, 150, 1e-12, std::pow(0.5, 15), 50, false), "Test 5 init solve failed");
+
+        TWIST::ContinuationBounds b{ 0.1, 1e-6, 0.25, -0.05, 0.65, 1e-11, 20, 150, true };
+        const std::string out_dir = "/tmp/twist_test_pulse_m5";
+        std::filesystem::create_directories(out_dir);
+        TWIST::pulse_continuation_work_loop(col, 1, b, 20, "m5", "default", "mu", "test", out_dir, true, false);
+
+        const std::string out_h5 = out_dir + "/m5-default-mu-test.h5";
+        require(std::filesystem::exists(out_h5), "Test 5 output HDF5 missing");
+        H5::H5File h5(out_h5, H5F_ACC_RDONLY);
+        const int nsol = get_number_of_solutions(h5);
+        fmt::println("  continued {} steps along moving equilibrium branch", nsol);
+        require(nsol >= 5, "Test 5 continuation took too few steps");
+
+        double max_yhat_err = 0.0;
+        double max_c_err = 0.0;
+        double max_res = 0.0;
+        for (int i = 0; i < nsol; i++) {
+            H5::Group sg = h5.openGroup(fmt::format("{}", i));
+            size_t nnodes_i = 0, pdim = 0, sdim = 0, ydim = 0, tdim = 0;
+            double *pv = nullptr, *sv = nullptr, *yv = nullptr, *tv = nullptr;
+            double dom_len = 0.0;
+            deserialize(sg, "nnodes", nnodes_i);
+            deserialize(sg, "p", pv, pdim);
+            deserialize(sg, "state_curr", sv, sdim);
+            deserialize(sg, "yhat", yv, ydim);
+            deserialize(sg, "t", tv, tdim);
+            deserialize(sg, "domain_length", dom_len);
+
+            const double mu = pv[1];
+            max_yhat_err = std::max(max_yhat_err, std::abs(yv[0] - m5_r(mu)));
+            max_yhat_err = std::max(max_yhat_err, std::abs(yv[1]));
+            max_yhat_err = std::max(max_yhat_err, std::abs(yv[2] + mu));
+            max_c_err = std::max(max_c_err, std::abs(pv[0] - (0.7 + 0.15 * mu)));
+
+            // Extract nodal values from state_curr and evaluate residual with exact serialized y_curr
+            const size_t N_y_i = (nnodes_i - 1) * (ncol + 1) * node + node;
+            std::vector<double> y_nodal(nnodes_i * node, 0.0);
+            for (size_t k = 0; k < nnodes_i; k++) {
+                memcpy(&y_nodal[k * node], &sv[k * (ncol + 1) * node], node * sizeof(double));
+            }
+            TWIST::PulseCollocator eval_col(
+                ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec,
+                node, nnodes_i, tv, y_nodal.data(), np, pv,
+                {}, dom_len / (2.0 * pv[2]), yv,
+                true, 1e-4, 1e-4);
+            memcpy(eval_col.y(), sv, N_y_i * sizeof(double));
+            memcpy(eval_col.yprev(), sv, N_y_i * sizeof(double));
+            std::vector<double> r(eval_col.NUnknowns() + 2, 0.0), ypt(eval_col.NUnknowns() + 2, 0.0);
+            eval_col.evaluatePulseResidual(r.data(), ypt.data());
+            max_res = std::max(max_res, norm2(r.data(), eval_col.NUnknowns() + 2));
+
+            free(pv);
+            free(sv);
+            free(yv);
+            free(tv);
+        }
+        fmt::println("  max |yhat - exact| = {:.3e}, max |c - c_exact(mu)| = {:.3e}, max ||F||_2 = {:.3e}",
+            max_yhat_err, max_c_err, max_res);
+        require(max_yhat_err < 1e-12, "Test 5 equilibrium tracking failed");
+        require(max_c_err < 1e-9, "Test 5 moving-equilibrium wave speed error");
+        require(max_res < 1e-11, "Test 5 residual error after HDF5 reload");
+        std::filesystem::remove_all(out_dir);
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 4: Compiled FitzHugh-Nagumo (fhn.json) solve, continuation,
+    // HDF5 round-trip, large-L periodic limit check, and Newton-step benchmark.
+    // -------------------------------------------------------------------------
+    void test_4_compiled_fhn_and_perf()
+    {
+        const std::string fhn_spec = "example_models/fhn.json";
+        const std::string fhn_h5 = ".cache/continuation_data/fhn-default-sps-latest.h5";
+        if (!std::filesystem::exists(fhn_spec) || !std::filesystem::exists(fhn_h5)) {
+            fmt::println("[Test 4] SKIPPED (run from repo root with prebuilt fhn continuation data)");
+            return;
+        }
+
+        fmt::println("[Test 4] Compiled FHN solve, Free-L continuation, HDF5 round-trip, and large-L limit...");
+        void *lib = nullptr;
+        H5::H5File h5_in(fhn_h5, H5F_ACC_RDONLY);
+        size_t np_fhn = 0;
+        {
+            H5::Group basic = h5_in.openGroup("basic_info");
+            deserialize(basic, "np", np_fhn);
+        }
+        const int n_in = get_number_of_solutions(h5_in);
+        const size_t ncol_in = extract_nstages(h5_in);
+        TWIST::Collocator periodic = load_collocator_from_h5data_and_index(h5_in, n_in - 1, ncol_in, &lib);
+        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
+        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+        require(fpjac != nullptr && fhess_vec != nullptr, "fhn.so missing fpjac/fhess_vec symbols");
+
+        const size_t node = periodic.getNode();
+        std::vector<double> yhat(node, 0.0);
+
+        // Compare against large-L periodic solution speed at index -1
+        require(!periodic.solveWithAdaptation(1, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "Periodic FHN solve failed");
+        const double c_periodic = periodic.waveSpeed();
+        const double L_periodic = periodic.spatialPeriod();
+
+        const double eps = 1e-5;
+        TWIST::PulseCollocator pulse(periodic, fpjac, fhess_vec, yhat.data(), true, eps, eps, true);
+        pulse.setLibHandle(lib);
+        periodic.clearLibHandle();
+
+        require(pulse.prepareFreeLengthTarget(eps, eps, 1e-13, std::pow(0.5, 15), 50, false), "FHN prepareFreeLengthTarget failed");
+        require(!pulse.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "FHN pulse solve failed");
+        std::vector<double> res(pulse.NUnknowns() + 2, 0.0), ypt(pulse.NUnknowns() + 2, 0.0);
+        pulse.evaluatePulseResidual(res.data(), ypt.data());
+        const double rnorm = norm2(res.data(), pulse.NUnknowns() + 2);
+        double d0 = 0.0, d1 = 0.0;
+        pulse.endpointDistances(d0, d1);
+        const double c_diff = std::abs(pulse.waveSpeed() - c_periodic);
+        fmt::println("  FHN periodic L={:.3f}, c_per={:.12f}; pulse L={:.3f}, c_pulse={:.12f}, |dc|={:.3e}",
+            L_periodic, c_periodic, pulse.spatialPeriod(), pulse.waveSpeed(), c_diff);
+        fmt::println("  FHN ||F||_2 = {:.3e}, |eps0-1e-5| = {:.3e}, |eps1-1e-5| = {:.3e}",
+            rnorm, std::abs(d0 - eps), std::abs(d1 - eps));
+        require(rnorm < 1e-12, fmt::format("FHN pulse residual too large: {:.3e}", rnorm));
+        require(std::abs(d0 - eps) < 1e-12 && std::abs(d1 - eps) < 1e-12, "FHN endpoint distance mismatch");
+        require(c_diff < 1e-9, fmt::format("FHN pulse vs large-L periodic wave speed mismatch: {:.3e}", c_diff));
+
+        // HDF5 serialize + reload round-trip
+        const std::string rt_dir = "/tmp/twist_test_fhn_pulse";
+        std::filesystem::create_directories(rt_dir);
+        pulse.serializePulse("fhn", "default", "alpha", "rt", rt_dir);
+        const std::string rt_h5 = rt_dir + "/fhn-default-alpha-rt.h5";
+        {
+            TWIST::PulseCollocator reloaded(rt_h5, 0);
+            std::vector<double> r2(reloaded.NUnknowns() + 2, 0.0), yp2(reloaded.NUnknowns() + 2, 0.0);
+            reloaded.evaluatePulseResidual(r2.data(), yp2.data());
+            const double r2n = norm2(r2.data(), reloaded.NUnknowns() + 2);
+            require(r2n < 1e-12, fmt::format("FHN reloaded pulse residual mismatch: {:.3e}", r2n));
+            require(std::abs(reloaded.waveSpeed() - pulse.waveSpeed()) < 1e-14, "HDF5 speed round-trip mismatch");
+            require(reloaded.stableDim() == pulse.stableDim() && reloaded.unstableDim() == pulse.unstableDim(),
+                "HDF5 stable/unstable dim round-trip mismatch");
+        }
+
+        // Continue FHN pulse along alpha (parnum = 1) forward toward saddle-node turning point
+        TWIST::PulseCollocator cont_pulse(pulse);
+        TWIST::ContinuationBounds cb{ 0.02, 1e-6, 0.1, 0.01, 0.4, 1e-11, 20, 200, true };
+        TWIST::pulse_continuation_work_loop(cont_pulse, 1, cb, 50, "fhn", "default", "alpha", "cont", rt_dir, true, false);
+        const std::string cont_h5 = rt_dir + "/fhn-default-alpha-cont.h5";
+        H5::H5File cf(cont_h5, H5F_ACC_RDONLY);
+        const int c_nsol = get_number_of_solutions(cf);
+        double alpha_max = -1e9;
+        double alpha_last = 0.0;
+        for (int i = 0; i < c_nsol; i++) {
+            H5::Group g = cf.openGroup(fmt::format("{}", i));
+            size_t pdim = 0;
+            double *pv = nullptr;
+            deserialize(g, "p", pv, pdim);
+            alpha_max = std::max(alpha_max, pv[1]);
+            alpha_last = pv[1];
+            free(pv);
+        }
+        fmt::println("  FHN alpha continuation: {} steps, alpha_max={:.6f}, alpha_end={:.6f} (traversed fold={})",
+            c_nsol, alpha_max, alpha_last, (alpha_max > 0.27 && alpha_last < alpha_max - 1e-3) ? "yes" : "no");
+        require(c_nsol >= 10 && alpha_max > 0.27 && alpha_last < alpha_max - 1e-3, "FHN continuation did not traverse saddle-node fold");
+        std::filesystem::remove_all(rt_dir);
+
+        // Performance check: PulseCollocator (nparam=2 solve) vs periodic Collocator (nparam=1 solve) across meshes
+        const int niters = 20;
+        const int pmask_per[2] = { 0, (int)np_fhn - 1 };
+        const int sps_idx = (int)np_fhn - 1;
+        TWIST::Pulse::ProjectionBCWorkspace ws_bench;
+        ws_bench.reserve(node, 3);
+        ws_bench.evaluateSubspaces(pulse.fjac(), pulse.equilibrium(), pulse.p(), pulse.p()[sps_idx]);
+        ws_bench.commitReferenceBases();
+        double bcp_tmp[3 * 3], dyh_tmp[3 * 3];
+
+        TWIST::Collocator cur_per(periodic);
+        TWIST::PulseCollocator cur_pulse(pulse);
+        for (int level = 0; level < 4; level++) {
+            const size_t n_grid = cur_pulse.getNNodes();
+            const size_t N_u = cur_pulse.NUnknowns();
+            std::vector<double> rhs_p(N_u + 2, 1.0), sol_p(N_u + 2, 0.0);
+            cur_pulse.updatePulseJacobianColmat();
+            cur_pulse.pulseJacobianSolve(rhs_p.data(), sol_p.data());
+
+            const size_t N_per = cur_per.NUnknowns() + 1;
+            std::vector<double> rhs_per(N_per, 1.0), sol_per(N_per, 0.0);
+            DEV::Matrix per_mat;
+            std::vector<double> work_per(N_per * 8, 0.0);
+            cur_per.generateJacobianColmat(&per_mat, cur_per.y(), cur_per.yprev(), cur_per.yp(), cur_per.p(), work_per.data(), nullptr);
+            per_mat.solve(rhs_per.data(), sol_per.data());
+
+            auto tp0 = std::chrono::steady_clock::now();
+            for (int it = 0; it < niters; it++) {
+                cur_per.generateJacobianColmat(&per_mat, cur_per.y(), cur_per.yprev(), cur_per.yp(), cur_per.p(), work_per.data(), nullptr);
+                per_mat.solve(rhs_per.data(), sol_per.data());
+            }
+            auto tp1 = std::chrono::steady_clock::now();
+            const double per_ms = std::chrono::duration<double, std::milli>(tp1 - tp0).count() / niters;
+
+            auto t0 = std::chrono::steady_clock::now();
+            for (int it = 0; it < niters; it++) {
+                cur_pulse.updatePulseJacobianColmat();
+                cur_pulse.pulseJacobianSolve(rhs_p.data(), sol_p.data());
+            }
+            auto t1 = std::chrono::steady_clock::now();
+            const double pulse_ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / niters;
+
+            auto tb0 = std::chrono::steady_clock::now();
+            for (int it = 0; it < niters; it++) {
+                ws_bench.evaluateSubspaces(cur_pulse.fjac(), cur_pulse.equilibrium(), cur_pulse.p(), cur_pulse.p()[sps_idx]);
+                ws_bench.computeLinearizationBCp(
+                    cur_pulse.fjac(), cur_pulse.pjac(), fpjac, fhess_vec,
+                    cur_pulse.y(), &cur_pulse.y()[N_u - node], cur_pulse.equilibrium(), cur_pulse.p(), pmask_per, 2, sps_idx, bcp_tmp, dyh_tmp);
+            }
+            auto tb1 = std::chrono::steady_clock::now();
+            const double bc_ms = std::chrono::duration<double, std::milli>(tb1 - tb0).count() / niters;
+
+            fmt::println("  Perf (FHN nnodes={:3d}, node={}): periodic={:.3f} ms, pulse={:.3f} ms, proj-BC+Sylvester={:.3f} ms ({:.2f}%)",
+                n_grid, node, per_ms, pulse_ms, bc_ms, 100.0 * bc_ms / pulse_ms);
+
+            if (level < 3) {
+                TWIST::Collocator next_per = cur_per.doubleMesh();
+                cur_per = next_per;
+                TWIST::Collocator tmp_p = cur_pulse.doubleMesh();
+                TWIST::PulseCollocator next_pulse(tmp_p, fpjac, fhess_vec, cur_pulse.equilibrium(), true, eps, eps, false);
+                next_pulse.clearLibHandle();
+                cur_pulse = next_pulse;
+            }
+        }
+    }
+} // namespace
+
+int main()
+{
+    test_1_analytical_jacobian_vs_fd();
+    test_2_complex_conjugate_crossing();
+    test_3_exact_sech2_pulse();
+    test_5_moving_equilibrium_continuation();
+    test_4_compiled_fhn_and_perf();
+    fmt::println("ALL PULSE TESTS PASSED");
+    return 0;
+}

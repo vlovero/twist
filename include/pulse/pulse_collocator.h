@@ -34,7 +34,7 @@ namespace TWIST
         bool hasIntegralPhaseCondition() const override;
         bool isPeriodicDomain() const override;
         bool useTreeMat() const override;
-        void onParametersUpdated(const RP(T) p) override;
+        bool onParametersUpdated(const RP(T) p) override;
         void onStepAccepted() override;
         void onGridAdapted(size_t nnodes_new) override;
         void evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const override;
@@ -89,6 +89,7 @@ namespace TWIST
         fpjac_t fpjac() const;
         fhess_vec_t fhessVec() const;
         void setContinuationParameter(int parnum);
+        bool prepareFreeLengthTarget(T eps0_target, T eps1_target, T tol = 1e-12, T min_damp = 3.0517578125e-05, int max_iter = 50, bool verbose = false);
 
         // Expose protected helpers for verification and diagnostics
         void evaluatePulseResidual(RP(T) residual, RP(T) yp) const;

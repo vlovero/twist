@@ -388,18 +388,27 @@ namespace TWIST::Pulse
         return norm_f <= 1e-10;
     }
 
-    void ProjectionBCWorkspace::evaluateSubspaces(func_t fjac, const double *yhat, const double *p, const double sps)
+    bool ProjectionBCWorkspace::tryEvaluateSubspaces(func_t fjac, const double *yhat, const double *p, const double sps, std::string *err_msg)
     {
         const int m = (int)m_node;
         const size_t m2 = m_node * m_node;
-        if (sps <= 0.0) {
-            throw std::runtime_error("[ProjectionBC] sps must be strictly positive");
+        auto fail = [&](const std::string &msg) -> bool {
+            if (err_msg != nullptr) {
+                *err_msg = msg;
+            }
+            return false;
+        };
+        if (sps <= 0.0 || !std::isfinite(sps)) {
+            return fail("[ProjectionBC] sps must be strictly positive");
         }
         const double inv_sps = 1.0 / sps;
 
         // fjac writes row-major A; in memory, row-major A is column-major B = A^T
         fjac(yhat, p, m_A_col);
         for (size_t idx = 0; idx < m2; idx++) {
+            if (!std::isfinite(m_A_col[idx])) {
+                return fail("[ProjectionBC] non-finite Jacobian at equilibrium");
+            }
             m_A_col[idx] *= inv_sps;
         }
         memcpy(m_S, m_A_col, m2 * sizeof(double));
@@ -408,27 +417,27 @@ namespace TWIST::Pulse
         int info = 0;
         dgees("V", "S", select_negative_real, m, m_S, m, &sdim, m_wr, m_wi, m_U, m, m_lapack_work, m_lwork, m_bwork, &info);
         if (info != 0) {
-            throw std::runtime_error(fmt::format("[ProjectionBC] dgees failed with info={}", info));
+            return fail(fmt::format("[ProjectionBC] dgees failed with info={}", info));
         }
 
         const int ns = sdim;
         const int nu = m - ns;
         if ((ns <= 0) || (nu <= 0)) {
-            throw std::runtime_error(fmt::format("[ProjectionBC] equilibrium is not a saddle (ns={}, nu={}, node={})", ns, nu, m));
+            return fail(fmt::format("[ProjectionBC] equilibrium is not a saddle (ns={}, nu={}, node={})", ns, nu, m));
         }
 
         double min_abs_re = std::abs(m_wr[0]);
         for (int i = 0; i < m; i++) {
             min_abs_re = std::min(min_abs_re, std::abs(m_wr[i]));
             if ((i < ns) && (m_wr[i] >= 0.0)) {
-                throw std::runtime_error(fmt::format("[ProjectionBC] unstable eigenvalue {:.3e} inside stable block", m_wr[i]));
+                return fail(fmt::format("[ProjectionBC] unstable eigenvalue {:.3e} inside stable block", m_wr[i]));
             }
             if ((i >= ns) && (m_wr[i] <= 0.0)) {
-                throw std::runtime_error(fmt::format("[ProjectionBC] stable eigenvalue {:.3e} inside unstable block", m_wr[i]));
+                return fail(fmt::format("[ProjectionBC] stable eigenvalue {:.3e} inside unstable block", m_wr[i]));
             }
         }
         if (min_abs_re <= 1e-10) {
-            throw std::runtime_error(fmt::format("[ProjectionBC] non-hyperbolic equilibrium (min |Re(lambda)| = {:.3e})", min_abs_re));
+            return fail(fmt::format("[ProjectionBC] non-hyperbolic equilibrium (min |Re(lambda)| = {:.3e})", min_abs_re));
         }
 
         // Reorder unstable block (indices ns .. m-1) to front of (S_u, U_u)
@@ -441,7 +450,7 @@ namespace TWIST::Pulse
         double s_dummy = 0.0, sep_dummy = 0.0;
         dtrsen("N", "V", m_select, m, m_S_u, m, m_U_u, m, m_wr_u, m_wi_u, &m_u, &s_dummy, &sep_dummy, m_lapack_work, m_lwork, m_iwork, m_liwork, &info);
         if ((info != 0) || (m_u != nu)) {
-            throw std::runtime_error(fmt::format("[ProjectionBC] dtrsen failed (info={}, m_u={}, expected nu={})", info, m_u, nu));
+            return fail(fmt::format("[ProjectionBC] dtrsen failed (info={}, m_u={}, expected nu={})", info, m_u, nu));
         }
 
         m_ns = (size_t)ns;
@@ -457,6 +466,15 @@ namespace TWIST::Pulse
 
         compute_procrustes_alignment(m, ns, m_U, m_Qs_ref, m_Qs, m_Rs, m_W2Ts, m_sigmas, m_M_svd, m_W1_svd, m_lapack_work, m_lwork, m_iwork);
         compute_procrustes_alignment(m, nu, m_U_u, m_Qu_ref, m_Qu, m_Ru, m_W2Tu, m_sigmau, m_M_svd, m_W1_svd, m_lapack_work, m_lwork, m_iwork);
+        return true;
+    }
+
+    void ProjectionBCWorkspace::evaluateSubspaces(func_t fjac, const double *yhat, const double *p, const double sps)
+    {
+        std::string err_msg;
+        if (!tryEvaluateSubspaces(fjac, yhat, p, sps, &err_msg)) {
+            throw std::runtime_error(err_msg);
+        }
     }
 
     void ProjectionBCWorkspace::computeResidualBC(const RP(double) y0, const RP(double) yn, const RP(double) yhat, RP(double) out) const

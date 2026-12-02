@@ -243,6 +243,7 @@ namespace TWIST
             m_pmask[1] = -1;
             m_pmask[2] = -1;
         }
+        m_nparam = solveNParam();
 
         m_proj_ws.resetReference();
         m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
@@ -315,6 +316,7 @@ namespace TWIST
             m_pmask[1] = (prev_alpha > 0) ? prev_alpha : -1;
             m_pmask[2] = -1;
         }
+        m_nparam = solveNParam();
 
         m_proj_ws.resetReference();
         m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
@@ -517,12 +519,15 @@ namespace TWIST
         return true;
     }
 
-    void PulseCollocator::onParametersUpdated(const RP(T) p)
+    bool PulseCollocator::onParametersUpdated(const RP(T) p)
     {
-        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, p, m_yhat)) {
-            throw std::runtime_error("[PulseCollocator] equilibrium solver failed during parameter update");
+        if (p[m_sps_idx] <= 0.0 || !std::isfinite(p[m_sps_idx])) {
+            return false;
         }
-        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
+        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, p, m_yhat)) {
+            return false;
+        }
+        return m_proj_ws.tryEvaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
     }
 
     void PulseCollocator::onStepAccepted()
@@ -754,6 +759,187 @@ namespace TWIST
             setFreeLength(false);
         }
         m_pmask[contNParam() - 1] = parnum;
+    }
+
+    bool PulseCollocator::prepareFreeLengthTarget(const T eps0_target, const T eps1_target, const T tol, const T min_damp, const int max_iter, const bool verbose)
+    {
+        if ((eps0_target <= 0.0) || (eps1_target <= 0.0)) {
+            return true;
+        }
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+        const double rel_diff = std::max(std::abs(d0 - eps0_target) / eps0_target, std::abs(d1 - eps1_target) / eps1_target);
+        if (rel_diff <= 0.25 && m_free_length) {
+            setEndpointDistances(eps0_target, eps1_target);
+            return true;
+        }
+
+        const bool was_free = m_free_length;
+        const int saved_alpha = m_pmask[contNParam() - 1];
+        ContinuationBounds bounds{};
+
+        // Refine in Fixed-L first so tails match the stable/unstable eigenspaces cleanly
+        if (was_free) {
+            setFreeLength(false);
+        }
+        if (solveTWave(1, bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
+            if (was_free) {
+                setFreeLength(true);
+                if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
+                    m_pmask[2] = saved_alpha;
+                }
+            }
+            return false;
+        }
+
+        endpointDistances(d0, d1);
+        if ((d0 <= eps0_target) && (d1 <= eps1_target)) {
+            // Sample dense profile to locate crossings ||y(tau) - yhat|| == eps0_target, eps1_target
+            constexpr size_t M = 2001;
+            std::vector<double> ts(M), ys(M * m_node);
+            for (size_t k = 0; k < M; k++) {
+                ts[k] = (double)k / (double)(M - 1);
+            }
+            denseOutput(ts.data(), M, ys.data());
+
+            auto dist_at_tau = [&](double tau, std::vector<double> &tmp) -> double {
+                denseOutput(&tau, 1, tmp.data());
+                double sq = 0.0;
+                for (size_t j = 0; j < m_node; j++) {
+                    const double e = tmp[j] - m_yhat[j];
+                    sq += e * e;
+                }
+                return std::sqrt(sq);
+            };
+
+            size_t ipk = 0;
+            double peak_d = -1.0;
+            for (size_t k = 0; k < M; k++) {
+                double sq = 0.0;
+                for (size_t j = 0; j < m_node; j++) {
+                    const double e = ys[k * m_node + j] - m_yhat[j];
+                    sq += e * e;
+                }
+                const double dk = std::sqrt(sq);
+                if (dk > peak_d) {
+                    peak_d = dk;
+                    ipk = k;
+                }
+            }
+
+            if ((peak_d > eps0_target) && (peak_d > eps1_target) && (ipk > 0) && (ipk + 1 < M)) {
+                std::vector<double> tmp(m_node);
+                double tau0 = 0.0, tau1 = 1.0;
+
+                if (d0 < eps0_target) {
+                    size_t k_lo = 0;
+                    for (size_t k = 0; k < ipk; k++) {
+                        double sq = 0.0;
+                        for (size_t j = 0; j < m_node; j++) {
+                            const double e = ys[k * m_node + j] - m_yhat[j];
+                            sq += e * e;
+                        }
+                        if (std::sqrt(sq) <= eps0_target) {
+                            k_lo = k;
+                        }
+                        else {
+                            break;
+                        }
+                    }
+                    double a = ts[k_lo], b = ts[std::min(k_lo + 1, ipk)];
+                    for (int it = 0; it < 50; it++) {
+                        const double mid = 0.5 * (a + b);
+                        if (dist_at_tau(mid, tmp) <= eps0_target) {
+                            a = mid;
+                        }
+                        else {
+                            b = mid;
+                        }
+                    }
+                    tau0 = 0.5 * (a + b);
+                }
+
+                if (d1 < eps1_target) {
+                    size_t k_hi = M - 1;
+                    for (size_t k = M - 1; k > ipk; k--) {
+                        double sq = 0.0;
+                        for (size_t j = 0; j < m_node; j++) {
+                            const double e = ys[k * m_node + j] - m_yhat[j];
+                            sq += e * e;
+                        }
+                        if (std::sqrt(sq) <= eps1_target) {
+                            k_hi = k;
+                        }
+                        else {
+                            break;
+                        }
+                    }
+                    double a = ts[std::max(ipk, k_hi - 1)], b = ts[k_hi];
+                    for (int it = 0; it < 50; it++) {
+                        const double mid = 0.5 * (a + b);
+                        if (dist_at_tau(mid, tmp) <= eps1_target) {
+                            b = mid;
+                        }
+                        else {
+                            a = mid;
+                        }
+                    }
+                    tau1 = 0.5 * (a + b);
+                }
+
+                if (tau1 > tau0 + 1e-6) {
+                    const std::vector<double> tc = plottablePoints();
+                    const size_t N_y = tc.size();
+                    std::vector<double> tc_map(N_y);
+                    for (size_t k = 0; k < N_y; k++) {
+                        tc_map[k] = tau0 + (tau1 - tau0) * tc[k];
+                    }
+                    std::vector<double> y_trimmed(N_y * m_node);
+                    denseOutput(tc_map.data(), N_y, y_trimmed.data());
+
+                    memcpy(m_state_curr, y_trimmed.data(), N_y * m_node * sizeof(T));
+                    memcpy(m_state_prev, y_trimmed.data(), N_y * m_node * sizeof(T));
+                    m_p[m_sps_idx] *= (tau1 - tau0);
+                    for (size_t k = 0; k < N_y; k++) {
+                        m_func(&m_state_curr[k * m_node], m_p, &m_ypold[k * m_node]);
+                    }
+                    setEndpointDistances(eps0_target, eps1_target);
+                    setFreeLength(true);
+                    if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
+                        m_pmask[2] = saved_alpha;
+                    }
+                    m_proj_ws.resetReference();
+                    onParametersUpdated(m_p);
+                    onStepAccepted();
+                    return !solveTWave(2, bounds, tol, min_damp, max_iter, verbose);
+                }
+            }
+        }
+
+        // Fallback: geometric homotopy in (eps0, eps1) when expanding domain length or if crossing not found
+        setFreeLength(true);
+        if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
+            m_pmask[2] = saved_alpha;
+        }
+        double c0 = d0, c1 = d1;
+        setEndpointDistances(c0, c1);
+        for (int step = 0; step < 30; step++) {
+            const double r0 = eps0_target / c0;
+            const double r1 = eps1_target / c1;
+            const double next0 = (std::abs(r0 - 1.0) <= 0.5) ? eps0_target : c0 * std::clamp(r0, 0.5, 2.0);
+            const double next1 = (std::abs(r1 - 1.0) <= 0.5) ? eps1_target : c1 * std::clamp(r1, 0.5, 2.0);
+            setEndpointDistances(next0, next1);
+            if (solveTWave(2, bounds, tol, min_damp, max_iter, false)) {
+                return false;
+            }
+            onStepAccepted();
+            c0 = next0;
+            c1 = next1;
+            if ((std::abs(c0 - eps0_target) <= 1e-15 * eps0_target) && (std::abs(c1 - eps1_target) <= 1e-15 * eps1_target)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void PulseCollocator::evaluatePulseResidual(RP(T) residual, RP(T) yp) const
