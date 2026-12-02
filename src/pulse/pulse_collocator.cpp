@@ -1,0 +1,979 @@
+#include "pulse/pulse_collocator.h"
+
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+
+#include "cli/colors.h"
+#include "continuation.h"
+#include "fmt/core.h"
+#include "libloader.h"
+#include "serialize.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+#include <stdexcept>
+
+namespace TWIST
+{
+    namespace
+    {
+        volatile sig_atomic_t pulse_sigint_received = 0;
+
+        void pulse_sigint_handler(int)
+        {
+            pulse_sigint_received = 1;
+        }
+    } // namespace
+
+    int PulseCollocator::resolveSpsIndex() const
+    {
+#ifdef TEST_WAVE_NUMBER_PARAM
+        return (int)m_np - 2;
+#else
+        return (int)m_np - 1;
+#endif
+    }
+
+    void PulseCollocator::initWorkspaceAndBuffers()
+    {
+        m_proj_ws.reserve(m_node, pulse_max_nparam);
+        if (m_yhat == nullptr) {
+            m_yhat = (T *)calloc(m_node, sizeof(T));
+        }
+        if (m_bc_buf == nullptr) {
+            // Holds BCp (m_node * pulse_max_nparam) + dyhat (m_node * pulse_max_nparam)
+            m_bc_buf = (T *)calloc(2 * m_node * pulse_max_nparam, sizeof(T));
+        }
+        const size_t N_max = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, pulse_max_nparam);
+        const size_t needed_V = (size_t)pulse_max_nparam * N_max;
+        if (m_V_pulse_cap < needed_V) {
+            m_V_pulse = (T *)realloc(m_V_pulse, needed_V * sizeof(T));
+            m_V_pulse_cap = needed_V;
+        }
+    }
+
+    void PulseCollocator::ensureStateCapacity(const size_t nparam_cap)
+    {
+        const size_t N_cap = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, nparam_cap);
+        const size_t N_base = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
+        auto grow_buf = [&](T *&buf) {
+            T *tmp = (T *)calloc(N_cap, sizeof(T));
+            if (buf != nullptr) {
+                memcpy(tmp, buf, std::min(N_base, N_cap) * sizeof(T));
+                free(buf);
+            }
+            buf = tmp;
+        };
+        grow_buf(m_state_curr);
+        grow_buf(m_state_prev);
+        grow_buf(m_state_next);
+        grow_buf(m_nullspacev);
+        grow_buf(m_ypold);
+
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, nparam_cap);
+        m_work = (T *)realloc(m_work, lwork * sizeof(T));
+    }
+
+    void PulseCollocator::centerPeriodicTail()
+    {
+        if (m_nnodes < 3) {
+            return;
+        }
+        const size_t n = m_nnodes - 1;
+        const size_t s = c_nstages;
+        const size_t m = m_node;
+        const size_t blk = (s + 1) * m;
+
+        size_t best_k = 0;
+        double best_dist2 = std::numeric_limits<double>::infinity();
+        for (size_t k = 0; k < n; k++) {
+            const double *yk = &m_state_curr[k * blk];
+            double d2 = 0.0;
+            for (size_t j = 0; j < m; j++) {
+                const double diff_j = yk[j] - m_yhat[j];
+                d2 += diff_j * diff_j;
+            }
+            if (d2 < best_dist2) {
+                best_dist2 = d2;
+                best_k = k;
+            }
+        }
+        if (best_k == 0) {
+            return;
+        }
+
+        const size_t N_y = n * blk + m;
+        T *t_rot = (T *)malloc(m_nnodes * sizeof(T));
+        T *h_rot = (T *)malloc(n * sizeof(T));
+        T *curr_rot = (T *)malloc(N_y * sizeof(T));
+        T *prev_rot = (T *)malloc(N_y * sizeof(T));
+        T *yp_rot = (T *)malloc(N_y * sizeof(T));
+
+        for (size_t j = 0; j < n; j++) {
+            const size_t old_k = (best_k + j) % n;
+            h_rot[j] = m_h[old_k];
+            memcpy(&curr_rot[j * blk], &m_state_curr[old_k * blk], blk * sizeof(T));
+            memcpy(&prev_rot[j * blk], &m_state_prev[old_k * blk], blk * sizeof(T));
+            memcpy(&yp_rot[j * blk], &m_ypold[old_k * blk], blk * sizeof(T));
+        }
+        memcpy(&curr_rot[n * blk], &curr_rot[0], m * sizeof(T));
+        memcpy(&prev_rot[n * blk], &prev_rot[0], m * sizeof(T));
+        memcpy(&yp_rot[n * blk], &yp_rot[0], m * sizeof(T));
+
+        t_rot[0] = 0.0;
+        for (size_t j = 0; j < n; j++) {
+            t_rot[j + 1] = t_rot[j] + h_rot[j];
+        }
+        t_rot[n] = 1.0;
+
+        memcpy(m_t, t_rot, m_nnodes * sizeof(T));
+        memcpy(m_h, h_rot, n * sizeof(T));
+        memcpy(m_state_curr, curr_rot, N_y * sizeof(T));
+        memcpy(m_state_prev, prev_rot, N_y * sizeof(T));
+        memcpy(m_ypold, yp_rot, N_y * sizeof(T));
+
+        free(t_rot);
+        free(h_rot);
+        free(curr_rot);
+        free(prev_rot);
+        free(yp_rot);
+    }
+
+    PulseCollocator::PulseCollocator(const PulseCollocator &other) : Collocator(other)
+    {
+        m_fpjac = other.m_fpjac;
+        m_fhess_vec = other.m_fhess_vec;
+        m_free_length = other.m_free_length;
+        m_sps_idx = other.m_sps_idx;
+        m_eps0 = other.m_eps0;
+        m_eps1 = other.m_eps1;
+        m_proj_ws = other.m_proj_ws;
+        if (m_node > 0) {
+            initWorkspaceAndBuffers();
+            if (other.m_yhat != nullptr) {
+                memcpy(m_yhat, other.m_yhat, m_node * sizeof(T));
+            }
+        }
+    }
+
+    PulseCollocator &PulseCollocator::operator=(const PulseCollocator &other)
+    {
+        if (this == &other) {
+            return *this;
+        }
+        Collocator::operator=(other);
+        m_fpjac = other.m_fpjac;
+        m_fhess_vec = other.m_fhess_vec;
+        m_free_length = other.m_free_length;
+        m_sps_idx = other.m_sps_idx;
+        m_eps0 = other.m_eps0;
+        m_eps1 = other.m_eps1;
+        m_proj_ws = other.m_proj_ws;
+        if (m_node > 0) {
+            initWorkspaceAndBuffers();
+            if (other.m_yhat != nullptr) {
+                memcpy(m_yhat, other.m_yhat, m_node * sizeof(T));
+            }
+        }
+        return *this;
+    }
+
+    PulseCollocator::PulseCollocator(
+        const size_t ncol,
+        func_t func,
+        func_t fjac,
+        pjac_t pjac,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        size_t node,
+        size_t nnodes,
+        const T *t,
+        const T *y0,
+        size_t np,
+        const T *p,
+        const std::vector<std::pair<int, T>> &diffusion,
+        const T spatial_period,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1)
+        : Collocator(ncol, func, fjac, pjac, node, nnodes, t, y0, np, p, diffusion, spatial_period),
+          m_fpjac(fpjac),
+          m_fhess_vec(fhess_vec),
+          m_free_length(free_length),
+          m_eps0(eps0),
+          m_eps1(eps1)
+    {
+        if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
+            throw std::runtime_error("[PulseCollocator] fpjac and fhess_vec must be non-null");
+        }
+        m_sps_idx = resolveSpsIndex();
+        initWorkspaceAndBuffers();
+
+        if (yhat_init != nullptr) {
+            memcpy(m_yhat, yhat_init, m_node * sizeof(T));
+        }
+        else {
+            memcpy(m_yhat, m_state_curr, m_node * sizeof(T));
+        }
+
+        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
+            throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat");
+        }
+
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+        if (m_eps0 <= 0.0) {
+            m_eps0 = d0;
+        }
+        if (m_eps1 <= 0.0) {
+            m_eps1 = d1;
+        }
+
+        m_pmask[0] = 0;
+        if (m_free_length) {
+            m_pmask[1] = m_sps_idx;
+            m_pmask[2] = -1;
+        }
+        else {
+            m_pmask[1] = -1;
+            m_pmask[2] = -1;
+        }
+
+        m_proj_ws.resetReference();
+        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+        m_proj_ws.commitReferenceBases();
+    }
+
+    PulseCollocator::PulseCollocator(
+        const Collocator &periodic,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1,
+        const bool center_tail)
+        : Collocator(periodic),
+          m_fpjac(fpjac),
+          m_fhess_vec(fhess_vec),
+          m_free_length(free_length),
+          m_eps0(eps0),
+          m_eps1(eps1)
+    {
+        if ((m_fpjac == nullptr || m_fhess_vec == nullptr) && (periodic.getLibHandle() != nullptr)) {
+            void *lib = periodic.getLibHandle();
+            if (m_fpjac == nullptr) {
+                m_fpjac = (fpjac_t)dlsym(lib, "fpjac");
+            }
+            if (m_fhess_vec == nullptr) {
+                m_fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+            }
+        }
+        if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
+            throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
+        }
+
+        m_sps_idx = resolveSpsIndex();
+        ensureStateCapacity(pulse_max_nparam);
+        initWorkspaceAndBuffers();
+
+        if (yhat_init != nullptr) {
+            memcpy(m_yhat, yhat_init, m_node * sizeof(T));
+        }
+        else {
+            memcpy(m_yhat, m_state_curr, m_node * sizeof(T));
+        }
+        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
+            throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat");
+        }
+
+        if (center_tail) {
+            centerPeriodicTail();
+        }
+
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+        if (m_eps0 <= 0.0) {
+            m_eps0 = d0;
+        }
+        if (m_eps1 <= 0.0) {
+            m_eps1 = d1;
+        }
+
+        const int prev_alpha = periodic.pmask()[1];
+        m_pmask[0] = 0;
+        if (m_free_length) {
+            m_pmask[1] = m_sps_idx;
+            m_pmask[2] = ((prev_alpha > 0) && (prev_alpha != m_sps_idx)) ? prev_alpha : -1;
+        }
+        else {
+            m_pmask[1] = (prev_alpha > 0) ? prev_alpha : -1;
+            m_pmask[2] = -1;
+        }
+
+        m_proj_ws.resetReference();
+        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+        m_proj_ws.commitReferenceBases();
+    }
+
+    void PulseCollocator::loadPulseFile(const H5::H5File &file, const int solution_index)
+    {
+        char *model_name = nullptr;
+        int *diffusion_indices = nullptr;
+        double *diffusion_coeffs = nullptr;
+        int ndiff = 0;
+        int free_len_flag = 1;
+
+        if (!file.exists("basic_info")) {
+            throw std::runtime_error(fmt::format("basic_info is not present in {}", file.getFileName()));
+        }
+        {
+            H5::Group group = file.openGroup("basic_info");
+            ::deserialize(group, "node", m_node);
+            ::deserialize(group, "np", m_np);
+            ::deserialize(group, "nparam", m_nparam);
+            ::deserialize(group, "spatial_period", m_spatial_period);
+            ::deserialize(group, "name", model_name);
+            ::deserialize(group, "diffusion_indices", diffusion_indices);
+            ::deserialize(group, "diffusion_coeffs", diffusion_coeffs);
+            ::deserialize(group, "ndiff", ndiff);
+            if (group.nameExists("free_length")) {
+                ::deserialize(group, "free_length", free_len_flag);
+            }
+            m_free_length = (free_len_flag != 0);
+            if (group.nameExists("eps0_target")) {
+                ::deserialize(group, "eps0_target", m_eps0);
+            }
+            if (group.nameExists("eps1_target")) {
+                ::deserialize(group, "eps1_target", m_eps1);
+            }
+            if (group.nameExists("sps_idx")) {
+                ::deserialize(group, "sps_idx", m_sps_idx);
+            }
+            else {
+                m_sps_idx = resolveSpsIndex();
+            }
+            if (group.nameExists("pulse_pmask")) {
+                ::deserialize(group, "pulse_pmask", m_pmask);
+            }
+            else {
+                int tmp_pmask[2] = { 0, -1 };
+                ::deserialize(group, "pmask", tmp_pmask);
+                m_pmask[0] = tmp_pmask[0];
+                if (m_free_length) {
+                    m_pmask[1] = m_sps_idx;
+                    m_pmask[2] = tmp_pmask[1];
+                }
+                else {
+                    m_pmask[1] = tmp_pmask[1];
+                    m_pmask[2] = -1;
+                }
+            }
+
+            std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
+            if (!std::filesystem::exists(lib_path)) {
+                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Run `twist build <path to model spec>`", model_name));
+            }
+            m_handle = dlopen(lib_path.c_str(), RTLD_LAZY);
+            m_diffusion.clear();
+            for (int i = 0; i < ndiff; i++) {
+                m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
+            }
+            m_func = (func_t)dlsym(m_handle, "func");
+            m_fjac = (func_t)dlsym(m_handle, "fjac");
+            m_pjac = (pjac_t)dlsym(m_handle, "pjac");
+            m_fpjac = (fpjac_t)dlsym(m_handle, "fpjac");
+            m_fhess_vec = (fhess_vec_t)dlsym(m_handle, "fhess_vec");
+            free(model_name);
+            free(diffusion_indices);
+            free(diffusion_coeffs);
+
+            if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
+                throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
+            }
+        }
+        {
+            H5::Group group = file.openGroup(fmt::format("{}", solution_index));
+            ::deserialize(group, "nnodes", m_nnodes);
+            ::deserialize(group, "p", m_p);
+            ::deserialize(group, "state_curr", m_state_curr);
+            ::deserialize(group, "state_prev", m_state_prev);
+            ::deserialize(group, "state_next", m_state_next);
+            ::deserialize(group, "nullspacev", m_nullspacev);
+            ::deserialize(group, "ypold", m_ypold);
+            ::deserialize(group, "t", m_t);
+            ::deserialize(group, "h", m_h);
+            if (group.nameExists("yhat")) {
+                ::deserialize(group, "yhat", m_yhat);
+            }
+        }
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, pulse_max_nparam);
+        m_work = (T *)malloc(lwork * sizeof(T));
+        ensureStateCapacity(pulse_max_nparam);
+        initWorkspaceAndBuffers();
+
+        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
+            throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat after HDF5 load");
+        }
+        m_proj_ws.resetReference();
+        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+        m_proj_ws.commitReferenceBases();
+    }
+
+    PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index)
+        : Collocator()
+    {
+        const size_t nstages = extract_nstages(h5data_path);
+        *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
+        c_A = std::get<1>(GL_methods[c_nstages]);
+        c_b = std::get<2>(GL_methods[c_nstages]);
+        c_c = std::get<3>(GL_methods[c_nstages]);
+        c_P = std::get<4>(GL_methods[c_nstages]);
+        c_chat = std::get<5>(GL_methods[c_nstages]);
+        H5::H5File file(h5data_path, H5F_ACC_RDONLY);
+        loadPulseFile(file, solution_index);
+    }
+
+    PulseCollocator::PulseCollocator(const H5::H5File &file, const int solution_index)
+        : Collocator()
+    {
+        const size_t nstages = extract_nstages(file);
+        *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
+        c_A = std::get<1>(GL_methods[c_nstages]);
+        c_b = std::get<2>(GL_methods[c_nstages]);
+        c_c = std::get<3>(GL_methods[c_nstages]);
+        c_P = std::get<4>(GL_methods[c_nstages]);
+        c_chat = std::get<5>(GL_methods[c_nstages]);
+        loadPulseFile(file, solution_index);
+    }
+
+    PulseCollocator::~PulseCollocator()
+    {
+        if (m_yhat != nullptr) {
+            free(m_yhat);
+            m_yhat = nullptr;
+        }
+        if (m_V_pulse != nullptr) {
+            free(m_V_pulse);
+            m_V_pulse = nullptr;
+            m_V_pulse_cap = 0;
+        }
+        if (m_bc_buf != nullptr) {
+            free(m_bc_buf);
+            m_bc_buf = nullptr;
+        }
+    }
+
+    void PulseCollocator::copyPulseDataIntoSelf(const PulseCollocator &other)
+    {
+        copyCollocatorDataIntoSelf(other);
+        m_fpjac = other.m_fpjac;
+        m_fhess_vec = other.m_fhess_vec;
+        m_free_length = other.m_free_length;
+        m_sps_idx = other.m_sps_idx;
+        m_eps0 = other.m_eps0;
+        m_eps1 = other.m_eps1;
+        m_proj_ws = other.m_proj_ws;
+        if (m_node > 0) {
+            initWorkspaceAndBuffers();
+            if (other.m_yhat != nullptr) {
+                memcpy(m_yhat, other.m_yhat, m_node * sizeof(T));
+            }
+        }
+    }
+
+    size_t PulseCollocator::maxNParam() const
+    {
+        return m_free_length ? pulse_max_nparam : max_nparam;
+    }
+
+    int PulseCollocator::solveNParam() const
+    {
+        return m_free_length ? 2 : 1;
+    }
+
+    int PulseCollocator::contNParam() const
+    {
+        return m_free_length ? 3 : 2;
+    }
+
+    bool PulseCollocator::hasIntegralPhaseCondition() const
+    {
+        return !m_free_length;
+    }
+
+    bool PulseCollocator::isPeriodicDomain() const
+    {
+        return false;
+    }
+
+    bool PulseCollocator::useTreeMat() const
+    {
+        return true;
+    }
+
+    void PulseCollocator::onParametersUpdated(const RP(T) p)
+    {
+        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, p, m_yhat)) {
+            throw std::runtime_error("[PulseCollocator] equilibrium solver failed during parameter update");
+        }
+        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
+    }
+
+    void PulseCollocator::onStepAccepted()
+    {
+        m_proj_ws.commitReferenceBases();
+    }
+
+    void PulseCollocator::onGridAdapted(const size_t)
+    {
+        initWorkspaceAndBuffers();
+    }
+
+    void PulseCollocator::evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const
+    {
+        if (m_proj_ws.m_ns == 0) {
+            m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
+        }
+
+        const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0);
+        const T *y0 = Y;
+        const T *yn = &Y[N_y - m_node];
+
+        m_proj_ws.computeResidualBC(y0, yn, m_yhat, out);
+
+        if (m_nparam == 0) {
+            return;
+        }
+
+        if (m_free_length) {
+            double d0_sq = 0.0;
+            double d1_sq = 0.0;
+            for (size_t i = 0; i < m_node; i++) {
+                const double e0 = y0[i] - m_yhat[i];
+                const double e1 = yn[i] - m_yhat[i];
+                d0_sq += e0 * e0;
+                d1_sq += e1 * e1;
+            }
+            out[m_node + 0] = (d0_sq - m_eps0 * m_eps0) / (2.0 * m_eps0);
+            if (m_nparam >= 2) {
+                out[m_node + 1] = (d1_sq - m_eps1 * m_eps1) / (2.0 * m_eps1);
+            }
+            for (int k = 2; k < m_nparam; k++) {
+                out[m_node + k] = 0.0;
+            }
+        }
+        else {
+            out[m_node] = computePhaseCondition(Y, Yold, Ypold);
+            for (int k = 1; k < m_nparam; k++) {
+                out[m_node + k] = 0.0;
+            }
+        }
+    }
+
+    void PulseCollocator::generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v)
+    {
+        (void)Yold;
+        (void)work;
+
+        const size_t m = m_node;
+        const size_t s = c_nstages;
+        const size_t n = m_nnodes - 1;
+        const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0);
+        const size_t N = N_y + (size_t)m_nparam;
+        const T *y0 = Y;
+        const T *yn = &Y[N_y - m];
+
+        if (m_proj_ws.m_ns == 0) {
+            onParametersUpdated(p);
+        }
+
+        const size_t needed_V = (size_t)std::max(1, m_nparam) * N;
+        if (m_V_pulse_cap < needed_V) {
+            m_V_pulse = (T *)realloc(m_V_pulse, needed_V * sizeof(T));
+            m_V_pulse_cap = needed_V;
+        }
+        memset(m_V_pulse, 0, needed_V * sizeof(T));
+
+        T *BCp_buf = m_bc_buf;
+        T *dyhat_buf = m_bc_buf + m * (size_t)pulse_max_nparam;
+
+        m_proj_ws.computeLinearizationBCp(
+            m_fjac, m_pjac, m_fpjac, m_fhess_vec,
+            y0, yn, m_yhat, p, m_pmask, m_nparam, m_sps_idx,
+            BCp_buf, dyhat_buf);
+
+        m_bc.makeProjection((ptrdiff_t)m, (ptrdiff_t)m_nparam, (ptrdiff_t)m_proj_ws.m_ns, m_proj_ws.m_Qs, m_proj_ws.m_Qu, BCp_buf);
+
+        if (m_free_length) {
+            if (m_nparam >= 1) {
+                const double inv_eps0 = 1.0 / m_eps0;
+                for (size_t j = 0; j < m; j++) {
+                    m_V_pulse[(size_t)m_nparam * j + 0] = (y0[j] - m_yhat[j]) * inv_eps0;
+                }
+                for (int q = 0; q < m_nparam; q++) {
+                    const T *dyhat_q = &dyhat_buf[(size_t)q * m];
+                    double acc = 0.0;
+                    for (size_t j = 0; j < m; j++) {
+                        acc += (y0[j] - m_yhat[j]) * dyhat_q[j];
+                    }
+                    m_V_pulse[(size_t)m_nparam * (N_y + (size_t)q) + 0] = -acc * inv_eps0;
+                }
+            }
+            if (m_nparam >= 2) {
+                const double inv_eps1 = 1.0 / m_eps1;
+                for (size_t j = 0; j < m; j++) {
+                    m_V_pulse[(size_t)m_nparam * (N_y - m + j) + 1] = (yn[j] - m_yhat[j]) * inv_eps1;
+                }
+                for (int q = 0; q < m_nparam; q++) {
+                    const T *dyhat_q = &dyhat_buf[(size_t)q * m];
+                    double acc = 0.0;
+                    for (size_t j = 0; j < m; j++) {
+                        acc += (yn[j] - m_yhat[j]) * dyhat_q[j];
+                    }
+                    m_V_pulse[(size_t)m_nparam * (N_y + (size_t)q) + 1] = -acc * inv_eps1;
+                }
+            }
+            if ((m_nparam == 3) && (v != nullptr)) {
+                for (size_t i = 0; i < N; i++) {
+                    m_V_pulse[(size_t)m_nparam * i + 2] = v[i];
+                }
+            }
+        }
+        else {
+            if (m_nparam >= 1) {
+                for (size_t k = 0; k < n; k++) {
+                    const size_t stride_k = m * (s + 1) * k;
+                    for (size_t i = 0; i < s; i++) {
+                        const size_t stride_i = m * (i + 1);
+                        for (size_t j = 0; j < m; j++) {
+                            const size_t l = stride_k + stride_i + j;
+                            m_V_pulse[(size_t)m_nparam * l + 0] = m_h[k] * Ypold[l] * c_b[i];
+                        }
+                    }
+                }
+            }
+            if ((m_nparam == 2) && (v != nullptr)) {
+                for (size_t i = 0; i < N; i++) {
+                    m_V_pulse[(size_t)m_nparam * i + 1] = v[i];
+                }
+            }
+        }
+
+        m_colmat.update(m_fjac, m_pjac, (ptrdiff_t)m_nnodes, (ptrdiff_t)m_node, (ptrdiff_t)c_nstages, (ptrdiff_t)m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, m_V_pulse, &m_bc);
+    }
+
+    void PulseCollocator::setFreeLength(const bool free_length)
+    {
+        if (m_free_length == free_length) {
+            return;
+        }
+        const int old_alpha = m_pmask[contNParam() - 1];
+        m_free_length = free_length;
+        m_pmask[0] = 0;
+        if (m_free_length) {
+            m_pmask[1] = m_sps_idx;
+            m_pmask[2] = ((old_alpha > 0) && (old_alpha != m_sps_idx)) ? old_alpha : -1;
+        }
+        else {
+            m_pmask[1] = (old_alpha > 0) ? old_alpha : -1;
+            m_pmask[2] = -1;
+        }
+    }
+
+    bool PulseCollocator::freeLength() const
+    {
+        return m_free_length;
+    }
+
+    void PulseCollocator::setEndpointDistances(const T eps0, const T eps1)
+    {
+        m_eps0 = eps0;
+        m_eps1 = eps1;
+    }
+
+    void PulseCollocator::endpointDistances(T &eps0_out, T &eps1_out) const
+    {
+        const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0);
+        const T *y0 = m_state_curr;
+        const T *yn = &m_state_curr[N_y - m_node];
+        double d0_sq = 0.0, d1_sq = 0.0;
+        for (size_t i = 0; i < m_node; i++) {
+            const double e0 = y0[i] - m_yhat[i];
+            const double e1 = yn[i] - m_yhat[i];
+            d0_sq += e0 * e0;
+            d1_sq += e1 * e1;
+        }
+        eps0_out = std::sqrt(d0_sq);
+        eps1_out = std::sqrt(d1_sq);
+    }
+
+    T PulseCollocator::targetEps0() const
+    {
+        return m_eps0;
+    }
+
+    T PulseCollocator::targetEps1() const
+    {
+        return m_eps1;
+    }
+
+    size_t PulseCollocator::stableDim() const
+    {
+        return m_proj_ws.m_ns;
+    }
+
+    size_t PulseCollocator::unstableDim() const
+    {
+        return m_proj_ws.m_nu;
+    }
+
+    const T *PulseCollocator::equilibrium() const
+    {
+        return m_yhat;
+    }
+
+    fpjac_t PulseCollocator::fpjac() const
+    {
+        return m_fpjac;
+    }
+
+    fhess_vec_t PulseCollocator::fhessVec() const
+    {
+        return m_fhess_vec;
+    }
+
+    void PulseCollocator::setContinuationParameter(const int parnum)
+    {
+        if (m_free_length && (parnum == m_sps_idx)) {
+            setFreeLength(false);
+        }
+        m_pmask[contNParam() - 1] = parnum;
+    }
+
+    void PulseCollocator::evaluatePulseResidual(RP(T) residual, RP(T) yp) const
+    {
+        evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, residual, yp);
+    }
+
+    void PulseCollocator::updatePulseJacobianColmat(RP(T) v)
+    {
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, (size_t)m_nparam);
+        for (size_t i = 0; i < (size_t)m_nparam; i++) {
+            m_state_curr[N - (size_t)m_nparam + i] = m_p[m_pmask[i]];
+        }
+        onParametersUpdated(m_p);
+        generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, m_work, v ? v : m_nullspacev);
+    }
+
+    void PulseCollocator::pulseJacobianGemv(const T beta, RP(T) y, const T alpha, const RP(T) x) const
+    {
+        m_colmat.gemv(beta, y, alpha, x);
+    }
+
+    void PulseCollocator::pulseJacobianSolve(const RP(T) b, RP(T) x)
+    {
+        m_colmat.solve(b, x);
+    }
+
+    void PulseCollocator::serializePulse(
+        const std::string &name,
+        const std::string &parameter_set,
+        const std::string &parameter,
+        const std::string &tag,
+        const std::string &prefix,
+        const SolutionTypes solution_type)
+    {
+        if (m_serialization_index == -1) {
+            m_serialization_index = 0;
+            std::vector<int> diffusion_indices;
+            std::vector<double> diffusion_coeffs;
+            const int ndiff = (int)m_diffusion.size();
+            diffusion_indices.reserve((size_t)ndiff);
+            diffusion_coeffs.reserve((size_t)ndiff);
+            for (const auto &[index, coeff] : m_diffusion) {
+                diffusion_indices.emplace_back(index);
+                diffusion_coeffs.emplace_back(coeff);
+            }
+
+            std::filesystem::path p_prefix(prefix);
+            if (!prefix.empty()) {
+                std::filesystem::create_directories(prefix);
+            }
+            std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
+            std::filesystem::path p_fpath = p_prefix / p_name;
+            m_serialization_file = H5::H5File(p_fpath.c_str(), H5F_ACC_TRUNC);
+            {
+                H5::Group meta(m_serialization_file.createGroup("meta_data"));
+                const std::string program_argv{ get_program_argv() };
+                const std::string cwd = std::filesystem::current_path();
+                ::serialize<int>(meta, "file_type", (int)FileType::pulse_continuation);
+                ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
+                ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
+            }
+            H5::Group basic(m_serialization_file.createGroup("basic_info"));
+            const int alpha_idx = (m_pmask[contNParam() - 1] >= 0) ? m_pmask[contNParam() - 1] : m_sps_idx;
+            const int vis_pmask[max_nparam] = { 0, alpha_idx };
+            const std::string btype = "projection";
+            const int free_len_flag = m_free_length ? 1 : 0;
+
+            ::serialize<size_t>(basic, "node", m_node);
+            ::serialize<size_t>(basic, "np", m_np);
+            ::serialize<size_t>(basic, "nparam", (size_t)m_nparam);
+            ::serialize<size_t>(basic, "nstages", c_nstages);
+            ::serialize<double>(basic, "spatial_period", m_spatial_period);
+            ::serialize<int, 1>(basic, "pmask", vis_pmask, { (hsize_t)max_nparam });
+            ::serialize<int, 1>(basic, "pulse_pmask", m_pmask, { (hsize_t)pulse_max_nparam });
+            ::serialize<int>(basic, "sps_idx", m_sps_idx);
+            ::serialize<int>(basic, "free_length", free_len_flag);
+            ::serialize<double>(basic, "eps0_target", m_eps0);
+            ::serialize<double>(basic, "eps1_target", m_eps1);
+            ::serialize<char, 1>(basic, "boundary_type", btype.c_str(), { btype.size() });
+            ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
+            ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
+            ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
+            ::serialize<int>(basic, "ndiff", ndiff);
+            ::serialize<double, 2>(basic, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
+        }
+
+        const hsize_t N = (hsize_t)getNumberOfUnknowns(m_nnodes, c_nstages, m_node, maxNParam());
+        H5::Group group = m_serialization_file.createGroup(fmt::format("{}", m_serialization_index));
+        m_serialization_index++;
+
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+
+        ::serialize<size_t>(group, "nnodes", m_nnodes);
+        ::serialize<double, 1>(group, "p", m_p, { m_np });
+        ::serialize<double, 1>(group, "state_curr", m_state_curr, { N });
+        ::serialize<double, 1>(group, "state_prev", m_state_prev, { N });
+        ::serialize<double, 1>(group, "state_next", m_state_next, { N });
+        ::serialize<double, 1>(group, "nullspacev", m_nullspacev, { N });
+        ::serialize<double, 1>(group, "ypold", m_ypold, { N });
+        ::serialize<double, 1>(group, "t", m_t, { m_nnodes });
+        ::serialize<double, 1>(group, "h", m_h, { m_nnodes - 1 });
+        ::serialize<uint64_t>(group, "stype", solution_type);
+        ::serialize<double>(group, "norm_wv", solutionNorm(true));
+        ::serialize<double>(group, "norm_nv", solutionNorm(false));
+        ::serialize<double, 1>(group, "yhat", m_yhat, { m_node });
+        ::serialize<double>(group, "eps0", d0);
+        ::serialize<double>(group, "eps1", d1);
+        ::serialize<int>(group, "ns", (int)m_proj_ws.m_ns);
+        ::serialize<int>(group, "nu", (int)m_proj_ws.m_nu);
+        ::serialize<double>(group, "domain_length", spatialPeriod());
+    }
+
+    void pulse_continuation_work_loop(
+        PulseCollocator &collocator,
+        const int parnum,
+        ContinuationBounds &bounds,
+        const int max_steps,
+        const std::string &name,
+        const std::string &parameter_set,
+        const std::string &parameter,
+        const std::string &tag,
+        const std::string &prefix,
+        const bool get_nullspace,
+        const bool verbose)
+    {
+        bool need_to_break = false;
+        bool failed_to_converge = false;
+        bool already_failed = false;
+        const double parmin = bounds.parmin;
+        const double parmax = bounds.parmax;
+        LocationBar pbar(parmin, parmax);
+
+        signal(SIGINT, &pulse_sigint_handler);
+
+        collocator.setContinuationParameter(parnum);
+        double alpha = collocator.getContinuationParameterValue();
+        double alpha_prev = alpha;
+        if (get_nullspace) {
+            collocator.generateNullspace();
+        }
+
+        collocator.serializePulse(name, parameter_set, parameter, tag, prefix);
+
+        pulse_sigint_received = 0;
+        int step = 0;
+        while (!pulse_sigint_received && (step < max_steps)) {
+            if (!((parmin <= alpha) && (alpha <= parmax))) {
+                fmt::println("\n** out of bounds [{} \u2209 ({}, {})] **", alpha, parmin, parmax);
+                break;
+            }
+            if (need_to_break) {
+                break;
+            }
+
+            PulseCollocator backup{ collocator };
+            const int nparam_cont = collocator.freeLength() ? 3 : 2;
+            failed_to_converge = collocator.solveTWave(nparam_cont, bounds, 0.0, std::pow(0.5, 15), 100, verbose);
+
+            if ((!already_failed) && failed_to_converge) {
+                puts("\nfailed");
+                collocator.copyPulseDataIntoSelf(backup);
+                bounds.ds = TWIST::sign(bounds.ds) * bounds.dsmin;
+                if (std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon())) {
+                    puts("\n** breaking because ds is too small (likely at parmin/max) **");
+                    break;
+                }
+                already_failed = true;
+                continue;
+            }
+
+            alpha = collocator.getContinuationParameterValue();
+            const double delta_alpha = alpha - alpha_prev;
+            alpha_prev = alpha;
+            const size_t nnodes = collocator.getNNodes();
+
+            if (!failed_to_converge) {
+                collocator.serializePulse(name, parameter_set, parameter, tag, prefix);
+                already_failed = false;
+                step++;
+            }
+
+            double d0 = 0.0, d1 = 0.0;
+            collocator.endpointDistances(d0, d1);
+            pbar.update(
+                alpha,
+                fmt::format(
+                    " | {: .6e} | c={: .4e} | L={:.3e} | eps=({:.2e},{:.2e}) | {:4d} | {:.3e} |",
+                    alpha,
+                    collocator.waveSpeed(),
+                    collocator.spatialPeriod(),
+                    d0,
+                    d1,
+                    nnodes,
+                    std::abs(bounds.ds)));
+
+            const bool ds_too_small = std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon());
+            const bool alpha_change_too_small = std::abs(delta_alpha) < (1e3 * std::numeric_limits<double>::epsilon() * std::max(std::abs(alpha), std::abs(alpha_prev)));
+
+            if (failed_to_converge) {
+                puts("\n** breaking because Newton iteration failed to converge **");
+                break;
+            }
+            else if (ds_too_small) {
+                puts("\n** breaking because ds is too small (likely at parmin/max) **");
+                break;
+            }
+            else if (alpha_change_too_small) {
+                puts("\n** breaking because change in continuation parameter is too small (likely at parmin/max) **");
+                break;
+            }
+        }
+        puts("");
+        if (pulse_sigint_received) {
+            fmt::println(COLOR_YELLOW "\n The pulse continuation loop has been interrupted by ctrl+C" COLOR_RESET);
+        }
+        pulse_sigint_received = 0;
+        signal(SIGINT, SIG_DFL);
+    }
+} // namespace TWIST
+
+#endif

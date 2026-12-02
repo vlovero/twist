@@ -15,9 +15,6 @@
 #include <filesystem>
 #include <valarray>
 
-// TODO: start adding in pulse features
-#define TEST_PULSE 0
-
 extern void dggev5(const char *jobvl, const char *jobvr, const int n, double *A, const int ldA, double *B, const int ldB, double *alphar, double *alphai, double *beta, double *vl, const int ldvl, double *vr, const int ldvr, double *work, const int lwork, int *jpvt, int *info);
 
 static const char *__no_use_col_mat = std::getenv("NO_USE_COL_MAT");
@@ -35,108 +32,60 @@ inline bool use_col_mat()
 
 namespace TWIST
 {
-#if TEST_PULSE
-    namespace InDev
+    size_t Collocator::maxNParam() const
     {
-        class PulseCollocator : Collocator
-        {
-        public:
-            using Collocator::Collocator;
+        return max_nparam;
+    }
 
-            void g(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, RP(T) out, const RP(T) yhat, const RP(T) p, RP(T) work, const int lwork, const T eps0, const T eps1) const
-            {
-                TWIST_CXX_MARK_FUNCTION;
+    int Collocator::solveNParam() const
+    {
+        return 1;
+    }
 
-                /*
-                    pulse bc + phase function + projection error
-                    phase is the same
+    int Collocator::contNParam() const
+    {
+        return 2;
+    }
 
-                    bc needs to be changed to:
-                    Es(yhat, alpha)^T(y[0] - yhat) = 0
-                    Eu(yhat, alpha)^T(y[L] - yhat) = 0
+    bool Collocator::hasIntegralPhaseCondition() const
+    {
+        return true;
+    }
 
-                    // compute schur with sorting
-                    // call eig on upper triangular to get Vl
-                    // left multiply schur vectors on Vl to get [Es | Eu]
-                */
+    bool Collocator::isPeriodicDomain() const
+    {
+        return true;
+    }
 
-                size_t i;
-                const T *y0 = Y;
-                const T *yn = &Y[getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0) - m_node];
+    bool Collocator::useTreeMat() const
+    {
+        return use_tree_mat();
+    }
 
-                double *A, *wr, *wi, *Q;
-                int info[1], sdim, bwork[m_node], lapack_lwork, local_lwork;
-                double dummy[2];
+    void Collocator::onParametersUpdated(const RP(T))
+    {
+    }
 
-                A = work;
-                Q = work + m_node * m_node;
-                wr = work + m_node * m_node;
-                wi = work + m_node;
-                local_lwork = 2 * m_node * (1 + m_node);
-                lapack_lwork = lwork - local_lwork;
+    void Collocator::onStepAccepted()
+    {
+    }
 
-                // compute A
-                m_fjac(yhat, p, A);
-                dlatrn(m_node, A, m_node);
+    void Collocator::onGridAdapted(size_t)
+    {
+    }
 
-                // verify lwork is big enough
-                dgees("V", "S", [](double *re, double *) -> int { return (*re) < 0.0; }, m_node, A, m_node, &sdim, wr, wi, Q, m_node, dummy, -1, bwork, info);
-                dtrevc3("L", "B", NULL, m_node, A, m_node, Q, m_node, NULL, m_node, m_node, bwork, &dummy[1], -1, info);
-                if (lapack_lwork < std::max<int>(dummy[0], dummy[1])) {
-                    throw std::runtime_error("[PulseCollocator::g] fix LAPACK lwork");
-                }
-
-                // get left eigenspace sorted as Q = [Es | Eu]
-                dgees("V", "S", [](double *re, double *) -> int { return (*re) < 0.0; }, m_node, A, m_node, &sdim, wr, wi, Q, m_node, work + local_lwork, lapack_lwork, bwork, info);
-                dtrevc3("L", "B", NULL, m_node, A, m_node, Q, m_node, NULL, m_node, m_node, bwork, work + local_lwork, lapack_lwork, info);
-
-                // sanity check to make sure sorting was done correctly
-                for (i = 0; i < (size_t)sdim; i++) {
-                    if (0.0 < wr[i]) {
-                        throw std::logic_error(fmt::format("dgees said stable subspace had size {} but there was a positive eigenvalue", sdim));
-                    }
-                }
-                for (; i < m_node; i++) {
-                    if (wr[i] < 0) {
-                        throw std::logic_error(fmt::format("dgees said unstable subspace had size {} but there was a negative eigenvalue", m_node - sdim));
-                    }
-                }
-
-                // compute projection BC
-                for (i = 0; i < m_node; i++) {
-                    wi[i] = y0[i] - yhat[i];
-                }
-                dummy[0] = inner(wi, wi, m_node);
-                dgemv("T", m_node, sdim, 1.0, Q, m_node, wi, 1, 0.0, out, 1);
-
-                for (i = 0; i < m_node; i++) {
-                    wi[i] = yn[i] - yhat[i];
-                }
-                dummy[1] = inner(wi, wi, m_node);
-                dgemv("T", m_node, sdim, 1.0, &Q[m_node * sdim], m_node, wi, 1, 0.0, &out[sdim], 1);
-
-                // compute phase condition
-                out[m_node] = computePhaseCondition(Y, Yold, Ypold);
-                out[m_node + 1] = dummy[0] - eps0 * eps0;
-                out[m_node + 2] = dummy[1] - eps1 * eps1;
-
-                // continuation parameter stuff
-                for (i = 3; i < (size_t)m_nparam; i++) {
-                    out[m_node + i] = 0.0;
-                }
-            }
-        };
-
-    } // namespace InDev
-#endif
+    void Collocator::evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T), RP(T) out) const
+    {
+        g(Y, Yold, Ypold, out);
+    }
 
     Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period)
     {
-        for (size_t i = 0; i < max_nparam; i++) {
+        for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = collocator.m_pmask[i];
         }
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
-        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node);
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, collocator.maxNParam());
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, collocator.maxNParam());
         createCopy(m_state_curr, collocator.m_state_curr, N);
         createCopy(m_state_prev, collocator.m_state_prev, N);
         createCopy(m_state_next, collocator.m_state_next, N);
@@ -150,6 +99,9 @@ namespace TWIST
 
     Collocator &Collocator::operator=(const Collocator &other)
     {
+        if (this == &other) {
+            return *this;
+        }
         // I don't know any other ways of doing this...
         *((size_t *)(&c_nstages)) = other.c_nstages;
         c_A = other.c_A;
@@ -171,17 +123,28 @@ namespace TWIST
         m_serialization_index = other.m_serialization_index;
         m_serialization_file = other.m_serialization_file;
 
-        for (size_t i = 0; i < max_nparam; i++) {
+        for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
         }
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
-        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node);
-        createCopy(m_state_curr, other.m_state_curr, N);
-        createCopy(m_state_prev, other.m_state_prev, N);
-        createCopy(m_state_next, other.m_state_next, N);
-        createCopy(m_nullspacev, other.m_nullspacev, N);
+        const size_t max_np_self = maxNParam();
+        const size_t max_np_other = other.maxNParam();
+        const size_t N_dst = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, std::max(max_np_self, max_np_other));
+        const size_t N_src = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_np_other);
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, std::max(max_np_self, max_np_other));
+        auto copy_padded = [&](T *&dst, const T *src) {
+            if (dst != nullptr) {
+                free(dst);
+            }
+            dst = (T *)calloc(N_dst, sizeof(T));
+            assert(dst);
+            memcpy(dst, src, N_src * sizeof(T));
+        };
+        copy_padded(m_state_curr, other.m_state_curr);
+        copy_padded(m_state_prev, other.m_state_prev);
+        copy_padded(m_state_next, other.m_state_next);
+        copy_padded(m_nullspacev, other.m_nullspacev);
         createCopy(m_p, other.m_p, m_np);
-        createCopy(m_ypold, other.m_ypold, N);
+        copy_padded(m_ypold, other.m_ypold);
         createCopy(m_t, other.m_t, m_nnodes);
         createCopy(m_h, other.m_h, m_nnodes - 1);
         createCopy(m_work, other.m_work, lwork);
@@ -191,17 +154,17 @@ namespace TWIST
 
     Collocator::Collocator(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period) : c_nstages(std::get<0>(GL_methods[ncol])), c_A(std::get<1>(GL_methods[ncol])), c_b(std::get<2>(GL_methods[ncol])), c_c(std::get<3>(GL_methods[ncol])), c_P(std::get<4>(GL_methods[ncol])), c_chat(std::get<5>(GL_methods[ncol])), m_func(func), m_fjac(fjac), m_pjac(pjac), m_node(node), m_nnodes(nnodes), m_np(np), m_diffusion(diffusion), m_spatial_period(spatial_period)
     {
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, pulse_max_nparam);
         size_t k, lwork;
 
         // allocate data
-        m_state_prev = (T *)malloc(N * sizeof(T));
-        m_state_curr = (T *)malloc(N * sizeof(T));
-        m_state_next = (T *)malloc(N * sizeof(T));
-        m_nullspacev = (T *)malloc(N * sizeof(T));
+        m_state_prev = (T *)calloc(N, sizeof(T));
+        m_state_curr = (T *)calloc(N, sizeof(T));
+        m_state_next = (T *)calloc(N, sizeof(T));
+        m_nullspacev = (T *)calloc(N, sizeof(T));
         m_h = (T *)malloc((nnodes - 1) * sizeof(T));
-        m_ypold = (T *)malloc(N * sizeof(T));
-        lwork = getLWork(m_nnodes, c_nstages, m_node);
+        m_ypold = (T *)calloc(N, sizeof(T));
+        lwork = getLWork(m_nnodes, c_nstages, m_node, pulse_max_nparam);
         m_work = (T *)malloc(lwork * sizeof(T));
 
         // init state data
@@ -217,6 +180,7 @@ namespace TWIST
         }
         m_pmask[0] = 0;
         m_pmask[1] = -1;
+        m_pmask[2] = -1;
         m_serialization_index = -1;
     }
 
@@ -399,10 +363,10 @@ namespace TWIST
 
     // static functions to me moved to their own file
     // based off provided domain points, evaluate interval sizes.
-    size_t Collocator::getLWork(size_t nnodes, size_t nstages, size_t node)
+    size_t Collocator::getLWork(size_t nnodes, size_t nstages, size_t node, size_t nparam_max)
     {
         size_t lwork = 0;
-        size_t N = getNumberOfUnknowns(nnodes, nstages, node, max_nparam);
+        size_t N = getNumberOfUnknowns(nnodes, nstages, node, nparam_max);
         lwork += N; // main/param block doesn't need this much but the code is cleaner later
         lwork += N; // rhs
         lwork += N; // rhs1
@@ -687,7 +651,7 @@ namespace TWIST
             }
         }
 
-        g(Y, Yold, Ypold, &residual[n * m * (s + 1)]);
+        evaluateBoundaryAndConstraints(Y, Yold, Ypold, p, &residual[n * m * (s + 1)]);
     }
 
     void Collocator::setupLinearInterpolationAtColloationPoints(T *state, const T *y0) const
@@ -1077,10 +1041,11 @@ namespace TWIST
         int k;
         T tmp;
         const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, m_nparam);
+        const int np_cont = contNParam();
 
-        assert(m_nparam == 2);
+        assert(m_nparam == np_cont);
 
-        k = m_pmask[1];
+        k = m_pmask[np_cont - 1];
         tmp = m_p[k] + ds * m_nullspacev[N - 1];
         if (tmp < parmin) {
             ds = TWIST::sign(ds) * abs((parmin - m_p[k]) / m_nullspacev[N - 1]);
@@ -1196,9 +1161,10 @@ namespace TWIST
         T *ypold_new;
         T *work_new;
         t_new = monitorFunctionInfo(eps, min_nnodes, max_nnodes, nnodes_new, small_change);
-        const size_t N_new = getNumberOfUnknowns(nnodes_new, c_nstages, m_node, max_nparam);
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
-        const size_t lwork_new = getLWork(nnodes_new, c_nstages, m_node);
+        const size_t np_max = maxNParam();
+        const size_t N_new = getNumberOfUnknowns(nnodes_new, c_nstages, m_node, np_max);
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, np_max);
+        const size_t lwork_new = getLWork(nnodes_new, c_nstages, m_node, np_max);
 
         h_new = (T *)malloc((nnodes_new - 1) * sizeof(T));
         diff(t_new, nnodes_new, h_new);
@@ -1231,8 +1197,8 @@ namespace TWIST
         // interpolate nullspace on new mesh
         TWIST_MARK_BEGIN("interpolate");
         interp(nullspacev_new, tc_new.size(), tc_new.data(), tc.data(), m_nullspacev, tc.size(), m_node);
-        for (k = 0; k < max_nparam; k++) {
-            nullspacev_new[N_new - max_nparam + k] = m_nullspacev[N - max_nparam + k];
+        for (k = 0; k < np_max; k++) {
+            nullspacev_new[N_new - np_max + k] = m_nullspacev[N - np_max + k];
         }
         TWIST_MARK_END("interpolate");
 
@@ -1254,6 +1220,7 @@ namespace TWIST
         m_work = work_new;
 
         m_nnodes = nnodes_new;
+        onGridAdapted(nnodes_new);
     }
 
     void Collocator::fillBBlockGGEV(RP(T) block, const size_t ldblock, const RP(T) M, const T hk) const
@@ -1562,17 +1529,28 @@ namespace TWIST
         m_diffusion = other.m_diffusion;
         m_spatial_period = other.m_spatial_period;
 
-        for (size_t i = 0; i < max_nparam; i++) {
+        for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
         }
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
-        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node);
-        createCopy(m_state_curr, other.m_state_curr, N);
-        createCopy(m_state_prev, other.m_state_prev, N);
-        createCopy(m_state_next, other.m_state_next, N);
-        createCopy(m_nullspacev, other.m_nullspacev, N);
+        const size_t max_np_self = maxNParam();
+        const size_t max_np_other = other.maxNParam();
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, std::max(max_np_self, max_np_other));
+        const size_t N_src = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_np_other);
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, std::max(max_np_self, max_np_other));
+        auto copy_padded = [&](T *&dst, const T *src) {
+            if (dst != nullptr) {
+                free(dst);
+            }
+            dst = (T *)calloc(N, sizeof(T));
+            assert(dst);
+            memcpy(dst, src, N_src * sizeof(T));
+        };
+        copy_padded(m_state_curr, other.m_state_curr);
+        copy_padded(m_state_prev, other.m_state_prev);
+        copy_padded(m_state_next, other.m_state_next);
+        copy_padded(m_nullspacev, other.m_nullspacev);
         createCopy(m_p, other.m_p, m_np);
-        createCopy(m_ypold, other.m_ypold, N);
+        copy_padded(m_ypold, other.m_ypold);
         createCopy(m_t, other.m_t, m_nnodes);
         createCopy(m_h, other.m_h, m_nnodes - 1);
         createCopy(m_work, other.m_work, lwork);
@@ -1597,7 +1575,7 @@ namespace TWIST
 
     double Collocator::getDirection() const
     {
-        return TWIST::sign(m_nullspacev[getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 2) - 1]);
+        return TWIST::sign(m_nullspacev[getNumberOfUnknowns(m_nnodes, c_nstages, m_node, contNParam()) - 1]);
     }
 
     void Collocator::performWaveSpeedCorrections(const bool)
@@ -1940,9 +1918,9 @@ namespace TWIST
         TWIST_CXX_MARK_FUNCTION;
 
         size_t i;
-        int num_iter, stall_count;
+        int num_iter, stall_count = 0;
         T norm_rhs, norm_delta, norm_deltab, norm_rhs1, damp, norm_Rk, norm_dV;
-        T ds, dsmin, dsmax, parmin, parmax;
+        T ds = 0.0, dsmin = 0.0, dsmax = 0.0, parmin = 0.0, parmax = 0.0;
         T *rhs, *rhs1, *delta, *deltab, *dV, *yp, *ypnext, *jacwork, *Rk;
         T time_jac, time_solve, r1, r2, rate, damp_average, scale;
         T ftol, xtol;
@@ -1950,11 +1928,11 @@ namespace TWIST
         std::vector<T> norm_hist_rhs, damping_terms_used;
 
         const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, nparam);
-        const bool performing_continuation = nparam > 1;
+        const bool performing_continuation = (nparam == contNParam());
 
         m_nparam = nparam;
 
-        assert(m_nparam <= max_nparam);
+        assert((size_t)m_nparam <= maxNParam());
 
         failed_to_converge = true;
 
@@ -1998,6 +1976,7 @@ namespace TWIST
         for (i = 0; i < (size_t)m_nparam; i++) {
             m_state_curr[N - m_nparam + i] = m_p[m_pmask[i]];
         }
+        onParametersUpdated(m_p);
 
         if (performing_continuation) {
             for (i = 0; i < ((c_nstages + 1) * (m_nnodes - 1) + 1); i++) {
@@ -2009,6 +1988,7 @@ namespace TWIST
             //     ds = TWIST::sign(ds) * abs(0.1 * dsmin / m_nullspacev[N - 1]);
             // }
             ds = predict(ds, parmin, parmax);
+            onParametersUpdated(m_p);
         }
 
         evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, rhs, yp);
@@ -2027,13 +2007,16 @@ namespace TWIST
 
         if (norm_rhs < tol) {
             failed_to_converge = false;
-            bounds.ds = ds;
-            if (use_tree_mat()) {
+            if (performing_continuation) {
+                bounds.ds = ds;
+            }
+            if (useTreeMat()) {
                 generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, jacwork, m_nullspacev);
             }
             else {
                 generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, jacwork, m_nullspacev);
             }
+            onStepAccepted();
             return failed_to_converge;
         }
 
@@ -2048,13 +2031,13 @@ namespace TWIST
         rate = 0.0;
         damp = 1.0;
         for (num_iter = 0; num_iter < max_iter; num_iter++) {
-            if ((num_iter == 0) || (aargmax(rhs, N, 1) == (N - m_nparam))) {
+            if (hasIntegralPhaseCondition() && ((num_iter == 0) || (aargmax(rhs, N, 1) == (N - m_nparam)))) {
                 rhs[N - m_nparam] = 0.0;
             }
             TWIST_MARK_BEGIN("jacobian main work");
             {
                 auto start = std::chrono::high_resolution_clock::now();
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, jacwork, m_nullspacev);
                 }
                 else {
@@ -2066,7 +2049,7 @@ namespace TWIST
             {
                 auto start = std::chrono::high_resolution_clock::now();
 
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.solve(rhs, delta);
                 }
                 else if (false || use_col_mat()) {
@@ -2084,7 +2067,7 @@ namespace TWIST
                 // throw std::runtime_error("Need to implement CollocationMatrix::gemv");
                 // m_jac_csc.gemv(0.0, Rk, 1.0, m_nullspacev);
 
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.gemv(0.0, Rk, 1.0, m_nullspacev);
                 }
                 else {
@@ -2093,7 +2076,7 @@ namespace TWIST
                 Rk[N - 1] = 0;
                 // use ar
                 // fmt::println("rhs[N - 1] = {:.8e}", rhs[N - 1]);
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
                 else if (false || use_col_mat()) {
@@ -2122,16 +2105,17 @@ namespace TWIST
                 for (i = 0; i < (size_t)m_nparam; i++) {
                     m_p[m_pmask[i]] = m_state_next[N - m_nparam + i];
                 }
+                onParametersUpdated(m_p);
                 evaluateResidual(m_state_next, m_state_curr, m_ypold, m_p, rhs1, ypnext);
                 // if (performing_continuation) {
                 //     rhs1[N - 1] = (inner(m_state_curr, m_nullspacev, N) - inner(m_state_prev, m_nullspacev, N)) - ds;
                 // }
 
-                if ((num_iter == 0) || (aargmax(rhs, N, 1) == (N - m_nparam))) {
+                if (hasIntegralPhaseCondition() && ((num_iter == 0) || (aargmax(rhs, N, 1) == (N - m_nparam)))) {
                     rhs1[N - m_nparam] = 0.0;
                 }
 
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.solve(rhs1, deltab);
                 }
                 else if (false || use_col_mat()) {
@@ -2223,7 +2207,7 @@ namespace TWIST
                 // m_jac_csc.matvec(Rk, m_nullspacev);
                 // throw std::runtime_error("need to implement gemv again");
                 // m_jac_csc.gemv(0.0, Rk, 1.0, m_nullspacev);
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.gemv(0.0, Rk, 1.0, m_nullspacev);
                 }
                 else {
@@ -2232,7 +2216,7 @@ namespace TWIST
                 Rk[N - 1] = 0;
                 norm_Rk = norm2(Rk, N);
 
-                if (use_tree_mat()) {
+                if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
                 else if (false || use_col_mat()) {
@@ -2267,7 +2251,7 @@ namespace TWIST
                 adaptGrid(bounds.geps, bounds.min_nodes_adapt, bounds.max_nodes_adapt, true);
 
                 // NOTE: get rid of this crap and replace with method boolean argument
-                if (solveTWave(1, bounds, 0, min_damp, max_iter, verbose)) {
+                if (solveTWave(solveNParam(), bounds, 0, min_damp, max_iter, verbose)) {
                     // set ds to be zero to allow for parameter to be corrected
                     // after grid adaptation perturbs computed solution.  This
                     // should prevent the following corrector solve from failing
@@ -2276,7 +2260,7 @@ namespace TWIST
                     double sign_old = getDirection();
                     bounds.ds = 0;
                     bounds.allow_mesh_adaptation = 0;
-                    failed_to_converge = solveTWave(2, bounds, 0, min_damp, max_iter, verbose);
+                    failed_to_converge = solveTWave(contNParam(), bounds, 0, min_damp, max_iter, verbose);
                     if (getDirection() != sign_old) {
                         flipNullspaceDirection();
                     }
@@ -2300,6 +2284,9 @@ namespace TWIST
             }
             bounds.ds = ds;
         }
+        if (!failed_to_converge) {
+            onStepAccepted();
+        }
 
         return failed_to_converge;
     }
@@ -2314,7 +2301,20 @@ namespace TWIST
         size_t i, j, index, stride;
         T xi, theta, acc, hi;
         for (i = 0; i < nx; i++) {
-            xi = std::fmod(x[i], 1.0);
+            if (isPeriodicDomain()) {
+                xi = std::fmod(x[i], 1.0);
+                if (xi < 0.0) {
+                    xi += 1.0;
+                }
+            }
+            else {
+                xi = std::clamp(x[i], 0.0, 1.0);
+                if (xi >= 1.0) {
+                    const size_t last_idx = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0) - m_node;
+                    memcpy(&res[i * m_node], &m_state_curr[last_idx], m_node * sizeof(T));
+                    continue;
+                }
+            }
 
             index = searchsorted(m_t, m_nnodes - 1, xi) - 1;
             stride = m_node * (c_nstages + 1) * index;
@@ -2350,9 +2350,17 @@ namespace TWIST
         size_t i, j, index, stride;
         T xi, theta, acc, hi;
         for (i = 0; i < nx; i++) {
-            xi = std::fmod(x[i], 1.0);
+            if (isPeriodicDomain()) {
+                xi = std::fmod(x[i], 1.0);
+                if (xi < 0.0) {
+                    xi += 1.0;
+                }
+            }
+            else {
+                xi = std::clamp(x[i], 0.0, 1.0);
+            }
 
-            index = searchsorted(m_t, m_nnodes, xi) - 1;
+            index = searchsorted(m_t, m_nnodes - 1, xi) - 1;
             stride = m_node * (c_nstages + 1) * index;
 
             hi = m_h[index];
@@ -2381,9 +2389,17 @@ namespace TWIST
         size_t i, j, k, index, stride;
         T xi, theta, coeff, coeff0, hi;
         for (i = 0; i < nx; i++) {
-            xi = std::fmod(x[i], 1.0);
+            if (isPeriodicDomain()) {
+                xi = std::fmod(x[i], 1.0);
+                if (xi < 0.0) {
+                    xi += 1.0;
+                }
+            }
+            else {
+                xi = std::clamp(x[i], 0.0, 1.0);
+            }
 
-            index = searchsorted(m_t, m_nnodes, xi) - 1;
+            index = searchsorted(m_t, m_nnodes - 1, xi) - 1;
             stride = m_node * (c_nstages + 1) * index;
 
             hi = m_h[index];
@@ -2413,12 +2429,12 @@ namespace TWIST
         TWIST_CXX_MARK_FUNCTION;
 
         ContinuationBounds bounds;
-        bool failed = solveTWave(1, bounds, tol, min_damp, max_iter, verbose);
+        bool failed = solveTWave(solveNParam(), bounds, tol, min_damp, max_iter, verbose);
 
         for (int i = 0; i < nadapt; i++) {
             adaptGrid(geps, min_nodes, max_nodes);
             auto start = std::chrono::high_resolution_clock::now();
-            failed = solveTWave(1, bounds, tol, min_damp, max_iter, verbose);
+            failed = solveTWave(solveNParam(), bounds, tol, min_damp, max_iter, verbose);
             auto stop = std::chrono::high_resolution_clock::now();
             double duration = std::chrono::duration<double>(stop - start).count();
             if (verbose) {
@@ -2790,12 +2806,12 @@ namespace TWIST
 
     void Collocator::setContinuationParameter(const int parnum)
     {
-        m_pmask[1] = parnum;
+        m_pmask[contNParam() - 1] = parnum;
     }
 
     T Collocator::getContinuationParameterValue() const
     {
-        return m_p[m_pmask[1]];
+        return m_p[m_pmask[contNParam() - 1]];
     }
 
     size_t Collocator::getNNodes() const
@@ -2815,7 +2831,7 @@ namespace TWIST
 
     void Collocator::flipNullspaceDirection()
     {
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 2);
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, contNParam());
         size_t i;
 
         for (i = 0; i < N; i++) {
@@ -2883,8 +2899,9 @@ namespace TWIST
     void Collocator::generateNullspace()
     {
         size_t i, N;
-        assert((0 < m_pmask[1]) && (m_pmask[1] < (int)m_np));
-        m_nparam = 2;
+        const int np_cont = contNParam();
+        assert((0 < m_pmask[np_cont - 1]) && (m_pmask[np_cont - 1] < (int)m_np));
+        m_nparam = np_cont;
         N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, m_nparam);
         double *r = m_work;
         double *d = m_work + N;
@@ -2895,7 +2912,8 @@ namespace TWIST
         std::generate(m_nullspacev, m_nullspacev + N, [&]() { return dist(engine); });
         normalize(m_nullspacev, N);
 
-        if (use_tree_mat()) {
+        onParametersUpdated(m_p);
+        if (useTreeMat()) {
             generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
         }
         else {
@@ -2907,7 +2925,7 @@ namespace TWIST
         r[N - 1] = 1;
 
         // x = A^{-1}r
-        if (use_tree_mat()) {
+        if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
         else if (false || use_col_mat()) {
@@ -2919,7 +2937,7 @@ namespace TWIST
         normalize(m_nullspacev, N);
         // m_jac_csc.matvec(d, m_nullspacev);
         // throw std::runtime_error("need to implement gemv here too");
-        if (use_tree_mat()) {
+        if (useTreeMat()) {
             m_colmat.gemv(0.0, d, 1.0, m_nullspacev);
         }
         else {
@@ -2927,7 +2945,7 @@ namespace TWIST
         }
         r[N - 1] = d[N - 1];
 
-        if (use_tree_mat()) {
+        if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
         else if (false || use_col_mat()) {
@@ -3079,7 +3097,7 @@ namespace TWIST
 
     ptrdiff_t Collocator::getContinuationParameterIndex() const
     {
-        return m_pmask[1];
+        return m_pmask[contNParam() - 1];
     }
 
     void Collocator::residualForBifurcation(double *r)

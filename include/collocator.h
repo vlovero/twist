@@ -46,7 +46,7 @@ namespace TWIST
         T *m_nullspacev = nullptr;
         T *m_p = nullptr;
         T *m_ypold = nullptr;
-        int m_pmask[max_nparam];
+        int m_pmask[pulse_max_nparam] = { 0, -1, -1 };
 
         // grid info
         T m_spatial_period;
@@ -71,12 +71,12 @@ namespace TWIST
         Collocator(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period);
         Collocator(const std::string &h5data_path, const int solution_index);
         Collocator(const H5::H5File &file, const int solution_index);
-        ~Collocator();
+        virtual ~Collocator();
         std::vector<T> generatePlottablePoints(const RP(T) tref, size_t nt, const RP(T) href) const;
         std::vector<T> plottablePoints() const;
 
     protected:
-        static size_t getLWork(size_t nnodes, size_t nstages, size_t node);
+        static size_t getLWork(size_t nnodes, size_t nstages, size_t node, size_t nparam_max = pulse_max_nparam);
         static void diff(const T *x, const size_t nx, T *dx);
         static size_t jacobianMainBlockNNZ(size_t node, size_t nstages);
         static size_t jacobianParamBlockNNZ(size_t node, size_t nstages, size_t nparam);
@@ -92,6 +92,16 @@ namespace TWIST
         static size_t searchsorted(const T *arr, size_t size, T key);
 
     protected:
+        virtual size_t maxNParam() const;
+        virtual int solveNParam() const;
+        virtual int contNParam() const;
+        virtual bool hasIntegralPhaseCondition() const;
+        virtual bool isPeriodicDomain() const;
+        virtual bool useTreeMat() const;
+        virtual void onParametersUpdated(const RP(T) p);
+        virtual void onStepAccepted();
+        virtual void onGridAdapted(size_t nnodes_new);
+        virtual void evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const;
         T computePhaseCondition(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold) const;
         void g(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, RP(T) out) const;
         void evaluateResidual(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) residual, RP(T) yp) const;
@@ -100,7 +110,7 @@ namespace TWIST
         void generateParamBlock(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) yk, const RP(T) p) const;
         void gjac(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, RP(T) work, const RP(T) v = nullptr) const;
         void generateJacobian(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr);
-        void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr);
+        virtual void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr);
         T predict(T ds, const T parmin, const T parmax);
         void computeMonitorFunctionData(RP(T) F, RP(T) v, T &theta, T &err_exp) const;
         T *monitorFunctionInfo(const T eps, const size_t min_nnodes, const size_t max_nnodes, size_t &nnodes_opt, const bool small_change = false) const;
