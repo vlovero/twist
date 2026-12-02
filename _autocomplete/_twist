@@ -26,6 +26,7 @@ _twist() {
                 "import:Import external data"
                 "simulate:Perform a time based simulation"
                 "local-continuation:Perform local continuation"
+                "pulse:Solve and continue traveling pulses"
             )
             _describe -t commands 'twist subcommands' subcommands
             ;;
@@ -324,6 +325,45 @@ _twist() {
                         '(-v --verbose)'{-v,--verbose}'[print per-step diagnostics]' \
                         '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
                         '1:target:_files'
+                    ;;
+                pulse)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show help message]' \
+                        '--parameter-set=[which parameter set to use]:parameter_set:' \
+                        '--from-data=[input HDF5 file and optional solution index]:from_data:_files' \
+                        '--rest-state=[override initial asymptotic equilibrium state vector]:rest_state:' \
+                        '--rest-from-endpoints[initialize equilibrium guess from endpoint average]' \
+                        '--no-center[do not cyclically rotate periodic input profiles]' \
+                        '--eps=[target endpoint distance (Free-L mode)]:eps:' \
+                        '--eps0=[target left endpoint distance (Free-L mode)]:eps0:' \
+                        '--eps1=[target right endpoint distance (Free-L mode)]:eps1:' \
+                        '--fixed-length[use fixed-L projection BVP with integral phase condition]' \
+                        '--solve-only[refine initial traveling pulse without continuation]' \
+                        '--plot[plot refined traveling pulse when --solve-only is set]' \
+                        '--plot-dense[plot dense collocation output when --plot is set]' \
+                        '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
+                        '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
+                        '(-p --parameter)'{-p,--parameter}'=[name of continuation parameter]:parameter:' \
+                        '--ds=[initial step size]:ds:' \
+                        '--dsmin=[min step size]:dsmin:' \
+                        '--dsmax=[max step size]:dsmax:' \
+                        '--parmin=[min parameter value]:parmin:' \
+                        '--parmax=[max parameter value]:parmax:' \
+                        '--max-steps=[maximum number of continuation steps]:max_steps:' \
+                        '--ncol=[number of spatial collocation points]:ncol:' \
+                        '--solve-tol=[tolerance for traveling pulse solver]:solve_tol:' \
+                        '--solve-geps=[global tolerance for mesh adaptation]:solve_geps:' \
+                        '--solve-min-damp=[minimum damping factor for Newton]:solve_min_damp:' \
+                        '--solve-max-iter=[maximum number of Newton iterations]:solve_max_iter:' \
+                        '--solve-nadapt=[number of mesh adaptations]:solve_nadapt:' \
+                        '--solve-min-nodes=[minimum number of nodes]:solve_min_nodes:' \
+                        '--solve-max-nodes=[maximum number of nodes]:solve_max_nodes:' \
+                        '--nthreads=[number of OpenMP threads]:nthreads:' \
+                        '(-q --solve-quietly)'{-q,--solve-quietly}'[suppress solver output]' \
+                        '(-v --verbose)'{-v,--verbose}'[print Newton iterations during continuation]' \
+                        '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
+                        '--prefix=[output directory prefix]:prefix:_files -/' \
+                        '1:model:_files'
                     ;;
             esac
             ;;

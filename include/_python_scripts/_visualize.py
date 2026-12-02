@@ -19,6 +19,7 @@ PERIOD_DOUBLING = 5
 NEIMARK_SACKER = 6
 
 FILETYPE_HOPF_CONTINUATION = 5
+FILETYPE_PULSE_CONTINUATION = 6
 
 
 def is_hopf_file(data):
@@ -319,13 +320,13 @@ def gen_l2_norms(data):
             continue
 
         ngrid = int(sol["nnodes"][0])
-        L = sol["p"][-1] * L0
+        L = sol["domain_length"][0] if "domain_length" in sol else (sol["p"][-1] * L0)
         N = (ngrid - 1) * (ncol + 1) + 1
         indices = np.array(sorted(list(set(range(N)) - set(range(0, N, ncol + 1)))))
 
         h2 = (0.5 * L) * sol["h"][:]
         h2 = h2[:, None]
-        y = sol["state_curr"][:-2].reshape(N, node)
+        y = sol["state_curr"][: N * node].reshape(N, node)
         y = np.delete(y, 1, axis=1)
 
         integrand = (y[indices] * y[indices]).sum(axis=1)
@@ -500,12 +501,12 @@ def gen_apds(data, apd_value):
     for i in range(n):
         sol = data[f"{i}"]
         ngrid = int(sol["nnodes"][0])
-        L = sol["p"][-1] * L0
+        L = sol["domain_length"][0] if "domain_length" in sol else (sol["p"][-1] * L0)
         N = (ngrid - 1) * (ncol + 1) + 1
 
         h2 = (0.5 * L) * sol["h"][:]
         h2 = h2[:, None]
-        y = sol["state_curr"][:-2].reshape(N, node)
+        y = sol["state_curr"][: N * node].reshape(N, node)
 
         t = sol["t"][...] * L
         t = np.append(
@@ -514,7 +515,7 @@ def gen_apds(data, apd_value):
             ).ravel(),
             t[-1],
         )
-        sp = CollocatorSpline(sol["t"][...], y, sol["ypold"][:-2].reshape(y.shape), P)
+        sp = CollocatorSpline(sol["t"][...], y, sol["ypold"][: N * node].reshape(y.shape), P)
         _cs = lambda x: sp(x / L)[..., 0]
         APD = compute_apd(y[:, 0], y[:, 1], t, 1 - apd_value * 1e-2, _index=i, _cs=_cs)
         # print(f"{i:4d} : {APD:.8f}")
@@ -1328,9 +1329,12 @@ class DispersionCurve:
                 t[-1],
             )
             if self.actual_spatial_period:
-                t *= file["basic_info/spatial_period"][0] * 2
-                if file["basic_info/pmask"][1] == (file["basic_info/np"][0] - 1):
-                    t *= self.alpha[index] / t[-1]
+                if f"{sol_index}/domain_length" in file:
+                    t *= float(file[f"{sol_index}/domain_length"][0])
+                else:
+                    t *= file["basic_info/spatial_period"][0] * 2
+                    if file["basic_info/pmask"][1] == (file["basic_info/np"][0] - 1):
+                        t *= self.alpha[index] / t[-1]
                 if self.center_wave:
                     t -= t[-1] * 0.5
             y = file[f"{sol_index}/state_curr"][self.profile_index :: node][: len(t)]

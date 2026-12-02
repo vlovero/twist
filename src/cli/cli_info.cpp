@@ -376,7 +376,7 @@ int InfoArgs::run()
     std::vector<int> indices = compute_selected_indices(which_indices, ngroups);
 
     if (get_length) {
-        if (file_type == TWIST::FileType::continuation) {
+        if (file_type == TWIST::FileType::continuation || file_type == TWIST::FileType::pulse_continuation) {
             fmt::println(COLOR_MAGENTA "There are {} solutions in '{}'" COLOR_RESET, ngroups, file);
             for (const auto &bname : get_hopf_branch_names(h5_file)) {
                 H5::Group bg = h5_file.openGroup(fmt::format("hopf_branches/{}", bname));
@@ -411,7 +411,7 @@ int InfoArgs::run()
             }
         }
     }
-    if (show_params && (file_type == TWIST::FileType::continuation || file_type == TWIST::FileType::bifurcation_points)) {
+    if (show_params && (file_type == TWIST::FileType::continuation || file_type == TWIST::FileType::pulse_continuation || file_type == TWIST::FileType::bifurcation_points)) {
         int parnum;
         std::vector<int> pindices;
         const std::string spec_file = find_spec_file_from_meta(group);
@@ -483,6 +483,56 @@ int InfoArgs::run()
                     count_hopf_solution_types(bg, nb, n_torus, n_fold, n_pd, n_ns);
                     fmt::println("  - {}: {} solutions, floquet={}/{}, bifs(fold={}, pd={}, ns={})", bname, nb, n_floq, nb, n_fold, n_pd, n_ns);
                 }
+            }
+        }
+        else if (file_type == TWIST::FileType::pulse_continuation) {
+            fmt::println("file type    : pulse continuation");
+            fmt::println("ran in       : {}", directory);
+            fmt::println("command line : {}", cmdline);
+            if (h5_file.nameExists("basic_info")) {
+                H5::Group basic = h5_file.openGroup("basic_info");
+                char *btype = nullptr;
+                int free_len_flag = 1;
+                double eps0_target = 0.0, eps1_target = 0.0;
+                if (basic.nameExists("boundary_type")) {
+                    deserialize(basic, "boundary_type", btype);
+                }
+                if (basic.nameExists("free_length")) {
+                    deserialize(basic, "free_length", free_len_flag);
+                }
+                if (basic.nameExists("eps0_target")) {
+                    deserialize(basic, "eps0_target", eps0_target);
+                }
+                if (basic.nameExists("eps1_target")) {
+                    deserialize(basic, "eps1_target", eps1_target);
+                }
+                fmt::println("boundary     : {} ({})", btype ? btype : "projection", free_len_flag ? "Free-L" : "Fixed-L");
+                if (free_len_flag) {
+                    fmt::println("target eps   : eps0={:.6g}, eps1={:.6g}", eps0_target, eps1_target);
+                }
+                free(btype);
+            }
+            if (ngroups > 0 && h5_file.nameExists("0")) {
+                const int sidx = indices.empty() ? 0 : std::clamp(indices[0], 0, (int)ngroups - 1);
+                H5::Group sg = h5_file.openGroup(fmt::format("{}", sidx));
+                double dom_len = 0.0, d0 = 0.0, d1 = 0.0;
+                int ns = 0, nu = 0;
+                if (sg.nameExists("domain_length")) {
+                    deserialize(sg, "domain_length", dom_len);
+                }
+                if (sg.nameExists("eps0")) {
+                    deserialize(sg, "eps0", d0);
+                }
+                if (sg.nameExists("eps1")) {
+                    deserialize(sg, "eps1", d1);
+                }
+                if (sg.nameExists("ns")) {
+                    deserialize(sg, "ns", ns);
+                }
+                if (sg.nameExists("nu")) {
+                    deserialize(sg, "nu", nu);
+                }
+                fmt::println("sol [{}]     : L={:.6g}, eps0={:.6g}, eps1={:.6g}, ns={}, nu={}", sidx, dom_len, d0, d1, ns, nu);
             }
         }
         else if (file_type == TWIST::FileType::spectrum) {

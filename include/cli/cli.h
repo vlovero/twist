@@ -13,6 +13,9 @@
 #endif
 #include "cli/cli_postprocess.h"
 #include "cli/cli_preprocess.h"
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+#include "cli/cli_pulse.h"
+#endif
 #include "cli/cli_simulate.h"
 #include "cli/cli_solve.h"
 #include "cli/cli_tools.h"
@@ -39,6 +42,9 @@ struct TWISTArgs : public argparse::Args
     SimulateArgs &simulate_args = subcommand("simulate");
 #ifdef TWIST_INCLUDE_LOCAL_CONTINUATION
     LocalContinuationArgs &local_continuation_args = subcommand("local-continuation");
+#endif
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+    PulseArgs &pulse_args = subcommand("pulse");
 #endif
 
     int run() override
