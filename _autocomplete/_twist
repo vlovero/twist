@@ -334,6 +334,25 @@ _twist() {
                         '*--rest-state=[override initial asymptotic equilibrium state vector]:rest_state:' \
                         '--rest-from-endpoints[initialize equilibrium guess from endpoint average]' \
                         '--no-center[do not cyclically rotate periodic input profiles]' \
+                        '--init-method=[initialization method]:init_method:(radau_dg1 radau_dg2 radau_dg3 direct)' \
+                        '--time-ode=[time duration for local ODE stimulus]:time:' \
+                        '--stim-time=[time at which stimulation is applied to variable 0]:time:' \
+                        '--stim-dur=[duration for which stimulation is applied to variable 0]:duration:' \
+                        '--stim-amp=[amplitude of stimulation applied to variable 0]:amplitude:' \
+                        '--init-num-space=[grid points for local ODE stimulus]:points:' \
+                        '--init-ncol=[spatial GL stages for radau_dg* initialization]:ncol:' \
+                        '--init-geps=[AMR tolerance for radau_dg* initialization]:geps:' \
+                        '--init-steady-tol=[steady convergence tolerance for radau_dg* initialization]:steady_tol:' \
+                        '--init-rtol=[temporal relative tolerance for radau_dg* initialization]:rtol:' \
+                        '--init-atol=[temporal absolute tolerance for radau_dg* initialization]:atol:' \
+                        '--init-min-nodes=[minimum AMR nodes for radau_dg* initialization]:min_nodes:' \
+                        '--init-max-nodes=[maximum AMR nodes for radau_dg* initialization]:max_nodes:' \
+                        '--init-no-adapt[disable AMR during radau_dg* initialization]' \
+                        '--init-max-steps=[maximum accepted Radau steps for radau_dg* initialization]:max_steps:' \
+                        '--init-max-time=[maximum simulation time cap for radau_dg* initialization]:max_time:' \
+                        '--init-speed=[initial wave speed estimate for radau_dg* initialization]:init_speed:' \
+                        '--init-refine-rest-state[refine rest state before local ODE stimulus]' \
+                        '--init-domain-length=[override domain length L during radau_dg* initialization]:length:' \
                         '--eps=[target endpoint distance (Free-L mode)]:eps:' \
                         '--eps0=[target left endpoint distance (Free-L mode)]:eps0:' \
                         '--eps1=[target right endpoint distance (Free-L mode)]:eps1:' \

@@ -1,6 +1,8 @@
 #include "cli/load.h"
 #include "collocator.h"
 #include "libloader.h"
+#include "numpy_like.h"
+#include "preprocess/radau_ivp_init.h"
 #include "pulse/projection_bc.h"
 #include "pulse/pulse_collocator.h"
 #include "serialize.h"
@@ -1044,6 +1046,119 @@ namespace
             }
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Test 6: Co-moving Radau DG initialization for traveling pulses
+    // (ODE stimulus -> Radau -> PulseCollocator, DAE nodal relaxation,
+    //  Collocator relaxation, and input validation).
+    // -------------------------------------------------------------------------
+    void test_6_radau_ivp_initialization()
+    {
+        const std::string fhn_spec = "example_models/fhn.json";
+        const std::string fhn_lib = fmt::format(".cache/models/lib/fhn{}", TWIST_LIB_EXT);
+        if (!std::filesystem::exists(fhn_spec) || !std::filesystem::exists(fhn_lib)) {
+            fmt::println("[Test 6] SKIPPED (run from repo root with compiled fhn model)");
+            return;
+        }
+
+        fmt::println("[Test 6] Traveling pulse Radau DG initialization (ODE stimulus + DAE relaxation)...");
+        auto [name, func, fjac, pjac, node, p, diffusion, L, lib] = load_base_twave_data_from_spec(fhn_spec, "default");
+        func_t func_ode = (func_t)dlsym(lib, "func_ode");
+        func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
+        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+        require(func_ode != nullptr && fjac_ode != nullptr && fpjac != nullptr && fhess_vec != nullptr,
+            "fhn library missing required symbols for Test 6");
+
+        TWIST::RadauIVPConfig cfg;
+        cfg.st = 3; // RADAU_DG2
+        cfg.ncol = 8;
+        cfg.min_nodes = 20;
+        cfg.max_nodes = 150;
+        cfg.geps = 1e-7;
+        cfg.steady_tol = 1e-6;
+        cfg.quiet = true;
+
+        const double rest_ode[2] = { 0.0, 0.0 };
+        const double yhat[3] = { 0.0, 0.0, 0.0 };
+        const double target_eps = 1e-5;
+
+        // Input validation checks
+        bool caught_bad_tf = false;
+        try {
+            TWIST::PulseCollocator::initFromODEWithRadau(
+                10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
+                2, 600, rest_ode, 0.0, { 1.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
+                cfg, yhat, true, target_eps, target_eps, true, false);
+        }
+        catch (const std::invalid_argument &) {
+            caught_bad_tf = true;
+        }
+        require(caught_bad_tf, "initFromODEWithRadau should reject non-positive tf_ode");
+
+        // 1. Initialize from scratch using local ODE stimulus + RADAU_DG2
+        TWIST::PulseCollocator pulse_ode = TWIST::PulseCollocator::initFromODEWithRadau(
+            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
+            2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
+            cfg, yhat, true, target_eps, target_eps, true, false);
+        require(pulse_ode.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 prepareFreeLengthTarget after ODE Radau failed");
+        require(!pulse_ode.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 ODE Radau PulseCollocator solve failed");
+
+        std::vector<double> r1(pulse_ode.NUnknowns() + 2, 0.0), yp1(pulse_ode.NUnknowns() + 2, 0.0);
+        pulse_ode.evaluatePulseResidual(r1.data(), yp1.data());
+        const double rnorm1 = norm2(r1.data(), pulse_ode.NUnknowns() + 2);
+        const double c_ref = pulse_ode.waveSpeed();
+        double d0_1 = 0.0, d1_1 = 0.0;
+        pulse_ode.endpointDistances(d0_1, d1_1);
+        fmt::println("  [ODE->RADAU_DG2->Pulse] c={:.10f}, L={:.3f}, ||F||={:.3e}, eps=({:.3e}, {:.3e})",
+            c_ref, pulse_ode.spatialPeriod(), rnorm1, d0_1, d1_1);
+        require(rnorm1 < 1e-12, fmt::format("Test 6 ODE Radau residual too large: {:.3e}", rnorm1));
+        require(std::abs(d0_1 - target_eps) < 1e-12 && std::abs(d1_1 - target_eps) < 1e-12, "Test 6 endpoint mismatch");
+
+        // 2. Relax a perturbed Collocator via initFromCollocatorWithRadau (RADAU_DG1)
+        TWIST::RadauIVPConfig cfg1 = cfg;
+        cfg1.st = 2; // RADAU_DG1
+        cfg1.init_speed = c_ref * 1.15;
+        TWIST::PulseCollocator pulse_col_relaxed = TWIST::PulseCollocator::initFromCollocatorWithRadau(
+            10, pulse_ode, fpjac, fhess_vec, L, cfg1, yhat, true, target_eps, target_eps, true);
+        require(pulse_col_relaxed.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 prepareFreeLengthTarget after Collocator Radau failed");
+        require(!pulse_col_relaxed.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 Collocator Radau PulseCollocator solve failed");
+        std::vector<double> r2(pulse_col_relaxed.NUnknowns() + 2, 0.0), yp2(pulse_col_relaxed.NUnknowns() + 2, 0.0);
+        pulse_col_relaxed.evaluatePulseResidual(r2.data(), yp2.data());
+        const double rnorm2 = norm2(r2.data(), pulse_col_relaxed.NUnknowns() + 2);
+        fmt::println("  [Collocator(1.15c)->RADAU_DG1->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}",
+            pulse_col_relaxed.waveSpeed(), std::abs(pulse_col_relaxed.waveSpeed() - c_ref), rnorm2);
+        require(rnorm2 < 1e-12 && std::abs(pulse_col_relaxed.waveSpeed() - c_ref) < 1e-9,
+            "Test 6 Collocator Radau relaxation failed to recover stable pulse");
+
+        // 3. Relax nodal DAE data via initFromNodalDAEWithRadau (RADAU_DG3)
+        const size_t n_nodal = 80;
+        std::vector<double> t_nodal = linspace(0.0, 1.0, n_nodal);
+        std::vector<double> y_nodal(n_nodal * node);
+        pulse_ode.denseOutput(t_nodal.data(), n_nodal, y_nodal.data());
+        TWIST::RadauIVPConfig cfg3 = cfg;
+        cfg3.st = 4; // RADAU_DG3
+        TWIST::PulseCollocator pulse_nodal = TWIST::PulseCollocator::initFromNodalDAEWithRadau(
+            10, func, fjac, pjac, fpjac, fhess_vec, node, n_nodal, t_nodal.data(), y_nodal.data(), c_ref * 0.9,
+            diffusion, L, p.size(), p.data(), cfg3, yhat, true, target_eps, target_eps, true);
+        require(pulse_nodal.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 prepareFreeLengthTarget after nodal DAE Radau failed");
+        require(!pulse_nodal.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
+            "Test 6 nodal DAE Radau PulseCollocator solve failed");
+        std::vector<double> r3(pulse_nodal.NUnknowns() + 2, 0.0), yp3(pulse_nodal.NUnknowns() + 2, 0.0);
+        pulse_nodal.evaluatePulseResidual(r3.data(), yp3.data());
+        const double rnorm3 = norm2(r3.data(), pulse_nodal.NUnknowns() + 2);
+        fmt::println("  [NodalDAE(0.9c)->RADAU_DG3->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}",
+            pulse_nodal.waveSpeed(), std::abs(pulse_nodal.waveSpeed() - c_ref), rnorm3);
+        require(rnorm3 < 1e-12 && std::abs(pulse_nodal.waveSpeed() - c_ref) < 1e-9,
+            "Test 6 nodal DAE Radau relaxation failed to recover stable pulse");
+
+        dlclose(lib);
+    }
 } // namespace
 
 int main()
@@ -1053,6 +1168,7 @@ int main()
     test_3_exact_sech2_pulse();
     test_5_moving_equilibrium_continuation();
     test_4_compiled_fhn_and_perf();
+    test_6_radau_ivp_initialization();
     fmt::println("ALL PULSE TESTS PASSED");
     return 0;
 }
