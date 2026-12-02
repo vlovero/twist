@@ -6,7 +6,12 @@
 #include "continuation.h"
 #include "fmt/core.h"
 #include "libloader.h"
+#include "modulating/spatial_slice.h"
+#include "numpy_like.h"
+#include "preprocess/preprocess.h"
+#include "preprocess/radau_ivp_init.h"
 #include "serialize.h"
+#include "tools/helpers.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -26,6 +31,88 @@ namespace TWIST
         void pulse_sigint_handler(int)
         {
             pulse_sigint_received = 1;
+        }
+
+        template <typename EvalFn>
+        PulseCollocator build_pulse_from_dae_radau(
+            size_t ncol,
+            func_t func,
+            func_t fjac,
+            pjac_t pjac,
+            fpjac_t fpjac,
+            fhess_vec_t fhess_vec,
+            size_t node_twave,
+            size_t nn_init,
+            const double *t_init,
+            EvalFn &&eval_at_colloc_pts,
+            double c_init,
+            const std::vector<std::pair<int, double>> &diffusion,
+            double L,
+            size_t np,
+            const double *p_in,
+            const RadauIVPConfig &radau_cfg,
+            const double *yhat_init,
+            bool free_length,
+            double eps0,
+            double eps1,
+            bool center_tail)
+        {
+            if (nn_init < 2) {
+                throw std::runtime_error("[PulseCollocator] DAE initial profile requires at least 2 grid nodes");
+            }
+            if ((ncol < 1) || (ncol > (GL_methods.size() - 1))) {
+                throw std::invalid_argument(fmt::format("Invalid number of collocation points {} (1-{} supported)", ncol, GL_methods.size() - 1));
+            }
+            if (L <= 0.0) {
+                throw std::invalid_argument("[PulseCollocator] domain length L must be positive");
+            }
+
+            std::vector<double> t_radau_storage;
+            const double *t_radau = t_init;
+            size_t nn_radau = nn_init;
+            if (nn_init > radau_cfg.max_nodes) {
+                nn_radau = std::max<size_t>(radau_cfg.min_nodes, std::min<size_t>(60, radau_cfg.max_nodes));
+                t_radau_storage = linspace(0.0, 1.0, nn_radau);
+                t_radau = t_radau_storage.data();
+            }
+
+            SpatialSlice tmp_sl;
+            tmp_sl.init(radau_cfg.ncol, node_twave, nn_radau, t_radau, func, fjac, pjac, diffusion, L);
+            const size_t npts = tmp_sl.nPoints();
+            std::vector<double> xi_pts(npts);
+            for (size_t q = 0; q < npts; q++) {
+                if (q == npts - 1) {
+                    xi_pts[q] = 1.0;
+                }
+                else {
+                    const size_t k = q / (radau_cfg.ncol + 1);
+                    const size_t s = q % (radau_cfg.ncol + 1);
+                    xi_pts[q] = (s == 0) ? tmp_sl.t[k] : (tmp_sl.t[k] + tmp_sl.c_c[s - 1] * tmp_sl.h[k]);
+                }
+            }
+
+            std::vector<double> y_pts(npts * node_twave);
+            eval_at_colloc_pts(npts, xi_pts.data(), y_pts.data());
+            // SpatialSlice enforces exact periodic continuity across tau = 0, 1.
+            memcpy(&y_pts[(npts - 1) * node_twave], y_pts.data(), node_twave * sizeof(double));
+
+            const double use_c = (radau_cfg.init_speed != 0.0) ? radau_cfg.init_speed : ((c_init != 0.0) ? c_init : 1.0);
+            std::vector<double> p_use(p_in, p_in + np);
+            p_use[0] = use_c;
+
+            RadauIVPInitializer init;
+            RadauIVPResult res;
+            {
+                OpenBLASThreadContext __openblas_context(1);
+                init.initFromDAEProfile(func, fjac, pjac, node_twave, diffusion, L, p_use.data(), np, nn_radau, t_radau, y_pts.data(), use_c, radau_cfg);
+                res = init.run();
+            }
+
+            return PulseCollocator::initFromRadauResult(
+                init, res, ncol, func, fjac, pjac, fpjac, fhess_vec,
+                node_twave, np, p_use.data(), diffusion, L,
+                radau_cfg.steady_tol, radau_cfg.quiet,
+                yhat_init, free_length, eps0, eps1, center_tail);
         }
     } // namespace
 
@@ -1052,6 +1139,193 @@ namespace TWIST
         ::serialize<int>(group, "ns", (int)m_proj_ws.m_ns);
         ::serialize<int>(group, "nu", (int)m_proj_ws.m_nu);
         ::serialize<double>(group, "domain_length", spatialPeriod());
+    }
+
+    PulseCollocator PulseCollocator::initFromRadauResult(
+        const RadauIVPInitializer &init,
+        const RadauIVPResult &res,
+        const size_t ncol,
+        func_t func,
+        func_t fjac,
+        pjac_t pjac,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        const size_t node_twave,
+        const size_t np,
+        const T *p_in,
+        const std::vector<std::pair<int, T>> &diffusion,
+        const T spatial_period_unscaled,
+        const T steady_tol,
+        const bool quiet,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1,
+        const bool center_tail)
+    {
+        if (!report_radau_ivp_result(res, steady_tol, quiet)) {
+            throw std::runtime_error("[PulseCollocator] Radau IVP wave collapsed to a spatially uniform state");
+        }
+        if ((ncol < 1) || (ncol > (GL_methods.size() - 1))) {
+            throw std::invalid_argument(fmt::format("Invalid number of collocation points {} (1-{} supported)", ncol, GL_methods.size() - 1));
+        }
+
+        size_t nnodes_out = 0;
+        double *t_out = nullptr;
+        double *u_out = nullptr;
+        double wave_speed_out = res.wave_speed;
+        init.exportInitialData(nnodes_out, &t_out, &u_out, wave_speed_out);
+
+        std::vector<T> p_init(p_in, p_in + np);
+        p_init[0] = (wave_speed_out != 0.0) ? wave_speed_out : 0.014658;
+
+        Collocator col(ncol, func, fjac, pjac, node_twave, nnodes_out, t_out, u_out, np, p_init.data(), diffusion, 0.5 * spatial_period_unscaled);
+        free(t_out);
+        free(u_out);
+
+        std::vector<T> endpoint_yhat;
+        const T *use_yhat = yhat_init;
+        if (use_yhat == nullptr) {
+            endpoint_yhat.resize(node_twave);
+            const T *y0 = col.y();
+            const T *yn = &col.y()[col.NUnknowns() - node_twave];
+            for (size_t i = 0; i < node_twave; i++) {
+                endpoint_yhat[i] = 0.5 * (y0[i] + yn[i]);
+            }
+            use_yhat = endpoint_yhat.data();
+        }
+
+        return PulseCollocator(col, fpjac, fhess_vec, use_yhat, free_length, eps0, eps1, center_tail);
+    }
+
+    PulseCollocator PulseCollocator::initFromODEWithRadau(
+        const size_t ncol,
+        func_t func_ode,
+        func_t fjac_ode,
+        func_t func,
+        func_t fjac,
+        pjac_t pjac,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        const size_t node_ode,
+        const size_t Nx_ode,
+        const RP(T) rest_state_ode,
+        const T tf_ode,
+        const std::tuple<double, double, double> &stim,
+        const std::vector<std::pair<int, T>> &diffusion,
+        const T L,
+        const size_t np,
+        const T *p_in,
+        const RadauIVPConfig &radau_cfg,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1,
+        const bool center_tail,
+        const bool refine_rest_state)
+    {
+        if (func_ode == nullptr || fjac_ode == nullptr) {
+            throw std::runtime_error("[PulseCollocator] model library is missing func_ode or fjac_ode");
+        }
+        if (tf_ode <= 0.0) {
+            throw std::invalid_argument("--time-ode must be positive");
+        }
+        if (L <= 0.0) {
+            throw std::invalid_argument("[PulseCollocator] domain length L must be positive");
+        }
+
+        std::vector<double> rest_ode_work(rest_state_ode, rest_state_ode + node_ode);
+        std::vector<double> x_ode = linspace(0.0, L, Nx_ode);
+        std::vector<double> teval = linspace(0.0, tf_ode, Nx_ode);
+        std::vector<double> y_ode(Nx_ode * node_ode);
+
+        run_local_ode_pulse(func_ode, fjac_ode, p_in, Nx_ode, node_ode, rest_ode_work.data(), tf_ode, stim, teval, y_ode.data(), false, refine_rest_state, false);
+
+        std::vector<T> p_init(p_in, p_in + np);
+        const size_t node_twave = node_ode + diffusion.size();
+        RadauIVPInitializer init;
+        RadauIVPResult res;
+        {
+            OpenBLASThreadContext __openblas_context(1);
+            init.initFromODEProfile(func, fjac, pjac, node_ode, diffusion, L, p_init.data(), np, Nx_ode, x_ode.data(), y_ode.data(), tf_ode, radau_cfg);
+            res = init.run();
+        }
+
+        return initFromRadauResult(
+            init, res, ncol, func, fjac, pjac, fpjac, fhess_vec,
+            node_twave, np, p_init.data(), diffusion, L,
+            radau_cfg.steady_tol, radau_cfg.quiet,
+            yhat_init, free_length, eps0, eps1, center_tail);
+    }
+
+    PulseCollocator PulseCollocator::initFromNodalDAEWithRadau(
+        const size_t ncol,
+        func_t func,
+        func_t fjac,
+        pjac_t pjac,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        const size_t node_twave,
+        const size_t nn_init,
+        const T *t_init,
+        const T *y_nodal,
+        const T c_init,
+        const std::vector<std::pair<int, T>> &diffusion,
+        const T L,
+        const size_t np,
+        const T *p_in,
+        const RadauIVPConfig &radau_cfg,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1,
+        const bool center_tail)
+    {
+        return build_pulse_from_dae_radau(
+            ncol, func, fjac, pjac, fpjac, fhess_vec,
+            node_twave, nn_init, t_init,
+            [&](size_t npts, const double *xi, double *y_out) {
+                interp(y_out, npts, xi, t_init, y_nodal, (ptrdiff_t)nn_init, (ptrdiff_t)node_twave);
+            },
+            c_init, diffusion, L, np, p_in, radau_cfg,
+            yhat_init, free_length, eps0, eps1, center_tail);
+    }
+
+    PulseCollocator PulseCollocator::initFromCollocatorWithRadau(
+        const size_t ncol,
+        const Collocator &src_col,
+        fpjac_t fpjac,
+        fhess_vec_t fhess_vec,
+        const T L_override,
+        const RadauIVPConfig &radau_cfg,
+        const T *yhat_init,
+        const bool free_length,
+        const T eps0,
+        const T eps1,
+        const bool center_tail)
+    {
+        Collocator &col_mut = const_cast<Collocator &>(src_col);
+        const size_t np = src_col.getNParam();
+        std::vector<T> p_use(src_col.p(), src_col.p() + np);
+        double L_use = src_col.unscaledSpatialPeriod();
+        if (L_override > 0.0) {
+            L_use = L_override;
+#ifdef TEST_WAVE_NUMBER_PARAM
+            const size_t sps_idx = np - 2;
+#else
+            const size_t sps_idx = np - 1;
+#endif
+            p_use[sps_idx] = 1.0;
+        }
+
+        return build_pulse_from_dae_radau(
+            ncol, src_col.func(), src_col.fjac(), src_col.pjac(), fpjac, fhess_vec,
+            src_col.getNode(), src_col.getNNodes(), col_mut.t(),
+            [&](size_t npts, const double *xi, double *y_out) {
+                src_col.denseOutput(xi, npts, y_out);
+            },
+            src_col.waveSpeed(), src_col.getDiffusion(), L_use, np, p_use.data(), radau_cfg,
+            yhat_init, free_length, eps0, eps1, center_tail);
     }
 
     void pulse_continuation_work_loop(

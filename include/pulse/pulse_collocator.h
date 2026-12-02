@@ -7,6 +7,10 @@
 
 namespace TWIST
 {
+    struct RadauIVPConfig;
+    struct RadauIVPResult;
+    class RadauIVPInitializer;
+
     class PulseCollocator : public Collocator
     {
     protected:
@@ -104,6 +108,94 @@ namespace TWIST
             const std::string &tag,
             const std::string &prefix = "",
             const SolutionTypes solution_type = SolutionTypes::regular);
+
+        /// Build a PulseCollocator from a completed RadauIVPInitializer run.
+        static PulseCollocator initFromRadauResult(
+            const RadauIVPInitializer &init,
+            const RadauIVPResult &res,
+            size_t ncol,
+            func_t func,
+            func_t fjac,
+            pjac_t pjac,
+            fpjac_t fpjac,
+            fhess_vec_t fhess_vec,
+            size_t node_twave,
+            size_t np,
+            const T *p_in,
+            const std::vector<std::pair<int, T>> &diffusion,
+            T spatial_period_unscaled,
+            T steady_tol,
+            bool quiet,
+            const T *yhat_init = nullptr,
+            bool free_length = true,
+            T eps0 = 0.0,
+            T eps1 = 0.0,
+            bool center_tail = true);
+
+        /// Initialize a PulseCollocator via local ODE stimulation and co-moving Radau DG IVP integration.
+        static PulseCollocator initFromODEWithRadau(
+            size_t ncol,
+            func_t func_ode,
+            func_t fjac_ode,
+            func_t func,
+            func_t fjac,
+            pjac_t pjac,
+            fpjac_t fpjac,
+            fhess_vec_t fhess_vec,
+            size_t node_ode,
+            size_t Nx_ode,
+            const RP(T) rest_state_ode,
+            T tf_ode,
+            const std::tuple<double, double, double> &stim,
+            const std::vector<std::pair<int, T>> &diffusion,
+            T L,
+            size_t np,
+            const T *p_in,
+            const RadauIVPConfig &radau_cfg,
+            const T *yhat_init = nullptr,
+            bool free_length = true,
+            T eps0 = 0.0,
+            T eps1 = 0.0,
+            bool center_tail = true,
+            bool refine_rest_state = false);
+
+        /// Initialize a PulseCollocator by relaxing a nodal DAE profile with co-moving Radau DG IVP integration.
+        static PulseCollocator initFromNodalDAEWithRadau(
+            size_t ncol,
+            func_t func,
+            func_t fjac,
+            pjac_t pjac,
+            fpjac_t fpjac,
+            fhess_vec_t fhess_vec,
+            size_t node_twave,
+            size_t nn_init,
+            const T *t_init,
+            const T *y_nodal,
+            T c_init,
+            const std::vector<std::pair<int, T>> &diffusion,
+            T L,
+            size_t np,
+            const T *p_in,
+            const RadauIVPConfig &radau_cfg,
+            const T *yhat_init = nullptr,
+            bool free_length = true,
+            T eps0 = 0.0,
+            T eps1 = 0.0,
+            bool center_tail = true);
+
+        /// Initialize a PulseCollocator by relaxing an existing Collocator profile with co-moving Radau DG IVP integration.
+        static PulseCollocator initFromCollocatorWithRadau(
+            size_t ncol,
+            const Collocator &src_col,
+            fpjac_t fpjac,
+            fhess_vec_t fhess_vec,
+            T L_override,
+            const RadauIVPConfig &radau_cfg,
+            const T *yhat_init = nullptr,
+            bool free_length = true,
+            T eps0 = 0.0,
+            T eps1 = 0.0,
+            bool center_tail = true);
     };
 
     void pulse_continuation_work_loop(

@@ -2,6 +2,12 @@
 
 #include "shared.h"
 #include <tuple>
+#include <vector>
+
+namespace TWIST
+{
+    struct RadauIVPResult;
+}
 
 enum PreprocessingMethods
 {
@@ -29,6 +35,10 @@ enum SimulationMethods
 };
 
 double *add_velocities(const int nside, const double *x, const double *y, const ptrdiff_t Nx, const ptrdiff_t node, const std::vector<std::pair<int, double>> &diffusion);
+
+bool run_local_ode_pulse(func_t func_ode, func_t fjac_ode, const double *p, size_t Nx, size_t node, const RP(double) rest_state, double tf_ode, const std::tuple<double, double, double> &stim, const std::vector<double> &teval, double *y, bool display, bool refine_rest_state, bool stop_at_ode);
+
+bool report_radau_ivp_result(const TWIST::RadauIVPResult &res, double steady_tol, bool quiet);
 
 void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, const char *paramter_set, const double L, const double *p, const size_t Nx, const size_t node, const RP(double) rest_state, const double tf_ode, const double tf_pde, const std::tuple<double, double, double> stim, const std::vector<std::pair<int, double>> &diffusion, PreprocessingMethods method, const bool display, const bool refine_rest_state, const bool stop_at_ode);
 
