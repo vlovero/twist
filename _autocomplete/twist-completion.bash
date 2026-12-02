@@ -7,7 +7,7 @@ _twist_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmd="${COMP_WORDS[1]}"
 
-    subcmds="build initialize solve continuation hopf postprocess visualize info tools import simulate local-continuation pulse"
+    subcmds="build initialize initialize-pulse solve continuation hopf postprocess visualize info tools import simulate local-continuation pulse"
 
     # 1. Complete the first argument (subcommands or top-level flags)
     if [[ ${COMP_CWORD} -eq 1 ]]; then
@@ -57,8 +57,11 @@ _twist_completions() {
         local-continuation)
             opts="-h --help --parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"
             ;;
+        initialize-pulse)
+            opts="-h --help -p --parameter-set --from-data -m --method --time-ode --stim-time --stim-dur --stim-amp --num-space --ncol --geps --steady-tol --rtol --atol --min-nodes --max-nodes --no-adapt --max-steps --max-time --init-speed -r --refine-rest-state --domain-length --pulse-ncol --rest-state --rest-from-endpoints --no-center --eps --eps0 --eps1 --fixed-length --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -o --output --plot --plot-dense -v --verbose -q --quiet"
+            ;;
         pulse)
-            opts="-h --help --parameter-set --from-data --rest-state --rest-from-endpoints --no-center --init-method --time-ode --stim-time --stim-dur --stim-amp --init-num-space --init-ncol --init-geps --init-steady-tol --init-rtol --init-atol --init-min-nodes --init-max-nodes --init-no-adapt --init-max-steps --init-max-time --init-speed --init-refine-rest-state --init-domain-length --eps --eps0 --eps1 --fixed-length --solve-only --plot --plot-dense -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --ncol --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -q --solve-quietly -v --verbose -t --tag --prefix"
+            opts="-h --help --parameter-set --from-data --rest-state --rest-from-endpoints --no-center --eps --eps0 --eps1 --fixed-length --solve-only --plot --plot-dense -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --ncol --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -q --solve-quietly -v --verbose -t --tag --prefix"
             ;;
         *)
             opts=""

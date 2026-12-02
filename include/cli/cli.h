@@ -14,6 +14,7 @@
 #include "cli/cli_postprocess.h"
 #include "cli/cli_preprocess.h"
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
+#include "cli/cli_initialize_pulse.h"
 #include "cli/cli_pulse.h"
 #endif
 #include "cli/cli_simulate.h"
@@ -44,6 +45,7 @@ struct TWISTArgs : public argparse::Args
     LocalContinuationArgs &local_continuation_args = subcommand("local-continuation");
 #endif
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
+    InitializePulseArgs &initialize_pulse_args = subcommand("initialize-pulse");
     PulseArgs &pulse_args = subcommand("pulse");
 #endif
 
