@@ -1230,6 +1230,21 @@ namespace TWIST
         m_colmat.solve(b, x);
     }
 
+    int PulseCollocator::setupABPencilForSpectrum(T **A, T **B, const bool include_c)
+    {
+        const int saved_nparam = m_nparam;
+        m_nparam = include_c ? 1 : 0;
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, (size_t)m_nparam);
+
+        generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
+        *A = m_colmat.dense(false);
+        *B = (T *)calloc(N * N, sizeof(T));
+        fillSpectrumMassMatrix(N, *B);
+
+        m_nparam = saved_nparam;
+        return (int)N;
+    }
+
     void PulseCollocator::writePulseHeader(H5::H5File &file, const std::string &name) const
     {
         std::vector<int> diffusion_indices;

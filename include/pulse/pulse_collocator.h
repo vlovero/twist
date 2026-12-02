@@ -116,6 +116,7 @@ namespace TWIST
         void updatePulseJacobianColmat(RP(T) v = nullptr);
         void pulseJacobianGemv(T beta, RP(T) y, T alpha, const RP(T) x) const;
         void pulseJacobianSolve(const RP(T) b, RP(T) x);
+        int setupABPencilForSpectrum(T **A, T **B, const bool include_c = false) override;
 
         void serializePulse(
             const std::string &name,

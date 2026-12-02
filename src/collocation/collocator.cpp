@@ -1466,25 +1466,15 @@ namespace TWIST
         free(tmp);
     }
 
-    int Collocator::setupABPencilForSpectrum(T **A, T **B, const bool include_c)
+    void Collocator::fillSpectrumMassMatrix(const size_t N, RP(T) B) const
     {
-        size_t N, row_offset, r, k, j, i;
-        T M[m_node * m_node];
-        T D[m_node];
+        size_t row_offset, r, k, j, i;
+        std::vector<T> M(m_node * m_node, 0.0);
+        std::vector<T> D(m_node, 0.0);
         auto to_delete = indicesToDelete();
 
-        m_nparam = include_c;
-        N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, m_nparam);
-
-        generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
-        *A = m_jac_csc.dense();
-        *B = (T *)calloc(N * N, sizeof(T));
-
-        memset(M, 0, m_node * m_node * sizeof(T));
-        memset(D, 0, m_node * sizeof(T));
-
-        for (const auto &[k, dk] : m_diffusion) {
-            D[k] = dk;
+        for (const auto &[idx, dk] : m_diffusion) {
+            D[idx] = dk;
         }
 
         // setup little M for filling in blocks
@@ -1504,13 +1494,25 @@ namespace TWIST
 
         row_offset = 0;
         r = m_node * (c_nstages + 1);
-        T *BB = *B;
         for (k = 0; k < (m_nnodes - 1); k++) {
-            fillBBlockGGEV(&BB[row_offset * N + row_offset], N, M, m_h[k]);
+            fillBBlockGGEV(&B[row_offset * N + row_offset], N, M.data(), m_h[k]);
             row_offset += r;
         }
+    }
 
-        return N;
+    int Collocator::setupABPencilForSpectrum(T **A, T **B, const bool include_c)
+    {
+        const int saved_nparam = m_nparam;
+        m_nparam = include_c ? 1 : 0;
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, m_nparam);
+
+        generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
+        *A = m_jac_csc.dense();
+        *B = (T *)calloc(N * N, sizeof(T));
+        fillSpectrumMassMatrix(N, *B);
+
+        m_nparam = saved_nparam;
+        return (int)N;
     }
 
     void Collocator::copyCollocatorDataIntoSelf(const Collocator &other)

@@ -116,12 +116,13 @@ namespace TWIST
         T *monitorFunctionInfo(const T eps, const size_t min_nnodes, const size_t max_nnodes, size_t &nnodes_opt, const bool small_change = false) const;
         void adaptGrid(const T eps, const size_t min_nnodes, const size_t max_nnodes, const bool small_change = false);
         void fillBBlockGGEV(RP(T) block, const size_t ldblock, const RP(T) M, const T hk) const;
+        void fillSpectrumMassMatrix(const size_t N, RP(T) B) const;
         void fillSparseBBlock(const RP(T) M, const T hk, std::vector<T> &B_data, std::vector<int64_t> &B_rows, std::vector<int64_t> &B_cols, const size_t row_offset) const;
 
     public:
         std::vector<int> indicesToDelete() const;
         void setupSparseABPencilForSpectrum(sparse::RealCSCMatrix &A, sparse::RealCSCMatrix &B, const T sigma);
-        int setupABPencilForSpectrum(T **A, T **B, const bool include_c = false);
+        virtual int setupABPencilForSpectrum(T **A, T **B, const bool include_c = false);
         std::tuple<sparse::RealCSCMatrix, sparse::RealCSCMatrix, std::vector<T>, double *, ptrdiff_t> setupForSubspace(const ptrdiff_t k, const T sigma);
         void generateSubspace(const ptrdiff_t k, std::vector<T> &wr, std::vector<T> &wi, const T sigma);
         void copyCollocatorDataIntoSelf(const Collocator &other);

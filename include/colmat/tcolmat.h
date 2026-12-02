@@ -2354,6 +2354,68 @@ namespace DEV
                 return bsize * m_nblocks + node + nparam;
             }
 
+            data_t *dense(const bool forder = false) const
+            {
+                if ((m_nblocks <= 0) || (m_partitions == nullptr)) {
+                    return nullptr;
+                }
+                const ptrdiff_t N = size();
+                const ptrdiff_t node = m_partitions->node;
+                const ptrdiff_t bsize = m_partitions->bsize;
+                const ptrdiff_t nparam = m_partitions->nparam;
+                const ptrdiff_t ncolA = bsize + node;
+                const ptrdiff_t bc_row = N - node - nparam;
+                const ptrdiff_t p_col = N - nparam;
+                data_t *M = (data_t *)calloc((size_t)(N * N), sizeof(data_t));
+                auto set_entry = [&](const ptrdiff_t r, const ptrdiff_t c, const data_t &val) {
+                    M[forder ? (c * N + r) : (r * N + c)] = val;
+                };
+
+                for (ptrdiff_t i = 0; i < m_nblocks; i++) {
+                    const Partition<data_t> &partition = (m_partitions_mm != nullptr) ? m_partitions_mm[i] : m_partitions[i];
+                    const ptrdiff_t offset = i * bsize;
+                    for (ptrdiff_t c = 0; c < ncolA; c++) {
+                        for (ptrdiff_t r = 0; r < bsize; r++) {
+                            set_entry(offset + r, offset + c, partition.A[c * bsize + r]);
+                        }
+                    }
+                    if (nparam > 0) {
+                        for (ptrdiff_t q = 0; q < nparam; q++) {
+                            for (ptrdiff_t r = 0; r < bsize; r++) {
+                                set_entry(offset + r, p_col + q, partition.C[q * bsize + r]);
+                            }
+                        }
+                    }
+                }
+
+                if (m_bc != nullptr) {
+                    for (ptrdiff_t c = 0; c < node; c++) {
+                        for (ptrdiff_t r = 0; r < node; r++) {
+                            set_entry(bc_row + r, c, m_bc->BC0[c * node + r]);
+                            set_entry(bc_row + r, bc_row + c, m_bc->BC1[c * node + r]);
+                        }
+                    }
+
+                    if ((nparam > 0) && (m_bc->BCp != nullptr)) {
+                        for (ptrdiff_t q = 0; q < nparam; q++) {
+                            for (ptrdiff_t r = 0; r < node; r++) {
+                                set_entry(bc_row + r, p_col + q, m_bc->BCp[q * node + r]);
+                            }
+                        }
+                    }
+                }
+
+                if ((nparam > 0) && (m_V_mm != nullptr)) {
+                    for (ptrdiff_t c = 0; c < N; c++) {
+                        for (ptrdiff_t q = 0; q < nparam; q++) {
+                            set_entry(p_col + q, c, m_V_mm[c * nparam + q]);
+                        }
+                    }
+                }
+
+                return M;
+            }
+
             void solve(const data_t *b, data_t *x)
             {
                 TWIST_CXX_MARK_FUNCTION;
