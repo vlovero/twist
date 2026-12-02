@@ -549,8 +549,26 @@ namespace DEV
             memset(BC0, 0, node * (2 * node + nparam) * sizeof(data_t));
         }
 
-        // TODO projection bc
-        // void setProjection(const ptrdiff_t node, const ptrdiff_t nparam, const data_t *W, const double *wr, const double *wi);
+        void makeProjection(const ptrdiff_t node, const ptrdiff_t nparam, const ptrdiff_t ns, const data_t *Qs, const data_t *Qu, const data_t *BCp_in)
+        {
+            const ptrdiff_t nu = node - ns;
+            BC0 = (data_t *)realloc(BC0, node * (2 * node + nparam) * sizeof(data_t));
+            BC1 = BC0 + (node * node);
+            BCp = BC1 + (node * node);
+            memset(BC0, 0, node * (2 * node + nparam) * sizeof(data_t));
+
+            for (ptrdiff_t c = 0; c < node; c++) {
+                for (ptrdiff_t r = 0; r < ns; r++) {
+                    BC0[c * node + r] = Qs[r * node + c];
+                }
+                for (ptrdiff_t r = 0; r < nu; r++) {
+                    BC1[c * node + (ns + r)] = Qu[r * node + c];
+                }
+            }
+            if ((nparam > 0) && (BCp_in != nullptr)) {
+                memcpy(BCp, BCp_in, node * nparam * sizeof(data_t));
+            }
+        }
     };
 
     namespace internal
@@ -906,10 +924,11 @@ namespace DEV
 
                 // fill in C and B only when nparam > 0
                 if (nparam > 0) {
+                    const ptrdiff_t pjac_stride = node * std::max<ptrdiff_t>(node, nparam);
                     // evaluate parameter jacobians first and transpose them
                     TWIST_MARK_BEGIN("compute pjac");
                     for (i = 0; i < ncol; i++) {
-                        pjac(&Y[i * node], p, pmask, nparam, &work[i * node2]);
+                        pjac(&Y[i * node], p, pmask, nparam, &work[i * pjac_stride]);
                     }
                     TWIST_MARK_END("compute pjac");
 
@@ -917,7 +936,7 @@ namespace DEV
                     TWIST_MARK_BEGIN("fill in C and B");
                     for (i = 0; i < ncol; i++) {
                         scale = h * b_rk[i];
-                        jac_i = &work[i * node2];
+                        jac_i = &work[i * pjac_stride];
                         for (k = 0; k < nparam; k++) {
                             for (l = 0; l < node; l++) {
                                 C[k * bsize + l] += scale * jac_i[l * nparam + k];
@@ -930,7 +949,7 @@ namespace DEV
                         // dHki/dc = 2T hk sum(a_ij fc(yk[j]))
                         for (i = 0; i < ncol; i++) {
                             scale = h * A_rk[j * ncol + i];
-                            jac_i = &work[i * node2];
+                            jac_i = &work[i * pjac_stride];
                             for (k = 0; k < nparam; k++) {
                                 for (l = 0; l < node; l++) {
                                     Aview[k * bsize + l] += scale * jac_i[l * nparam + k];
@@ -1998,10 +2017,11 @@ namespace DEV
                 }
 
                 // go through and update each block
+                const ptrdiff_t work_stride = ncol * m_partitions->node * std::max<ptrdiff_t>(m_partitions->node, m_partitions->nparam);
                 const int nt_upd = choose_omp_threads<data_t>(m_nblocks, (double)ncol * (8.0 * (double)node * (double)node + 60.0 * (double)node), 2.5e5);
 #pragma omp parallel for private(i, Yi, prowi) if (nt_upd > 1) num_threads(nt_upd)
                 for (i = 0; i < m_nblocks; i++) {
-                    double *local_work = ((double *)m_work) + (omp_get_thread_num() * ncol * node * node);
+                    double *local_work = ((double *)m_work) + (omp_get_thread_num() * work_stride);
                     Partition<data_t> *partition = &m_partitions[i];
                     Partition<data_t> *partition_mm = &m_partitions_mm[i];
                     Yi = &y[i * node * (ncol + 1) + node];
@@ -2317,7 +2337,7 @@ namespace DEV
             void resizeWork(const ptrdiff_t nrhs = 1)
             {
                 ptrdiff_t lwork = getLWork(nrhs);
-                ptrdiff_t update_lwork = omp_get_max_threads() * m_partitions->node * m_partitions->ldA();
+                ptrdiff_t update_lwork = omp_get_max_threads() * std::max<ptrdiff_t>(m_partitions->node, m_partitions->nparam) * m_partitions->ldA();
                 lwork = std::max(lwork, update_lwork);
                 if (lwork > m_work_cap) {
                     m_work = (data_t *)realloc(m_work, lwork * sizeof(data_t));
