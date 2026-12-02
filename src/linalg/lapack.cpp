@@ -135,6 +135,11 @@ void dtrsen(const char *job, const char *compq, const int *select, const int n, 
     dtrsen_(job, compq, select, &n, t, &ldt, q, &ldq, wr, wi, m, s, sep, work, &lwork, iwork, &liwork, info);
 }
 
+void dtrsyl(const char *trana, const char *tranb, const int isgn, const int m, const int n, const double *A, const int lda, const double *B, const int ldb, double *C, const int ldc, double *scale, int *info)
+{
+    dtrsyl_(trana, tranb, &isgn, &m, &n, A, &lda, B, &ldb, C, &ldc, scale, info);
+}
+
 
 void ztgevc(const char *side, const char *howmny, const int *select, const int n, const std::complex<double> *s, const int lds, const std::complex<double> *p, const int ldp, std::complex<double> *vl, const int ldvl, std::complex<double> *vr, const int ldvr, const int mm, int *m, std::complex<double> *work, double *rwork, int *info)
 {

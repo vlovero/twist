@@ -46,6 +46,8 @@ typedef std::vector<std::pair<int, double>> diffusion_t;
 
 typedef void (*func_t)(const double *z, const double *p, double *out);
 typedef void (*pjac_t)(const double *z, const double *p, const int *pmask, const int nparam, double *out);
+typedef void (*fpjac_t)(const double *z, const double *p, const int *pmask, const int nparam, double *out);
+typedef void (*fhess_vec_t)(const double *z, const double *p, const double *v, double *out);
 
 
 namespace TWIST
@@ -54,6 +56,7 @@ namespace TWIST
     // for now just define it as T so I can do `typename T`
 
     constexpr int max_nparam = 2;
+    constexpr int pulse_max_nparam = 3;
     using T = double;
 
     enum FileType : int
@@ -63,7 +66,8 @@ namespace TWIST
         bifurcation_points,
         preprocess,
         simulation,
-        hopf_continuation
+        hopf_continuation,
+        pulse_continuation
     };
 
     enum SolutionTypes : uint64_t

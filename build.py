@@ -50,7 +50,7 @@ ALL_CMAKE_BUILDS = {
     "xtgevc3": "-Dfmt_DIR={PREFIX}/lib/cmake/fmt -Dbenchmark_DIR={PREFIX}/lib/cmake/benchmark -DBLA_STATIC=ON -DLAPACK_LIBRARIES={PREFIX}/lib/libopenblas.a -DBLAS_LIBRARIES={PREFIX}/lib/libopenblas.a -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} ..",
 }
 
-TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DUSE_BETTER_AUX={USE_BETTER_AUX} ../.."
+TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DWITH_TRAVELING_PULSE={WITH_TRAVELING_PULSE} -DUSE_BETTER_AUX={USE_BETTER_AUX} ../.."
 _BETTER_AUX_EXAMPLE = '''"auxillary": {
     "aux1": {
         "inputs": ["arg1", "arg2", "..."],
@@ -288,6 +288,12 @@ if __name__ == "__main__":
         help="build TWIST with local ODE and limit-cycle continuation support ('local-continuation' command)",
     )
     parser.add_argument(
+        "--with-traveling-pulse",
+        action="store_true",
+        default=False,
+        help="build TWIST with traveling pulse continuation support ('pulse' command)",
+    )
+    parser.add_argument(
         "--use-better-aux",
         action="store_true",
         default=False,
@@ -330,6 +336,7 @@ if __name__ == "__main__":
     WITH_WAVE_NUMBER = CMAKE_ONOFF[args.with_wave_number]
     TWIST_GLOBAL_INSTALL = CMAKE_ONOFF[(not args.local_install) and (platform.system() != "Windows")]
     WITH_LOCAL_CONTINUATION = CMAKE_ONOFF[args.with_local_continuation]
+    WITH_TRAVELING_PULSE = CMAKE_ONOFF[args.with_traveling_pulse]
     USE_BETTER_AUX = CMAKE_ONOFF[args.use_better_aux]
     if args.debug:
         BUILD_TYPE = "Debug"
@@ -403,6 +410,7 @@ if __name__ == "__main__":
                 TWIST_THREAD_SANITIZE=TWIST_THREAD_SANITIZE,
                 TWIST_PROFILING=TWIST_PROFILING,
                 WITH_LOCAL_CONTINUATION=WITH_LOCAL_CONTINUATION,
+                WITH_TRAVELING_PULSE=WITH_TRAVELING_PULSE,
                 USE_BETTER_AUX=USE_BETTER_AUX
             ).split()
             run_process("TWIST", "configure", env, ["cmake", *cmake_args], True)

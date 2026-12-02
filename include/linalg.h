@@ -52,6 +52,7 @@ extern "C" {
     void dgees_(const char *jobvs, const char *sort, int (*select)(double *, double *), const int *n, double *a, const int *lda, int *sdim, double *wr, double *wi, double *vs, const int *ldvs, double *work, const int *lwork, int *bwork, int *info);
     void dtrevc3_(const char *side, const char *howmny, const int *select, const int *n, const double *t, const int *ldt, double *vl, const int *ldvl, double *vr, const int *ldvr, const int *mm, int *m, double *work, const int *lwork, int *info);
     void dtrsen_(const char *job, const char *compq, const int *select, const int *n, double *t, const int *ldt, double *q, const int *ldq, double *wr, double *wi, int *m, double *s, double *sep, double *work, const int *lwork, int *iwork, const int *liwork, int *info);
+    void dtrsyl_(const char *trana, const char *tranb, const int *isgn, const int *m, const int *n, const double *A, const int *lda, const double *B, const int *ldb, double *C, const int *ldc, double *scale, int *info);
 }
 
 double dlange(const char *norm, const int m, const int n, const double *A, const int ldA, double *work);
@@ -82,6 +83,7 @@ void dlacpy(const char *uplo, const int m, const int n, const double *a, const i
 void dgees(const char *jobvs, const char *sort, int (*select)(double *, double *), const int n, double *a, const int lda, int *sdim, double *wr, double *wi, double *vs, const int ldvs, double *work, const int lwork, int *bwork, int *info);
 void dtrevc3(const char *side, const char *howmny, const int *select, const int n, const double *t, const int ldt, double *vl, const int ldvl, double *vr, const int ldvr, const int mm, int *m, double *work, const int lwork, int *info);
 void dtrsen(const char *job, const char *compq, const int *select, const int n, double *t, const int ldt, double *q, const int ldq, double *wr, double *wi, int *m, double *s, double *sep, double *work, const int lwork, int *iwork, const int liwork, int *info);
+void dtrsyl(const char *trana, const char *tranb, const int isgn, const int m, const int n, const double *A, const int lda, const double *B, const int ldb, double *C, const int ldc, double *scale, int *info);
 
 void dlatrn(const ptrdiff_t n, double *A, const ptrdiff_t ldA);
 void dggev4(const char *jobvl, const char *jobvr, const int n, double *A, const int ldA, double *B, const int ldB, double *alphar, double *alphai, double *beta, double *vl, const int ldvl, double *vr, const int ldvr, double *work, const int lwork, int *jpvt, int *info);
