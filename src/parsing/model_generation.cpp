@@ -2,6 +2,14 @@
 #include "libloader.h"
 #include <filesystem>
 #include <stdexcept>
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "symengine/derivative.h"
+#include "symengine/visitor.h"
+#pragma GCC diagnostic pop
+#endif
 
 
 #ifdef USE_BETTER_AUX
@@ -130,7 +138,7 @@ extern "C" {{
                 {rhs_pjac}
             }}
         }}
-    }}
+    }}{pulse_funcs}
 }}
 )";
 
@@ -273,6 +281,101 @@ std::string generate_fjac_code(const SymEngine::DenseMatrix &jac)
     }
     return stream.str();
 }
+
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+constexpr std::string_view pulse_funcs_template = R"(
+
+    void fpjac(const double *__dummy1, const double *__dummy2, const int *pmask, const int nparam, double *__dummy_result)
+    {{
+        {const_decls}
+        {transforms}
+        for (int i = 0; i < nparam; i++) {{
+            int k = pmask[i];
+            double *__fpjac_blk = &__dummy_result[(unsigned long)i * {node2}];
+            for (unsigned int __fpjac_z = 0; __fpjac_z < {node2}; __fpjac_z++) {{
+                __fpjac_blk[__fpjac_z] = 0.0;
+            }}
+            switch (k) {{
+                {rhs_fpjac}
+            }}
+        }}
+    }}
+
+    void fhess_vec(const double *__dummy1, const double *__dummy2, const double *__dummy_v, double *__dummy_result)
+    {{
+        {const_decls}
+        {transforms}
+        {rhs_fhess_vec}
+    }})";
+
+std::string generate_fpjac_code(const SymEngine::DenseMatrix &J, const std::vector<SymEngine::set_basic> &entry_syms, const SymEngine::DenseMatrix &params_sym)
+{
+    std::stringstream stream;
+    const unsigned int m = J.nrows();
+
+    stream << fmt::format("{:{}s}case {}:\n", "", 0, -1);
+    stream << fmt::format("{:20s}break;\n", "");
+
+    for (unsigned int i = 0; i < params_sym.nrows(); i++) {
+        const auto param_sym = params_sym.get(i, 0);
+        stream << fmt::format("{:{}s}case {}:\n", "", 16, i);
+        for (unsigned int r = 0; r < m; r++) {
+            for (unsigned int c = 0; c < m; c++) {
+                const auto &syms = entry_syms[r * m + c];
+                if (syms.find(param_sym) == syms.end()) {
+                    continue;
+                }
+                const auto deriv = SymEngine::sdiff(J.get(r, c), param_sym);
+                if (SymEngine::eq(*deriv, *SymEngine::zero)) {
+                    continue;
+                }
+                stream << fmt::format("{:20s}__fpjac_blk[{} * {} + {}] = {};\n", "", r, m, c, SymEngine::cxxcode(SymEngine::Expression{ deriv }));
+            }
+        }
+        stream << fmt::format("{:20s}break;\n", "");
+    }
+    return stream.str();
+}
+
+std::string generate_fhess_vec_code(const SymEngine::DenseMatrix &J, const std::vector<SymEngine::set_basic> &entry_syms, const SymEngine::DenseMatrix &extended_vars, const std::vector<double> &var_scales)
+{
+    std::stringstream stream;
+    const unsigned int m = J.nrows();
+
+    for (unsigned int r = 0; r < m; r++) {
+        for (unsigned int c = 0; c < m; c++) {
+            const auto &syms = entry_syms[r * m + c];
+            bool first_term = true;
+            stream << fmt::format("__dummy_result[{} * {} + {}] = ", r, m, c);
+            for (unsigned int l = 0; l < m; l++) {
+                const auto var_sym = extended_vars.get(l, 0);
+                if (syms.find(var_sym) == syms.end()) {
+                    continue;
+                }
+                const auto deriv = SymEngine::sdiff(J.get(r, c), var_sym);
+                if (SymEngine::eq(*deriv, *SymEngine::zero)) {
+                    continue;
+                }
+                if (!first_term) {
+                    stream << " + ";
+                }
+                first_term = false;
+                if (var_scales[l] != 1.0) {
+                    stream << fmt::format("({:.16g}*({}))*__dummy_v[{}]", var_scales[l], SymEngine::cxxcode(SymEngine::Expression{ deriv }), l);
+                }
+                else {
+                    stream << fmt::format("({})*__dummy_v[{}]", SymEngine::cxxcode(SymEngine::Expression{ deriv }), l);
+                }
+            }
+            if (first_term) {
+                stream << "0";
+            }
+            stream << ";\n        ";
+        }
+    }
+    return stream.str();
+}
+#endif
 
 void generate_hjac_code(std::stringstream &stream, const int hess_num, const SymEngine::DenseMatrix &jac)
 {
@@ -498,7 +601,30 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
     auto rhs_pjac = generate_pjac_code(pjac);
     auto transforms_code = generate_transform_code(transforms);
 
-    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode));
+    std::string pulse_funcs_code;
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+    {
+        const unsigned int m = J.nrows();
+        std::vector<SymEngine::set_basic> entry_syms(m * m);
+        for (unsigned int r = 0; r < m; r++) {
+            for (unsigned int c = 0; c < m; c++) {
+                entry_syms[r * m + c] = SymEngine::free_symbols(*J.get(r, c));
+            }
+        }
+        std::vector<double> var_scales(state_vars.size(), 1.0);
+        for (const auto &[var_name, shift_and_scale] : transforms) {
+            auto where = std::find(state_vars.begin(), state_vars.end(), var_name);
+            if (where != state_vars.end()) {
+                var_scales[(size_t)(where - state_vars.begin())] = shift_and_scale.second;
+            }
+        }
+        auto rhs_fpjac = generate_fpjac_code(J, entry_syms, params_sym);
+        auto rhs_fhess_vec = generate_fhess_vec_code(J, entry_syms, extended_vars, var_scales);
+        pulse_funcs_code = fmt::format(pulse_funcs_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("node2", m * m), fmt::arg("rhs_fpjac", rhs_fpjac), fmt::arg("rhs_fhess_vec", rhs_fhess_vec));
+    }
+#endif
+
+    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode), fmt::arg("pulse_funcs", pulse_funcs_code));
 }
 
 void compile_model(const char *path, const char *compiler, const bool source_only)
