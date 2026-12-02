@@ -61,7 +61,7 @@ _twist_completions() {
             opts="-h --help -p --parameter-set --from-data -m --method --time-ode --stim-time --stim-dur --stim-amp --num-space --ncol --geps --steady-tol --rtol --atol --min-nodes --max-nodes --no-adapt --max-steps --max-time --init-speed -r --refine-rest-state --domain-length --pulse-ncol --rest-state --rest-from-endpoints --no-center --eps --eps0 --eps1 --fixed-length --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -o --output --plot --plot-dense -v --verbose -q --quiet"
             ;;
         pulse)
-            opts="-h --help --parameter-set --from-data --rest-state --rest-from-endpoints --no-center --eps --eps0 --eps1 --fixed-length --solve-only --plot --plot-dense -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --ncol --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -q --solve-quietly -v --verbose -t --tag --prefix"
+            opts="-h --help --parameter-set --from-data --rest-state --rest-from-endpoints --no-center --eps --eps0 --eps1 --fixed-length --solve-only --plot --plot-dense --spectrum -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --ncol --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes --nthreads -q --solve-quietly -v --verbose -t --tag --prefix"
             ;;
         *)
             opts=""

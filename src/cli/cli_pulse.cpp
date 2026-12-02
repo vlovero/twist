@@ -252,30 +252,41 @@ namespace TWIST::PulseCLI
         TWIST::PulseCollocator &pulse,
         const simdjson::dom::element &doc,
         const diffusion_t &diffusion,
-        const bool plot_dense)
+        const bool plot_wave,
+        const bool plot_dense,
+        const bool plot_spectrum,
+        const std::vector<double> &alphar,
+        const std::vector<double> &alphai,
+        const std::vector<double> &beta)
     {
-        const auto system = entry_to_map("system", doc);
-        std::vector<double> tc = pulse.plottablePoints();
+        if (!(plot_wave || plot_spectrum)) {
+            return;
+        }
+        std::vector<double> tc;
         std::vector<double> td;
         double *yd = nullptr;
-        if (plot_dense) {
-            td = linspace(0.0, 1.0, 10000);
-            yd = (double *)malloc(10000 * pulse.getNode() * sizeof(double));
-            pulse.denseOutput(td.data(), td.size(), yd);
-        }
         std::vector<std::string> var_names;
-        int idx = 0;
-        for (const auto &[vname, _] : system) {
-            var_names.emplace_back(vname);
-            for (const auto &[loc, __] : diffusion) {
-                if (loc == idx) {
-                    var_names.emplace_back(fmt::format(R"(\$\\frac{{\\partial}}{{\\partial\\xi}}\${})", vname));
-                    break;
-                }
+        if (plot_wave) {
+            const auto system = entry_to_map("system", doc);
+            tc = pulse.plottablePoints();
+            if (plot_dense) {
+                td = linspace(0.0, 1.0, 10000);
+                yd = (double *)malloc(10000 * pulse.getNode() * sizeof(double));
+                pulse.denseOutput(td.data(), td.size(), yd);
             }
-            idx++;
+            int idx = 0;
+            for (const auto &[vname, _] : system) {
+                var_names.emplace_back(vname);
+                for (const auto &[loc, __] : diffusion) {
+                    if (loc == idx) {
+                        var_names.emplace_back(fmt::format(R"(\$\\frac{{\\partial}}{{\\partial\\xi}}\${})", vname));
+                        break;
+                    }
+                }
+                idx++;
+            }
         }
-        solve_plot(true, plot_dense, false, (int)pulse.NUnknowns(), (int)pulse.getNode(), (int)pulse.getNStages(), (int)pulse.getNNodes(), pulse.t(), tc.data(), pulse.y(), td.data(), yd, {}, {}, {}, var_names);
+        solve_plot(plot_wave, plot_wave && plot_dense, plot_spectrum, (int)pulse.NUnknowns(), (int)pulse.getNode(), (int)pulse.getNStages(), (int)pulse.getNNodes(), pulse.t(), tc.data(), pulse.y(), td.data(), yd, alphar, alphai, beta, var_names);
         if (yd != nullptr) {
             free(yd);
         }
@@ -396,8 +407,20 @@ int PulseArgs::run()
     }
 
     if (solve_only) {
-        if (plot) {
-            TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, plot_dense);
+        std::vector<double> alphar, alphai, beta;
+        if (spectrum) {
+            auto run_spectrum = [&]() {
+                pulse.spectrum(alphar, alphai, beta, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+            };
+            if (quiet) {
+                run_spectrum();
+            }
+            else {
+                TWIST::time_code("spectrum", run_spectrum);
+            }
+        }
+        if (plot || spectrum) {
+            TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, plot, plot && plot_dense, spectrum, alphar, alphai, beta);
         }
         return 0;
     }

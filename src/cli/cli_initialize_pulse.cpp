@@ -235,7 +235,7 @@ int InitializePulseArgs::run()
     }
 
     if (plot) {
-        TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, plot_dense);
+        TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, true, plot_dense);
     }
     return 0;
 }

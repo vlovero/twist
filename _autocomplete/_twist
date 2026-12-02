@@ -389,6 +389,7 @@ _twist() {
                         '--solve-only[refine initial traveling pulse without continuation]' \
                         '--plot[plot refined traveling pulse when --solve-only is set]' \
                         '--plot-dense[plot dense collocation output when --plot is set]' \
+                        '--spectrum[compute the spectrum of the refined traveling pulse when --solve-only is set]' \
                         '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
                         '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
                         '(-p --parameter)'{-p,--parameter}'=[name of continuation parameter]:parameter:' \

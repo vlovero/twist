@@ -27,6 +27,7 @@ struct PulseArgs : public argparse::Args
     bool &solve_only = flag("solve-only", "refine the initial traveling pulse without performing continuation").set_default(false);
     bool &plot = flag("plot", "plot the refined traveling pulse when --solve-only is set").set_default(false);
     bool &plot_dense = flag("plot-dense", "plot dense collocation output when --plot is set").set_default(false);
+    bool &spectrum = flag("spectrum", "compute the spectrum of the refined traveling pulse when --solve-only is set").set_default(false);
 
     // continuation options
     bool &forward = flag("f,forward", "perform continuation in forward direction").set_default(false);
@@ -108,7 +109,12 @@ namespace TWIST::PulseCLI
         TWIST::PulseCollocator &pulse,
         const simdjson::dom::element &doc,
         const diffusion_t &diffusion,
-        bool plot_dense);
+        bool plot_wave,
+        bool plot_dense,
+        bool plot_spectrum = false,
+        const std::vector<double> &alphar = {},
+        const std::vector<double> &alphai = {},
+        const std::vector<double> &beta = {});
 } // namespace TWIST::PulseCLI
 
 #endif

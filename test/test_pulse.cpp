@@ -7,12 +7,15 @@
 #include "pulse/pulse_collocator.h"
 #include "serialize.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <filesystem>
 #include <fmt/core.h>
 #include <functional>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -789,6 +792,45 @@ namespace
             std::abs(col_fl.waveSpeed() - c_exact), std::abs(col_fl.p()[1] - 1.0), std::abs(d0 - eps0_ex));
         require(std::abs(col_fl.waveSpeed() - c_exact) < 1e-11, "Free-L sech^2 speed error");
         require(std::abs(col_fl.p()[1] - 1.0) < 1e-7, "Free-L sech^2 sps recovery error");
+
+        // Unbordered spectrum pencil check on Free-L sech^2 pulse
+        {
+            const size_t N = col_fl.NUnknowns();
+            double *A = nullptr, *B = nullptr;
+            const int N_pencil = col_fl.setupABPencilForSpectrum(&A, &B, false);
+            require((size_t)N_pencil == N, fmt::format("sech^2 spectrum pencil size {} != N {}", N_pencil, N));
+
+            const double fd_h = 1e-6;
+            const size_t res_len = N + 2;
+            TWIST::PulseCollocator cp(col_fl), cm(col_fl);
+            std::vector<double> rp(res_len, 0.0), rm(res_len, 0.0), yp_tmp(res_len, 0.0);
+            double max_A_err = 0.0;
+            for (size_t c = 0; c < N; c++) {
+                const double y0c = col_fl.y()[c];
+                cp.y()[c] = y0c + fd_h;
+                cm.y()[c] = y0c - fd_h;
+                cp.evaluatePulseResidual(rp.data(), yp_tmp.data());
+                cm.evaluatePulseResidual(rm.data(), yp_tmp.data());
+                cp.y()[c] = y0c;
+                cm.y()[c] = y0c;
+                for (size_t r = 0; r < N; r++) {
+                    const double fd = (rp[r] - rm[r]) / (2.0 * fd_h);
+                    max_A_err = std::max(max_A_err, std::abs(A[r * N + c] - fd));
+                }
+            }
+            double max_B_bc = 0.0;
+            for (size_t r = N - node; r < N; r++) {
+                for (size_t c = 0; c < N; c++) {
+                    max_B_bc = std::max(max_B_bc, std::abs(B[r * N + c]));
+                }
+            }
+            fmt::println("  Free-L sech^2 spectrum pencil: N={}, max |A - FD| = {:.3e}, max |B_bc| = {:.3e}",
+                N_pencil, max_A_err, max_B_bc);
+            require(max_A_err < 1e-10, fmt::format("sech^2 spectrum pencil A vs FD mismatch: {:.3e}", max_A_err));
+            require(max_B_bc == 0.0, fmt::format("sech^2 spectrum pencil B boundary rows non-zero: {:.3e}", max_B_bc));
+            free(A);
+            free(B);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -941,6 +983,101 @@ namespace
         require(rnorm < 1e-12, fmt::format("FHN pulse residual too large: {:.3e}", rnorm));
         require(std::abs(d0 - eps) < 1e-12 && std::abs(d1 - eps) < 1e-12, "FHN endpoint distance mismatch");
         require(c_diff < 1e-9, fmt::format("FHN pulse vs large-L periodic wave speed mismatch: {:.3e}", c_diff));
+
+        // Spectrum comparison: FHN PulseCollocator vs large-L periodic Collocator
+        {
+            const size_t N_pulse = pulse.NUnknowns();
+            double *A_fhn = nullptr, *B_fhn = nullptr;
+            const int N_pencil = pulse.setupABPencilForSpectrum(&A_fhn, &B_fhn, false);
+            require((size_t)N_pencil == N_pulse, "FHN pulse spectrum pencil size mismatch");
+
+            std::mt19937_64 rng_spec(123);
+            std::uniform_real_distribution<double> dist_spec(-1.0, 1.0);
+            std::vector<double> xv(N_pulse), Ax(N_pulse, 0.0);
+            for (size_t i = 0; i < N_pulse; i++) {
+                xv[i] = dist_spec(rng_spec);
+            }
+            for (size_t r = 0; r < N_pulse; r++) {
+                double acc = 0.0;
+                for (size_t c = 0; c < N_pulse; c++) {
+                    acc += A_fhn[r * N_pulse + c] * xv[c];
+                }
+                Ax[r] = acc;
+            }
+            {
+                const double fd_h = 1e-6;
+                TWIST::PulseCollocator pp(pulse), pm(pulse);
+                for (size_t i = 0; i < N_pulse; i++) {
+                    pp.y()[i] += fd_h * xv[i];
+                    pm.y()[i] -= fd_h * xv[i];
+                }
+                std::vector<double> rp(N_pulse + 2, 0.0), rm(N_pulse + 2, 0.0), ypt_fd(N_pulse + 2, 0.0);
+                pp.evaluatePulseResidual(rp.data(), ypt_fd.data());
+                pm.evaluatePulseResidual(rm.data(), ypt_fd.data());
+                double max_fd_err = 0.0;
+                for (size_t r = 0; r < N_pulse; r++) {
+                    const double fd = (rp[r] - rm[r]) / (2.0 * fd_h);
+                    max_fd_err = std::max(max_fd_err, std::abs(Ax[r] - fd));
+                }
+                fmt::println("  FHN unbordered spectrum A*x vs FD max error: {:.3e}", max_fd_err);
+                require(max_fd_err < 1e-9, fmt::format("FHN spectrum pencil A vs FD mismatch: {:.3e}", max_fd_err));
+            }
+
+            double max_B_bc = 0.0;
+            for (size_t r = N_pulse - node; r < N_pulse; r++) {
+                for (size_t c = 0; c < N_pulse; c++) {
+                    max_B_bc = std::max(max_B_bc, std::abs(B_fhn[r * N_pulse + c]));
+                }
+            }
+            require(max_B_bc == 0.0, "FHN spectrum pencil B boundary rows non-zero");
+            free(A_fhn);
+            free(B_fhn);
+
+            auto extract_sorted_eigs = [](const std::vector<double> &ar, const std::vector<double> &ai, const std::vector<double> &bt) {
+                const size_t n = ar.size();
+                const double thresh = (double)n * std::numeric_limits<double>::epsilon();
+                std::vector<std::complex<double>> eigs;
+                eigs.reserve(n);
+                for (size_t i = 0; i < n; i++) {
+                    if (std::abs(bt[i]) <= thresh) {
+                        continue;
+                    }
+                    const double re = ar[i] / bt[i];
+                    const double im = ai[i] / bt[i];
+                    if (std::isfinite(re) && std::isfinite(im)) {
+                        eigs.emplace_back(re, im);
+                    }
+                }
+                std::sort(eigs.begin(), eigs.end(), [](const std::complex<double> &a, const std::complex<double> &b) {
+                    if (std::abs(a.real() - b.real()) > 1e-9) {
+                        return a.real() > b.real();
+                    }
+                    return a.imag() > b.imag();
+                });
+                return eigs;
+            };
+
+            std::vector<double> p_ar, p_ai, p_bt, per_ar, per_ai, per_bt;
+            pulse.spectrum(p_ar, p_ai, p_bt, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+            periodic.spectrum(per_ar, per_ai, per_bt, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+            require(p_ar.size() == N_pulse, "FHN pulse spectrum count mismatch");
+
+            const auto p_eigs = extract_sorted_eigs(p_ar, p_ai, p_bt);
+            const auto per_eigs = extract_sorted_eigs(per_ar, per_ai, per_bt);
+            double min_abs_p = std::numeric_limits<double>::infinity();
+            for (const auto &ev : p_eigs) {
+                min_abs_p = std::min(min_abs_p, std::abs(ev));
+            }
+            fmt::println("  FHN pulse spectrum: N={}, finite={}, min |lambda| = {:.3e}", N_pulse, p_eigs.size(), min_abs_p);
+            for (size_t i = 0; i < std::min<size_t>(6, std::min(p_eigs.size(), per_eigs.size())); i++) {
+                fmt::println("    eig[{}]: pulse=({: .6e}, {: .6e}i), periodic=({: .6e}, {: .6e}i)",
+                    i, p_eigs[i].real(), p_eigs[i].imag(), per_eigs[i].real(), per_eigs[i].imag());
+            }
+            require(min_abs_p < 1e-4, fmt::format("FHN pulse translation eigenvalue too large: {:.3e}", min_abs_p));
+            require(!p_eigs.empty() && !per_eigs.empty(), "FHN spectrum returned no finite eigenvalues");
+            require(std::abs(p_eigs[0].real() - per_eigs[0].real()) < 1e-3,
+                fmt::format("FHN leading eigenvalue mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[0].real(), per_eigs[0].real()));
+        }
 
         // HDF5 serialize + reload round-trip
         const std::string rt_dir = "/tmp/twist_test_fhn_pulse";
