@@ -848,6 +848,94 @@ namespace TWIST
         m_pmask[contNParam() - 1] = parnum;
     }
 
+    bool PulseCollocator::continueSpsUntilEndpoints(
+        const T eps0_target,
+        const T eps1_target,
+        const T tol,
+        const T solve_geps,
+        const int solve_min_nodes,
+        const int solve_max_nodes,
+        const T min_damp,
+        const int max_iter,
+        const bool verbose,
+        const int max_sps_steps)
+    {
+        if ((eps0_target <= 0.0) && (eps1_target <= 0.0)) {
+            return true;
+        }
+
+        const double t0 = (eps0_target > 0.0) ? eps0_target : std::numeric_limits<double>::infinity();
+        const double t1 = (eps1_target > 0.0) ? eps1_target : std::numeric_limits<double>::infinity();
+
+        setFreeLength(false);
+        ContinuationBounds dummy_bounds{};
+        if (solveTWave(1, dummy_bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
+            return false;
+        }
+
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+        if ((d0 <= t0) && (d1 <= t1)) {
+            return true;
+        }
+
+        setContinuationParameter(m_sps_idx);
+        generateNullspace();
+
+        const double sps0 = m_p[m_sps_idx];
+        ContinuationBounds bounds{
+            std::max(0.25 * sps0, 0.1),
+            1e-6,
+            std::max(10.0 * sps0, 10.0),
+            0.5 * sps0,
+            std::max(200.0 * sps0, sps0 + 500.0),
+            (solve_geps > 0.0) ? solve_geps : 1e-12,
+            solve_min_nodes,
+            solve_max_nodes,
+            1
+        };
+
+        bool already_failed = false;
+        for (int step = 0; step < max_sps_steps; step++) {
+            PulseCollocator backup{ *this };
+            const bool step_failed = solveTWave(2, bounds, tol, min_damp, max_iter, false);
+            if (step_failed) {
+                copyPulseDataIntoSelf(backup);
+                if (!already_failed) {
+                    bounds.ds = TWIST::sign(bounds.ds) * std::max(bounds.dsmin, 0.25 * bounds.ds);
+                    already_failed = true;
+                    continue;
+                }
+                if (std::abs(bounds.ds) > (2.0 * bounds.dsmin)) {
+                    bounds.ds *= 0.25;
+                    continue;
+                }
+                return false;
+            }
+
+            already_failed = false;
+            onStepAccepted();
+            bounds.dsmax = std::max(bounds.dsmax, 5.0 * m_p[m_sps_idx]);
+
+            endpointDistances(d0, d1);
+            if (verbose) {
+                fmt::println(
+                    "  [sps-cont] step={:3d} sps={:.6e} L={:.6e} c={:.6e} eps=({:.3e}, {:.3e}) nodes={}",
+                    step + 1,
+                    m_p[m_sps_idx],
+                    spatialPeriod(),
+                    waveSpeed(),
+                    d0,
+                    d1,
+                    m_nnodes);
+            }
+            if ((d0 <= t0) && (d1 <= t1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool PulseCollocator::prepareFreeLengthTarget(const T eps0_target, const T eps1_target, const T tol, const T min_damp, const int max_iter, const bool verbose)
     {
         if ((eps0_target <= 0.0) || (eps1_target <= 0.0)) {
@@ -865,17 +953,18 @@ namespace TWIST
         const int saved_alpha = m_pmask[contNParam() - 1];
         ContinuationBounds bounds{};
 
-        // Refine in Fixed-L first so tails match the stable/unstable eigenspaces cleanly
-        if (was_free) {
-            setFreeLength(false);
-        }
-        if (solveTWave(1, bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
+        auto restore_mode = [&]() {
             if (was_free) {
                 setFreeLength(true);
                 if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
                     m_pmask[2] = saved_alpha;
                 }
             }
+        };
+
+        // Refine in Fixed-L first, then increase sps via continuation if either endpoint exceeds target eps.
+        if (!continueSpsUntilEndpoints(eps0_target, eps1_target, tol, 1e-12, 2, -1, min_damp, std::max(max_iter, 100), verbose)) {
+            restore_mode();
             return false;
         }
 
@@ -975,26 +1064,76 @@ namespace TWIST
                 }
 
                 if (tau1 > tau0 + 1e-6) {
-                    const std::vector<double> tc = plottablePoints();
-                    const size_t N_y = tc.size();
+                    const double span = tau1 - tau0;
+                    const double inv_span = 1.0 / span;
+                    const double knot_tol = 1e-6 * span;
+
+                    std::vector<double> t_trim;
+                    t_trim.reserve(m_nnodes + 2);
+                    t_trim.push_back(0.0);
+                    for (size_t k = 0; k < m_nnodes; k++) {
+                        if ((m_t[k] > tau0 + knot_tol) && (m_t[k] < tau1 - knot_tol)) {
+                            t_trim.push_back((m_t[k] - tau0) * inv_span);
+                        }
+                    }
+                    t_trim.push_back(1.0);
+
+                    const size_t nn_new = t_trim.size();
+                    const size_t np_cap = pulse_max_nparam;
+                    const size_t N_new = getNumberOfUnknowns(nn_new, c_nstages, m_node, np_cap);
+                    const size_t lwork_new = getLWork(nn_new, c_nstages, m_node, np_cap);
+
+                    T *t_new = (T *)malloc(nn_new * sizeof(T));
+                    T *h_new = (T *)malloc((nn_new - 1) * sizeof(T));
+                    memcpy(t_new, t_trim.data(), nn_new * sizeof(T));
+                    diff(t_new, nn_new, h_new);
+
+                    const std::vector<double> tc_new = generatePlottablePoints(t_new, nn_new, h_new);
+                    const size_t N_y = tc_new.size();
                     std::vector<double> tc_map(N_y);
                     for (size_t k = 0; k < N_y; k++) {
-                        tc_map[k] = tau0 + (tau1 - tau0) * tc[k];
+                        tc_map[k] = tau0 + span * tc_new[k];
                     }
-                    std::vector<double> y_trimmed(N_y * m_node);
-                    denseOutput(tc_map.data(), N_y, y_trimmed.data());
 
-                    memcpy(m_state_curr, y_trimmed.data(), N_y * m_node * sizeof(T));
-                    memcpy(m_state_prev, y_trimmed.data(), N_y * m_node * sizeof(T));
-                    m_p[m_sps_idx] *= (tau1 - tau0);
+                    T *state_curr_new = (T *)calloc(N_new, sizeof(T));
+                    T *state_prev_new = (T *)calloc(N_new, sizeof(T));
+                    T *state_next_new = (T *)calloc(N_new, sizeof(T));
+                    T *nullspacev_new = (T *)calloc(N_new, sizeof(T));
+                    T *ypold_new = (T *)calloc(N_new, sizeof(T));
+                    T *work_new = (T *)calloc(lwork_new, sizeof(T));
+
+                    denseOutput(tc_map.data(), N_y, state_curr_new);
+                    memcpy(state_prev_new, state_curr_new, N_y * m_node * sizeof(T));
+
+                    m_p[m_sps_idx] *= span;
                     for (size_t k = 0; k < N_y; k++) {
-                        m_func(&m_state_curr[k * m_node], m_p, &m_ypold[k * m_node]);
+                        m_func(&state_curr_new[k * m_node], m_p, &ypold_new[k * m_node]);
                     }
+
+                    free(m_t);
+                    m_t = t_new;
+                    free(m_h);
+                    m_h = h_new;
+                    free(m_state_curr);
+                    m_state_curr = state_curr_new;
+                    free(m_state_prev);
+                    m_state_prev = state_prev_new;
+                    free(m_state_next);
+                    m_state_next = state_next_new;
+                    free(m_nullspacev);
+                    m_nullspacev = nullspacev_new;
+                    free(m_ypold);
+                    m_ypold = ypold_new;
+                    free(m_work);
+                    m_work = work_new;
+                    m_nnodes = nn_new;
+
                     setEndpointDistances(eps0_target, eps1_target);
                     setFreeLength(true);
                     if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
                         m_pmask[2] = saved_alpha;
                     }
+                    onGridAdapted(nn_new);
                     m_proj_ws.resetReference();
                     onParametersUpdated(m_p);
                     onStepAccepted();

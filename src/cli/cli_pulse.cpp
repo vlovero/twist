@@ -203,18 +203,27 @@ namespace TWIST::PulseCLI
         const int solve_max_iter,
         const bool quiet)
     {
-        if (use_free_length) {
-            if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
-                const double t0 = (eps0_req > 0.0) ? eps0_req : pulse.targetEps0();
-                const double t1 = (eps1_req > 0.0) ? eps1_req : pulse.targetEps1();
+        if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
+            const double t0 = (eps0_req > 0.0) ? eps0_req : std::max(pulse.targetEps0(), 1e-6);
+            const double t1 = (eps1_req > 0.0) ? eps1_req : std::max(pulse.targetEps1(), 1e-6);
+            if (use_free_length) {
                 if (!pulse.prepareFreeLengthTarget(t0, t1, solve_tol, solve_min_damp, solve_max_iter, !quiet)) {
                     fmt::println(COLOR_RED "Error: failed to reach target endpoint distance eps=({:.3e}, {:.3e})" COLOR_RESET, t0, t1);
                     return false;
                 }
             }
-            else if (from_periodic_source) {
-                pulse.warmupFreeLengthFromPeriodic(solve_tol, solve_min_damp, solve_max_iter, parnum, !quiet);
+            else {
+                if (!pulse.continueSpsUntilEndpoints(eps0_req, eps1_req, solve_tol, solve_geps, solve_min_nodes, solve_max_nodes, solve_min_damp, solve_max_iter, !quiet)) {
+                    fmt::println(COLOR_RED "Error: failed to reach target endpoint distance via sps continuation" COLOR_RESET);
+                    return false;
+                }
+                if (parnum > 0) {
+                    pulse.setContinuationParameter(parnum);
+                }
             }
+        }
+        else if (use_free_length && from_periodic_source) {
+            pulse.warmupFreeLengthFromPeriodic(solve_tol, solve_min_damp, solve_max_iter, parnum, !quiet);
         }
 
         if (pulse.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet)) {

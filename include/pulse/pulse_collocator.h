@@ -95,6 +95,17 @@ namespace TWIST
         fpjac_t fpjac() const;
         fhess_vec_t fhessVec() const;
         void setContinuationParameter(int parnum);
+        bool continueSpsUntilEndpoints(
+            T eps0_target,
+            T eps1_target,
+            T tol = 0.0,
+            T solve_geps = 1e-12,
+            int solve_min_nodes = 2,
+            int solve_max_nodes = -1,
+            T min_damp = 3.0517578125e-05,
+            int max_iter = 100,
+            bool verbose = false,
+            int max_sps_steps = 500);
         bool prepareFreeLengthTarget(T eps0_target, T eps1_target, T tol = 1e-12, T min_damp = 3.0517578125e-05, int max_iter = 50, bool verbose = false);
 
         /// Refine a periodic-derived guess in Fixed-L mode before switching to Free-L mode with a safe endpoint floor.

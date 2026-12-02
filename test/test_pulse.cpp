@@ -1179,6 +1179,50 @@ namespace
         }
         std::filesystem::remove_all("/tmp/twist_test_pulse_init_snap");
 
+        // 5. Verify sps-continuation growth + trim when periodic domain endpoints exceed target eps
+        const double L_compact = 60.0;
+        TWIST::PulseCollocator pulse_compact = TWIST::PulseCollocator::initFromODEWithRadau(
+            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
+            2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(),
+            cfg, yhat, false, 1e-6, 1e-6, true, false);
+        double d0_before = 0.0, d1_before = 0.0;
+        pulse_compact.endpointDistances(d0_before, d1_before);
+        require(d0_before > 1e-6 || d1_before > 1e-6,
+            "Test 6 compact domain should have endpoint distance exceeding 1e-6 before sps continuation");
+
+        // 5a. Fixed-length sps continuation path (--fixed-length)
+        TWIST::PulseCollocator pulse_fx = TWIST::PulseCollocator::initFromODEWithRadau(
+            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
+            2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(),
+            cfg, yhat, false, 1e-6, 1e-6, true, false);
+        require(pulse_fx.continueSpsUntilEndpoints(1e-6, 1e-6, 1e-12, 1e-12, 2, 200, std::pow(0.5, 15), 100, false),
+            "Test 6 continueSpsUntilEndpoints failed from compact periodic wave");
+        double d0_fx = 0.0, d1_fx = 0.0;
+        pulse_fx.endpointDistances(d0_fx, d1_fx);
+        std::vector<double> r5a(pulse_fx.NUnknowns() + 2, 0.0), yp5a(pulse_fx.NUnknowns() + 2, 0.0);
+        pulse_fx.evaluatePulseResidual(r5a.data(), yp5a.data());
+        const double rnorm5a = norm2(r5a.data(), pulse_fx.NUnknowns() + 2);
+        fmt::println("  [Compact(L=60)->spsCont(FixedL)] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} ||F||={:.3e}",
+            pulse_fx.spatialPeriod(), d0_fx, d1_fx, pulse_fx.waveSpeed(), rnorm5a);
+        require(d0_fx <= 1e-6 && d1_fx <= 1e-6 && pulse_fx.spatialPeriod() > L_compact && rnorm5a < 1e-12,
+            "Test 6 Fixed-L sps continuation postconditions failed");
+
+        // 5b. Free-length prepareFreeLengthTarget (sps continuation + knot-preserving trim + Free-L solve)
+        require(pulse_compact.prepareFreeLengthTarget(1e-6, 1e-6, 1e-12, std::pow(0.5, 15), 100, false),
+            "Test 6 prepareFreeLengthTarget failed from compact periodic wave");
+        double d0_fl = 0.0, d1_fl = 0.0;
+        pulse_compact.endpointDistances(d0_fl, d1_fl);
+        std::vector<double> r5b(pulse_compact.NUnknowns() + 2, 0.0), yp5b(pulse_compact.NUnknowns() + 2, 0.0);
+        pulse_compact.evaluatePulseResidual(r5b.data(), yp5b.data());
+        const double rnorm5b = norm2(r5b.data(), pulse_compact.NUnknowns() + 2);
+        fmt::println("  [Compact(L=60)->prepareFreeLength] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_branch|={:.3e} ||F||={:.3e}",
+            pulse_compact.spatialPeriod(), d0_fl, d1_fl, pulse_compact.waveSpeed(),
+            std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()), rnorm5b);
+        require(d0_fl <= 1.01e-6 && d1_fl <= 1.01e-6 && pulse_compact.spatialPeriod() > L_compact
+            && rnorm5b < 1e-12 && pulse_compact.waveSpeed() > 0.1
+            && std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()) < 1e-8,
+            "Test 6 prepareFreeLengthTarget postconditions failed");
+
         dlclose(lib);
     }
 } // namespace
