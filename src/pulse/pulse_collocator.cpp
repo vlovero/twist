@@ -6,6 +6,7 @@
 #include "continuation.h"
 #include "fmt/core.h"
 #include "libloader.h"
+#include "linalg.h"
 #include "modulating/spatial_slice.h"
 #include "numpy_like.h"
 #include "preprocess/preprocess.h"
@@ -1691,6 +1692,119 @@ namespace TWIST
 
         m_nparam = saved_nparam;
         return (int)N;
+    }
+
+    void PulseCollocator::essentialSpectrumCurve(std::vector<T> &ess_real, std::vector<T> &ess_imag, const size_t nk, T k_max) const
+    {
+        ess_real.clear();
+        ess_imag.clear();
+
+        const size_t ndiff = m_diffusion.size();
+        if ((m_fjac == nullptr) || (m_yhat == nullptr) || (m_p == nullptr) || (nk == 0) || (m_node <= ndiff)) {
+            return;
+        }
+        const T sps = m_p[m_sps_idx];
+        if ((sps <= 0.0) || !std::isfinite(sps)) {
+            return;
+        }
+
+        const size_t n_ode = m_node - ndiff;
+        const T inv_sps = 1.0 / sps;
+        const T c = waveSpeed();
+
+        size_t *ode_to_twave = (size_t *)malloc(n_ode * sizeof(size_t));
+        int *ode_diff_row = (int *)malloc(n_ode * sizeof(int));
+        T *D_ode = (T *)calloc(n_ode, sizeof(T));
+        size_t tw_idx = 0;
+        for (size_t i = 0; i < n_ode; i++) {
+            ode_to_twave[i] = tw_idx++;
+            ode_diff_row[i] = -1;
+            for (size_t d = 0; d < ndiff; d++) {
+                if ((size_t)m_diffusion[d].first == i) {
+                    ode_diff_row[i] = (int)tw_idx;
+                    D_ode[i] = m_diffusion[d].second;
+                    tw_idx++;
+                    break;
+                }
+            }
+        }
+
+        T *J_twave = (T *)malloc(m_node * m_node * sizeof(T));
+        m_fjac(m_yhat, m_p, J_twave);
+
+        const size_t n2 = n_ode * n_ode;
+        T *J_ode_col = (T *)malloc(n2 * sizeof(T));
+        for (size_t i = 0; i < n_ode; i++) {
+            const int diff_row = ode_diff_row[i];
+            const size_t state_row = ode_to_twave[i];
+            const T Di = D_ode[i];
+            for (size_t j = 0; j < n_ode; j++) {
+                const size_t col_idx = ode_to_twave[j];
+                T val = 0.0;
+                if (diff_row >= 0) {
+                    val = -Di * inv_sps * J_twave[(size_t)diff_row * m_node + col_idx];
+                }
+                else {
+                    val = c * inv_sps * J_twave[state_row * m_node + col_idx];
+                }
+                J_ode_col[j * n_ode + i] = val;
+            }
+        }
+
+        T *M_col = (T *)malloc(n2 * sizeof(T));
+        T *wr = (T *)malloc(n_ode * sizeof(T));
+        T *wi = (T *)malloc(n_ode * sizeof(T));
+
+        const int n_int = (int)n_ode;
+        T work_query = 0.0;
+        int info = 0;
+        dgeev("N", "N", n_int, M_col, n_int, wr, wi, nullptr, 1, nullptr, 1, &work_query, -1, &info);
+        const int lwork = std::max(1, (int)work_query);
+        T *work = (T *)malloc((size_t)lwork * sizeof(T));
+
+        if (k_max <= 0.0) {
+            k_max = 20.0;
+        }
+
+        const size_t total_pts = (nk > 1) ? ((2 * nk - 1) * n_ode) : n_ode;
+        ess_real.reserve(total_pts);
+        ess_imag.reserve(total_pts);
+
+        const T inv_sinh6 = 1.0 / std::sinh(6.0);
+        for (size_t idx = 0; idx < nk; idx++) {
+            const T s = (nk > 1) ? ((T)idx / (T)(nk - 1)) : 0.0;
+            const T k = k_max * std::sinh(6.0 * s) * inv_sinh6;
+            const T k2 = k * k;
+
+            memcpy(M_col, J_ode_col, n2 * sizeof(T));
+            for (size_t i = 0; i < n_ode; i++) {
+                M_col[i * n_ode + i] -= k2 * D_ode[i];
+            }
+
+            info = 0;
+            dgeev("N", "N", n_int, M_col, n_int, wr, wi, nullptr, 1, nullptr, 1, work, lwork, &info);
+            if (info != 0) {
+                continue;
+            }
+            for (size_t r = 0; r < n_ode; r++) {
+                ess_real.push_back(wr[r]);
+                ess_imag.push_back(wi[r] + c * k);
+                if (k > 0.0) {
+                    ess_real.push_back(wr[r]);
+                    ess_imag.push_back(wi[r] - c * k);
+                }
+            }
+        }
+
+        free(work);
+        free(wi);
+        free(wr);
+        free(M_col);
+        free(J_ode_col);
+        free(J_twave);
+        free(D_ode);
+        free(ode_diff_row);
+        free(ode_to_twave);
     }
 
     void PulseCollocator::writePulseHeader(H5::H5File &file, const std::string &name) const

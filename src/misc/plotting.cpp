@@ -12,7 +12,7 @@
 #endif
 
 
-void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int N, int node, int ncol, int nnodes, double *t, double *tc, double *y, double *td, double *yd, const std::vector<double> &alphar, const std::vector<double> &alphai, const std::vector<double> &beta, const std::vector<std::string> &var_names)
+void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int N, int node, int ncol, int nnodes, double *t, double *tc, double *y, double *td, double *yd, const std::vector<double> &alphar, const std::vector<double> &alphai, const std::vector<double> &beta, const std::vector<std::string> &var_names, const std::vector<double> &ess_real, const std::vector<double> &ess_imag)
 {
     if (!(plot_after_solve_init || plot_dense || spectrum)) {
         return;
@@ -46,6 +46,10 @@ void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int 
             serialize<double, 1>(group, "alphar", alphar.data(), { alphar.size() });
             serialize<double, 1>(group, "alphai", alphai.data(), { alphai.size() });
             serialize<double, 1>(group, "beta", beta.data(), { beta.size() });
+            if (!ess_real.empty() && (ess_real.size() == ess_imag.size())) {
+                serialize<double, 1>(group, "ess_real", ess_real.data(), { ess_real.size() });
+                serialize<double, 1>(group, "ess_imag", ess_imag.data(), { ess_imag.size() });
+            }
         }
     }
 

@@ -1241,6 +1241,17 @@ namespace
             require(!p_eigs.empty() && !per_eigs.empty(), "FHN spectrum returned no finite eigenvalues");
             require(std::abs(p_eigs[0].real() - per_eigs[0].real()) < 1e-3,
                 fmt::format("FHN leading eigenvalue mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[0].real(), per_eigs[0].real()));
+
+            std::vector<double> ess_r, ess_i;
+            pulse.essentialSpectrumCurve(ess_r, ess_i, 400, 20.0);
+            require(!ess_r.empty() && ess_r.size() == ess_i.size(), "FHN slow pulse essential spectrum empty or mismatched");
+            double max_ess_re = -std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < ess_r.size(); i++) {
+                max_ess_re = std::max(max_ess_re, ess_r[i]);
+            }
+            fmt::println("  FHN slow pulse essential spectrum: max Re(lambda) = {:.8f} ({} points)", max_ess_re, ess_r.size());
+            require(std::abs(max_ess_re - (-0.015)) < 1e-5,
+                fmt::format("FHN slow pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
         }
 
         // HDF5 serialize + reload round-trip
@@ -1417,6 +1428,18 @@ namespace
             c_ref, pulse_ode.spatialPeriod(), rnorm1, d0_1, d1_1);
         require(rnorm1 < 1e-12, fmt::format("Test 6 ODE Radau residual too large: {:.3e}", rnorm1));
         require(std::abs(d0_1 - target_eps) < 1e-12 && std::abs(d1_1 - target_eps) < 1e-12, "Test 6 endpoint mismatch");
+        {
+            std::vector<double> ess_r, ess_i;
+            pulse_ode.essentialSpectrumCurve(ess_r, ess_i, 400, 20.0);
+            require(!ess_r.empty() && ess_r.size() == ess_i.size(), "FHN fast pulse essential spectrum empty or mismatched");
+            double max_ess_re = -std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < ess_r.size(); i++) {
+                max_ess_re = std::max(max_ess_re, ess_r[i]);
+            }
+            fmt::println("  FHN fast pulse essential spectrum: max Re(lambda) = {:.8f} ({} points)", max_ess_re, ess_r.size());
+            require(std::abs(max_ess_re - (-0.015)) < 1e-5,
+                fmt::format("FHN fast pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
+        }
 
         // 2. Relax a perturbed Collocator via initFromCollocatorWithRadau (RADAU_DG1)
         TWIST::RadauIVPConfig cfg1 = cfg;

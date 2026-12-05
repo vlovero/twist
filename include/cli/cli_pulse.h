@@ -118,7 +118,9 @@ namespace TWIST::PulseCLI
         bool plot_spectrum = false,
         const std::vector<double> &alphar = {},
         const std::vector<double> &alphai = {},
-        const std::vector<double> &beta = {});
+        const std::vector<double> &beta = {},
+        const std::vector<double> &ess_real = {},
+        const std::vector<double> &ess_imag = {});
 } // namespace TWIST::PulseCLI
 
 #endif

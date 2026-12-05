@@ -176,6 +176,7 @@ namespace TWIST
         void pulseJacobianGemv(T beta, RP(T) y, T alpha, const RP(T) x) const;
         void pulseJacobianSolve(const RP(T) b, RP(T) x);
         int setupABPencilForSpectrum(T **A, T **B, const bool include_c = false) override;
+        void essentialSpectrumCurve(std::vector<T> &ess_real, std::vector<T> &ess_imag, size_t nk = 400, T k_max = 0.0) const;
 
         void serializePulse(
             const std::string &name,

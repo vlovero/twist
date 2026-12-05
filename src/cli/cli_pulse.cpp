@@ -296,7 +296,9 @@ namespace TWIST::PulseCLI
         const bool plot_spectrum,
         const std::vector<double> &alphar,
         const std::vector<double> &alphai,
-        const std::vector<double> &beta)
+        const std::vector<double> &beta,
+        const std::vector<double> &ess_real,
+        const std::vector<double> &ess_imag)
     {
         if (!(plot_wave || plot_spectrum)) {
             return;
@@ -325,7 +327,7 @@ namespace TWIST::PulseCLI
                 idx++;
             }
         }
-        solve_plot(plot_wave, plot_wave && plot_dense, plot_spectrum, (int)pulse.NUnknowns(), (int)pulse.getNode(), (int)pulse.getNStages(), (int)pulse.getNNodes(), pulse.t(), tc.data(), pulse.y(), td.data(), yd, alphar, alphai, beta, var_names);
+        solve_plot(plot_wave, plot_wave && plot_dense, plot_spectrum, (int)pulse.NUnknowns(), (int)pulse.getNode(), (int)pulse.getNStages(), (int)pulse.getNNodes(), pulse.t(), tc.data(), pulse.y(), td.data(), yd, alphar, alphai, beta, var_names, ess_real, ess_imag);
         if (yd != nullptr) {
             free(yd);
         }
@@ -447,6 +449,7 @@ int PulseArgs::run()
 
     if (solve_only) {
         std::vector<double> alphar, alphai, beta;
+        std::vector<double> ess_real, ess_imag;
         if (spectrum) {
             auto run_spectrum = [&]() {
                 pulse.spectrum(alphar, alphai, beta, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
@@ -457,9 +460,33 @@ int PulseArgs::run()
             else {
                 TWIST::time_code("spectrum", run_spectrum);
             }
+
+            const size_t n_eigs = beta.size();
+            const double thresh = (double)n_eigs * std::numeric_limits<double>::epsilon();
+            double max_im = 0.0;
+            for (size_t i = 0; i < n_eigs; i++) {
+                if (std::abs(beta[i]) <= thresh) {
+                    continue;
+                }
+                const double re = alphar[i] / beta[i];
+                const double im = alphai[i] / beta[i];
+                if (std::isfinite(re) && std::isfinite(im)) {
+                    max_im = std::max(max_im, std::abs(im));
+                }
+            }
+            max_im = std::clamp(max_im, 1.0, 200.0);
+            const double k_max = std::min(200.0, std::max(5.0, 1.2 * max_im / std::max(std::abs(pulse.waveSpeed()), 1e-3)));
+            pulse.essentialSpectrumCurve(ess_real, ess_imag, 400, k_max);
+            if (!quiet && !ess_real.empty()) {
+                double max_ess_re = -std::numeric_limits<double>::infinity();
+                for (size_t i = 0; i < ess_real.size(); i++) {
+                    max_ess_re = std::max(max_ess_re, ess_real[i]);
+                }
+                fmt::println(COLOR_CYAN "Essential spectrum: max Re(lambda) = {:.6e} ({} points)" COLOR_RESET, max_ess_re, ess_real.size());
+            }
         }
         if (plot || spectrum) {
-            TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, plot, plot && plot_dense, spectrum, alphar, alphai, beta);
+            TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, plot, plot && plot_dense, spectrum, alphar, alphai, beta, ess_real, ess_imag);
         }
         return 0;
     }

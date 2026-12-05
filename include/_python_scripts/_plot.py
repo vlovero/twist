@@ -136,12 +136,24 @@ def plot_spectrum(solution_id="data", file=None, ax=None, color="k", annotate=Tr
 
     imin = np.hypot(x, y).argmin()
     print(np.hypot(x[imin], y[imin]))
-    sc = ax.scatter(x, y, c=color, s=6, zorder=13)
+    has_ess = (f"{solution_id}/ess_real" in file) and (f"{solution_id}/ess_imag" in file)
+    if has_ess:
+        ex = file[f"{solution_id}/ess_real"][...]
+        ey = file[f"{solution_id}/ess_imag"][...]
+        sc = ax.scatter(x, y, c=color, s=6, zorder=13, label="Projection-BC spectrum")
+        ax.scatter(ex, ey, c="crimson", s=4, alpha=0.85, zorder=12, label="Essential spectrum")
+        ax.legend(loc="upper left")
+    else:
+        sc = ax.scatter(x, y, c=color, s=6, zorder=13)
     if set_lim:
-        dx = x.max() - x.min()
-        dy = y.max() - y.min()
-        ax.set_xlim(x.min() - 0.05 * dx, x.max() + 0.05 * dx)
-        ax.set_ylim(y.min() - 0.05 * dy, y.max() + 0.05 * dy)
+        xmin = x.min()
+        xmax = max(x.max(), ex.max()) if (has_ess and ex.size > 0) else x.max()
+        ymin = y.min()
+        ymax = y.max()
+        dx = xmax - xmin
+        dy = ymax - ymin
+        ax.set_xlim(xmin - 0.05 * dx, xmax + 0.05 * dx)
+        ax.set_ylim(ymin - 0.05 * dy, ymax + 0.05 * dy)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
