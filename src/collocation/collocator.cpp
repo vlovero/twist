@@ -2133,6 +2133,13 @@ namespace TWIST
                     rhs1[N - m_nparam] = 0.0;
                 }
 
+                norm_rhs1 = norm2(rhs1, N);
+                if (!std::isfinite(norm_rhs1)) {
+                    trial_valid = false;
+                    damp *= 0.5;
+                    continue;
+                }
+
                 if (useTreeMat()) {
                     m_colmat.solve(rhs1, deltab);
                 }
@@ -2143,12 +2150,16 @@ namespace TWIST
                     m_jac_csc.solve(rhs1, deltab);
                 }
 
-                norm_rhs1 = norm2(rhs1, N);
                 norm_deltab = norm2(deltab, N);
+                if (!std::isfinite(norm_deltab)) {
+                    trial_valid = false;
+                    damp *= 0.5;
+                    continue;
+                }
 
-                cond1 = norm_deltab <= ((1 - 0.5 * damp) * norm_delta);
+                cond1 = norm_deltab <= ((1.0 - 0.5 * damp) * norm_delta);
                 cond2 = norm_rhs1 < norm_rhs;
-                if ((cond1 && cond2) || ((norm_rhs1 < tol) && (norm_rhs1 < norm_rhs))) {
+                if ((norm_rhs <= 1e3 * tol) ? cond2 : (cond1 || (norm_rhs1 <= ((1.0 - 0.5 * damp) * norm_rhs)))) {
                     break;
                 }
                 damp *= 0.5;

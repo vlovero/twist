@@ -2471,15 +2471,23 @@ namespace DEV
 
                 // Iterative refinement is only needed when nparam > 0 (nparam == 0 cyclic reduction is exact)
                 if (nparam > 0) {
-                    auto A_Op = [this](const data_t *in, data_t *out, size_t) {
-                        sgemv(0.0, out, 1.0, in);
-                        return 0;
-                    };
-                    auto M_Op = [this](const data_t *in, data_t *out, size_t) {
-                        m_S->solve(in, out);
-                        return 0;
-                    };
-                    Krylov::bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, w, v, &m_work[3 * N], 10, Ns * std::pow(0.5, 52), std::pow(0.5, 104), std::pow(0.5, 104), &niters, false);
+                    using real_t = typename type_of_data<data_t>::type;
+                    const real_t vnorm = norm2(v, Ns);
+                    if (vnorm > (real_t)0) {
+                        const real_t eps = std::pow((real_t)0.5, 52);
+                        const real_t atol = (real_t)Ns * eps * vnorm;
+                        const real_t rhotol = eps * eps * vnorm * vnorm;
+                        const real_t omegatol = eps * eps;
+                        auto A_Op = [this](const data_t *in, data_t *out, size_t) {
+                            sgemv(0.0, out, 1.0, in);
+                            return 0;
+                        };
+                        auto M_Op = [this](const data_t *in, data_t *out, size_t) {
+                            m_S->solve(in, out);
+                            return 0;
+                        };
+                        Krylov::bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, w, v, &m_work[3 * N], 10, atol, rhotol, omegatol, &niters, false);
+                    }
                 }
 
                 // copy results into x
@@ -2572,6 +2580,8 @@ namespace DEV
                 m_S->solve(v, w, nrhs);
 
                 if (nparam > 0) {
+                    using real_t = typename type_of_data<data_t>::type;
+                    const real_t eps = std::pow((real_t)0.5, 52);
                     int lwork = (int)(getLWork(nrhs) - 3 * N * nrhs);
                     auto A_Op = [this](const data_t *in, data_t *out, size_t, size_t nrhs) {
                         sgemm(nrhs, 0.0, out, 1.0, in);
@@ -2582,7 +2592,11 @@ namespace DEV
                         return 0;
                     };
                     for (i = 0; i < nrhs; i += 32) {
-                        Krylov::block_bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, std::min<int>(32, nrhs - i), &w[i * Ns], &v[i * Ns], &m_work[3 * N * nrhs], lwork, 10, Ns * pow(0.5, 52), pow(0.5, 104), &niters, false);
+                        const int blk = std::min<int>(32, (int)(nrhs - i));
+                        const real_t vnorm = norm2(&v[i * Ns], (size_t)blk * (size_t)Ns);
+                        if (vnorm > (real_t)0) {
+                            Krylov::block_bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, blk, &w[i * Ns], &v[i * Ns], &m_work[3 * N * nrhs], lwork, 10, (real_t)Ns * eps * vnorm, eps * eps * vnorm * vnorm, &niters, false);
+                        }
                     }
                 }
 
