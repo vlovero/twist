@@ -358,6 +358,7 @@ _twist() {
                         '--eps=[target endpoint distance (Free-L mode)]:eps:' \
                         '--eps0=[target left endpoint distance (Free-L mode)]:eps0:' \
                         '--eps1=[target right endpoint distance (Free-L mode)]:eps1:' \
+                        '--eps-rel=[target relative endpoint distance ||y-yhat|| / max||y-yhat||]:eps_rel:' \
                         '--fixed-length[use fixed-L projection BVP with integral phase condition]' \
                         '--solve-tol=[tolerance for BVP refinement]:solve_tol:' \
                         '--solve-geps=[global tolerance for BVP mesh adaptation]:solve_geps:' \
@@ -385,6 +386,7 @@ _twist() {
                         '--eps=[target endpoint distance (Free-L mode)]:eps:' \
                         '--eps0=[target left endpoint distance (Free-L mode)]:eps0:' \
                         '--eps1=[target right endpoint distance (Free-L mode)]:eps1:' \
+                        '--eps-rel=[target relative endpoint distance when importing periodic data]:eps_rel:' \
                         '--fixed-length[use fixed-L projection BVP with integral phase condition]' \
                         '--solve-only[refine initial traveling pulse without continuation]' \
                         '--plot[plot refined traveling pulse when --solve-only is set]' \

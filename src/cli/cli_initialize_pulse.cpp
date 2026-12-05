@@ -59,6 +59,9 @@ int InitializePulseArgs::run()
     if (domain_length.has_value() && domain_length.value() <= 0.0) {
         throw std::runtime_error("--domain-length must be positive");
     }
+    if (eps_rel <= 0.0) {
+        throw std::runtime_error("--eps-rel must be positive");
+    }
 
     simdjson::dom::parser parser;
     simdjson::dom::element doc;
@@ -93,6 +96,12 @@ int InitializePulseArgs::run()
             auto [name_loaded, func, fjac, pjac, node_loaded, p, diffusion_loaded, L_spec, lib] = load_base_twave_data_from_spec(model, parameter_set);
             fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
             fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+            if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
+                if (lib != nullptr) {
+                    dlclose(lib);
+                }
+                throw std::runtime_error(fmt::format("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build {}`.", model));
+            }
             const double L_use = domain_length.has_value() ? domain_length.value() : L_spec;
             const double *yhat_ptr = use_endpoint_avg ? nullptr : yhat_init.data();
             const TWIST::RadauIVPConfig radau_cfg = build_radau_cfg(*this, effective_method);
@@ -175,11 +184,6 @@ int InitializePulseArgs::run()
                 if (fixed_length) {
                     pulse.setFreeLength(false);
                 }
-                if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
-                    pulse.setEndpointDistances(
-                        eps0_req > 0.0 ? eps0_req : pulse.targetEps0(),
-                        eps1_req > 0.0 ? eps1_req : pulse.targetEps1());
-                }
             }
             else {
                 void *lib = nullptr;
@@ -215,6 +219,12 @@ int InitializePulseArgs::run()
                 loaded.clearLibHandle();
                 fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
                 fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+                if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
+                    if (lib != nullptr) {
+                        dlclose(lib);
+                    }
+                    throw std::runtime_error(fmt::format("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build {}`.", model));
+                }
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : loaded.getNStages();
                 pulse = TWIST::PulseCollocator::initFromCollocatorWithRadau(
                     use_ncol, loaded, fpjac, fhess_vec,
@@ -224,7 +234,8 @@ int InitializePulseArgs::run()
         }
     }
 
-    if (!TWIST::PulseCLI::refine_and_report_pulse(pulse, pulse.freeLength(), from_periodic_source, eps0_req, eps1_req, -1, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet)) {
+    const bool auto_select_eps = from_periodic_source && (eps0_req <= 0.0) && (eps1_req <= 0.0);
+    if (!TWIST::PulseCLI::refine_and_report_pulse(pulse, pulse.freeLength(), from_periodic_source, eps0_req, eps1_req, -1, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet, auto_select_eps, eps_rel, false)) {
         return 1;
     }
 

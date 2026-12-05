@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <omp.h>
 #include <stdexcept>
 
@@ -201,8 +202,12 @@ namespace TWIST::PulseCLI
         const double solve_tol,
         const double solve_min_damp,
         const int solve_max_iter,
-        const bool quiet)
+        const bool quiet,
+        const bool auto_select_eps,
+        const double eps_rel,
+        const bool skip_if_converged)
     {
+        bool already_converged = false;
         if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
             const double t0 = (eps0_req > 0.0) ? eps0_req : std::max(pulse.targetEps0(), 1e-6);
             const double t1 = (eps1_req > 0.0) ? eps1_req : std::max(pulse.targetEps1(), 1e-6);
@@ -222,24 +227,58 @@ namespace TWIST::PulseCLI
                 }
             }
         }
+        else if (auto_select_eps) {
+            TWIST::PulseAutoInitConfig cfg;
+            cfg.eps_rel = eps_rel;
+            cfg.solve_tol = solve_tol;
+            cfg.solve_geps = solve_geps;
+            cfg.solve_min_nodes = solve_min_nodes;
+            cfg.solve_max_nodes = solve_max_nodes;
+            cfg.min_damp = solve_min_damp;
+            cfg.max_iter = solve_max_iter;
+            cfg.verbose = !quiet;
+            if (!pulse.autoInitializePulse(cfg, use_free_length, parnum)) {
+                fmt::println(COLOR_RED "Error: automatic traveling pulse initialization failed" COLOR_RESET);
+                return false;
+            }
+        }
         else if (use_free_length && from_periodic_source) {
             pulse.warmupFreeLengthFromPeriodic(solve_tol, solve_min_damp, solve_max_iter, parnum, !quiet);
         }
-
-        if (pulse.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet)) {
-            fmt::println(COLOR_RED "Error: traveling pulse solve failed to converge" COLOR_RESET);
-            return false;
+        else if (skip_if_converged) {
+            const size_t n_solve = pulse.freeLength() ? 2 : 1;
+            const size_t N = pulse.NUnknowns() + n_solve;
+            const double tol = (solve_tol > 0.0) ? solve_tol : ((double)N * std::numeric_limits<double>::epsilon());
+            double *res_buf = (double *)calloc(N, sizeof(double));
+            double *yp_buf = (double *)calloc(N, sizeof(double));
+            pulse.evaluatePulseResidual(res_buf, yp_buf);
+            const double rnorm = norm2(res_buf, N);
+            free(res_buf);
+            free(yp_buf);
+            if (std::isfinite(rnorm) && (rnorm < tol)) {
+                already_converged = true;
+            }
         }
 
-        double d0 = 0.0, d1 = 0.0;
-        pulse.endpointDistances(d0, d1);
+        if (!already_converged) {
+            if (pulse.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet)) {
+                fmt::println(COLOR_RED "Error: traveling pulse solve failed to converge" COLOR_RESET);
+                return false;
+            }
+        }
+
+        const TWIST::PulseTailMetrics tm = pulse.computeTailMetrics();
         if (!quiet) {
             fmt::println(
-                COLOR_CYAN "Pulse converged: c={:.6e}, L={:.6e}, eps=({:.3e}, {:.3e}), ns={}, nu={}, nodes={}, unknowns={}" COLOR_RESET,
+                COLOR_CYAN "Pulse converged: c={:.6e}, L={:.6e}, eps=({:.3e}, {:.3e}), eps/A=({:.2e}, {:.2e}), lin=({:.2e}, {:.2e}), ns={}, nu={}, nodes={}, unknowns={}" COLOR_RESET,
                 pulse.waveSpeed(),
                 pulse.spatialPeriod(),
-                d0,
-                d1,
+                tm.d0,
+                tm.d1,
+                tm.rel_d0,
+                tm.rel_d1,
+                tm.lin_defect0,
+                tm.lin_defect1,
                 pulse.stableDim(),
                 pulse.unstableDim(),
                 pulse.getNNodes(),
@@ -305,6 +344,9 @@ int PulseArgs::run()
     if (!std::filesystem::exists(model)) {
         throw std::runtime_error(fmt::format("file {} does not exist", model));
     }
+    if (eps_rel <= 0.0) {
+        throw std::runtime_error("--eps-rel must be positive");
+    }
 
     if (!solve_only) {
         if (!parameter.has_value()) {
@@ -345,6 +387,7 @@ int PulseArgs::run()
 
     TWIST::PulseCollocator pulse;
     bool from_periodic_source = false;
+    bool mode_changed = false;
 
     if (from_data.empty()) {
         const std::string pulse_init_path = fmt::format(".cache/models/pulse_init/{}-{}.h5", name, parameter_set);
@@ -356,12 +399,9 @@ int PulseArgs::run()
         H5::H5File h5data(pulse_init_path, H5F_ACC_RDONLY);
         TWIST::PulseCLI::load_pulse_collocator_safely(h5data, 0, pulse);
         h5data.close();
+        const bool loaded_free_length = pulse.freeLength();
         configure_loaded_pulse_mode(pulse, parnum, sps_idx, fixed_length, use_free_length);
-        if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
-            pulse.setEndpointDistances(
-                eps0_req > 0.0 ? eps0_req : pulse.targetEps0(),
-                eps1_req > 0.0 ? eps1_req : pulse.targetEps1());
-        }
+        mode_changed = (pulse.freeLength() != loaded_free_length);
     }
     else {
         if (from_data.size() > 2) {
@@ -385,12 +425,9 @@ int PulseArgs::run()
         if (ftype == TWIST::FileType::pulse_continuation) {
             TWIST::PulseCLI::load_pulse_collocator_safely(h5data, solution_index, pulse);
             h5data.close();
+            const bool loaded_free_length = pulse.freeLength();
             configure_loaded_pulse_mode(pulse, parnum, sps_idx, fixed_length, use_free_length);
-            if ((eps0_req > 0.0) || (eps1_req > 0.0)) {
-                pulse.setEndpointDistances(
-                    eps0_req > 0.0 ? eps0_req : pulse.targetEps0(),
-                    eps1_req > 0.0 ? eps1_req : pulse.targetEps1());
-            }
+            mode_changed = (pulse.freeLength() != loaded_free_length);
         }
         else {
             void *lib = nullptr;
@@ -402,7 +439,9 @@ int PulseArgs::run()
         }
     }
 
-    if (!TWIST::PulseCLI::refine_and_report_pulse(pulse, use_free_length, from_periodic_source, eps0_req, eps1_req, parnum, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet)) {
+    const bool auto_select_eps = from_periodic_source && (eps0_req <= 0.0) && (eps1_req <= 0.0);
+    const bool skip_if_converged = (!from_periodic_source) && (eps0_req <= 0.0) && (eps1_req <= 0.0) && (!mode_changed) && (solve_geps == 1e-12) && (solve_nadapt == 2);
+    if (!TWIST::PulseCLI::refine_and_report_pulse(pulse, use_free_length, from_periodic_source, eps0_req, eps1_req, parnum, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet, auto_select_eps, eps_rel, skip_if_converged)) {
         return 1;
     }
 

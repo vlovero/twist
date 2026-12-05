@@ -2038,7 +2038,22 @@ namespace TWIST
             failed_to_converge = collocator.solveTWave(nparam_cont, bounds, 0.0, std::pow(0.5, 15), 100, verbose);
 
             if ((!already_failed) && failed_to_converge) {
-                puts("\nfailed");
+                if (verbose) {
+                    const size_t N = collocator.NUnknowns() + (size_t)nparam_cont;
+                    double *res_buf = (double *)calloc(N, sizeof(double));
+                    double *yp_buf = (double *)calloc(N, sizeof(double));
+                    collocator.evaluatePulseResidual(res_buf, yp_buf);
+                    const double rnorm = norm2(res_buf, N);
+                    free(res_buf);
+                    free(yp_buf);
+                    double d0_f = 0.0, d1_f = 0.0;
+                    collocator.endpointDistances(d0_f, d1_f);
+                    fmt::println("\n[pulse-cont] step failed (||F||={:.3e}, L={:.3e}, eps=({:.2e}, {:.2e}), ds={:.3e}); retrying with dsmin",
+                        rnorm, collocator.spatialPeriod(), d0_f, d1_f, bounds.ds);
+                }
+                else {
+                    puts("\nfailed");
+                }
                 collocator.copyPulseDataIntoSelf(backup);
                 bounds.ds = TWIST::sign(bounds.ds) * bounds.dsmin;
                 if (std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon())) {

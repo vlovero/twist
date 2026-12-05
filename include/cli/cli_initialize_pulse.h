@@ -52,6 +52,7 @@ struct InitializePulseArgs : public argparse::Args
     std::optional<double> &eps = kwarg("eps", "target endpoint distance ||y(0)-yhat|| = ||y(1)-yhat|| = eps (Free-L mode)");
     std::optional<double> &eps0 = kwarg("eps0", "target left endpoint distance ||y(0)-yhat|| (Free-L mode)");
     std::optional<double> &eps1 = kwarg("eps1", "target right endpoint distance ||y(1)-yhat|| (Free-L mode)");
+    double &eps_rel = kwarg("eps-rel", "target relative endpoint distance ||y-yhat|| / max||y-yhat|| when --eps/--eps0/--eps1 are omitted").set_default(1e-4);
     bool &fixed_length = flag("fixed-length", "use fixed-L projection BVP with integral phase condition instead of Free-L").set_default(false);
 
     // BVP refinement options
