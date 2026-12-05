@@ -412,6 +412,170 @@ namespace
         out[8] = sps * (0.4 * vec[2]);
     }
 
+    // -------------------------------------------------------------------------
+    // Model 6: Stiff 50x asymmetric tail traveling pulse
+    // mu_u = 4.0 (left tail), mu_s = 0.08 (right tail), c_* = 0.7
+    // p = [c, sps], sps_idx = 1, node = 3, yhat = [0, 0, 0]
+    // -------------------------------------------------------------------------
+    void m6_func(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], w = z[1], v = z[2];
+        out[0] = sps * w;
+        out[1] = sps * (16.0 * u - 24.0 * u * u + (c - 0.7) * w);
+        out[2] = sps * (-0.08 * v + 0.5 * u - 0.5 * v * v);
+    }
+
+    void m6_fjac(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], v = z[2];
+        out[0] = 0.0;
+        out[1] = sps * 1.0;
+        out[2] = 0.0;
+
+        out[3] = sps * (16.0 - 48.0 * u);
+        out[4] = sps * (c - 0.7);
+        out[5] = 0.0;
+
+        out[6] = sps * 0.5;
+        out[7] = 0.0;
+        out[8] = sps * (-0.08 - v);
+    }
+
+    void m6_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], w = z[1], v = z[2];
+        for (int q = 0; q < nparam; q++) {
+            double d0 = 0.0, d1 = 0.0, d2 = 0.0;
+            if (pmask[q] == 0) {
+                d1 = sps * w;
+            }
+            else if (pmask[q] == 1) {
+                d0 = w;
+                d1 = 16.0 * u - 24.0 * u * u + (c - 0.7) * w;
+                d2 = -0.08 * v + 0.5 * u - 0.5 * v * v;
+            }
+            out[0 * nparam + q] = d0;
+            out[1 * nparam + q] = d1;
+            out[2 * nparam + q] = d2;
+        }
+    }
+
+    void m6_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], v = z[2];
+        memset(out, 0, (size_t)nparam * 9 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 9];
+            if (pmask[q] == 0) {
+                blk[4] = sps * 1.0;
+            }
+            else if (pmask[q] == 1) {
+                blk[1] = 1.0;
+                blk[3] = 16.0 - 48.0 * u;
+                blk[4] = c - 0.7;
+                blk[6] = 0.5;
+                blk[8] = -0.08 - v;
+            }
+        }
+    }
+
+    void m6_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        const double sps = p[1];
+        memset(out, 0, 9 * sizeof(double));
+        out[3] = sps * (-48.0 * vec[0]);
+        out[8] = sps * (-vec[2]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Model 7: Saddle-focus with complex-conjugate oscillating right tail
+    // eigenvalues at yhat=0: +1.0, -1.0, -0.25 +/- 1.5i (elliptical spiral), c_* = 0.7
+    // p = [c, sps], sps_idx = 1, node = 4, yhat = [0, 0, 0, 0]
+    // -------------------------------------------------------------------------
+    void m7_func(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], w = z[1], v1 = z[2], v2 = z[3];
+        out[0] = sps * w;
+        out[1] = sps * (u - 1.5 * u * u + (c - 0.7) * w);
+        out[2] = sps * (-0.25 * v1 - 6.0 * v2 + 0.6 * u - 0.1 * v1 * v1);
+        out[3] = sps * (0.375 * v1 - 0.25 * v2);
+    }
+
+    void m7_fjac(const double *z, const double *p, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], v1 = z[2];
+        memset(out, 0, 16 * sizeof(double));
+        out[0 * 4 + 1] = sps * 1.0;
+        out[1 * 4 + 0] = sps * (1.0 - 3.0 * u);
+        out[1 * 4 + 1] = sps * (c - 0.7);
+        out[2 * 4 + 0] = sps * 0.6;
+        out[2 * 4 + 2] = sps * (-0.25 - 0.2 * v1);
+        out[2 * 4 + 3] = sps * (-6.0);
+        out[3 * 4 + 2] = sps * 0.375;
+        out[3 * 4 + 3] = sps * (-0.25);
+    }
+
+    void m7_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], w = z[1], v1 = z[2], v2 = z[3];
+        for (int q = 0; q < nparam; q++) {
+            double d0 = 0.0, d1 = 0.0, d2 = 0.0, d3 = 0.0;
+            if (pmask[q] == 0) {
+                d1 = sps * w;
+            }
+            else if (pmask[q] == 1) {
+                d0 = w;
+                d1 = u - 1.5 * u * u + (c - 0.7) * w;
+                d2 = -0.25 * v1 - 6.0 * v2 + 0.6 * u - 0.1 * v1 * v1;
+                d3 = 0.375 * v1 - 0.25 * v2;
+            }
+            out[0 * nparam + q] = d0;
+            out[1 * nparam + q] = d1;
+            out[2 * nparam + q] = d2;
+            out[3 * nparam + q] = d3;
+        }
+    }
+
+    void m7_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double c = p[0], sps = p[1];
+        const double u = z[0], v1 = z[2];
+        memset(out, 0, (size_t)nparam * 16 * sizeof(double));
+        for (int q = 0; q < nparam; q++) {
+            double *blk = &out[(size_t)q * 16];
+            if (pmask[q] == 0) {
+                blk[1 * 4 + 1] = sps * 1.0;
+            }
+            else if (pmask[q] == 1) {
+                blk[0 * 4 + 1] = 1.0;
+                blk[1 * 4 + 0] = 1.0 - 3.0 * u;
+                blk[1 * 4 + 1] = c - 0.7;
+                blk[2 * 4 + 0] = 0.6;
+                blk[2 * 4 + 2] = -0.25 - 0.2 * v1;
+                blk[2 * 4 + 3] = -6.0;
+                blk[3 * 4 + 2] = 0.375;
+                blk[3 * 4 + 3] = -0.25;
+            }
+        }
+    }
+
+    void m7_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        (void)z;
+        const double sps = p[1];
+        memset(out, 0, 16 * sizeof(double));
+        out[1 * 4 + 0] = sps * (-3.0 * vec[0]);
+        out[2 * 4 + 2] = sps * (-0.2 * vec[2]);
+    }
+
     // Build a PulseCollocator initialized on nodal mesh t[i] via eval_xi(L*(tau-0.5), y)
     TWIST::PulseCollocator build_pulse_collocator(
         size_t ncol,
@@ -1339,10 +1503,11 @@ namespace
         std::vector<double> r5a(pulse_fx.NUnknowns() + 2, 0.0), yp5a(pulse_fx.NUnknowns() + 2, 0.0);
         pulse_fx.evaluatePulseResidual(r5a.data(), yp5a.data());
         const double rnorm5a = norm2(r5a.data(), pulse_fx.NUnknowns() + 2);
-        fmt::println("  [Compact(L=60)->spsCont(FixedL)] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} ||F||={:.3e}",
-            pulse_fx.spatialPeriod(), d0_fx, d1_fx, pulse_fx.waveSpeed(), rnorm5a);
-        require(d0_fx <= 1e-6 && d1_fx <= 1e-6 && pulse_fx.spatialPeriod() > L_compact && rnorm5a < 1e-12,
-            "Test 6 Fixed-L sps continuation postconditions failed");
+        fmt::println("  [Compact(L=60)->spsCont(FixedL)] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}",
+            pulse_fx.spatialPeriod(), d0_fx, d1_fx, pulse_fx.waveSpeed(), std::abs(pulse_fx.waveSpeed() - c_ref), rnorm5a);
+        require(d0_fx <= 1e-6 && d1_fx <= 1e-6 && pulse_fx.spatialPeriod() > L_compact && rnorm5a < 1e-12
+            && std::abs(pulse_fx.waveSpeed() - c_ref) < 1e-6,
+            "Test 6 Fixed-L sps continuation postconditions failed (or jumped off fast branch)");
 
         // 5b. Free-length prepareFreeLengthTarget (sps continuation + knot-preserving trim + Free-L solve)
         require(pulse_compact.prepareFreeLengthTarget(1e-6, 1e-6, 1e-12, std::pow(0.5, 15), 100, false),
@@ -1352,15 +1517,126 @@ namespace
         std::vector<double> r5b(pulse_compact.NUnknowns() + 2, 0.0), yp5b(pulse_compact.NUnknowns() + 2, 0.0);
         pulse_compact.evaluatePulseResidual(r5b.data(), yp5b.data());
         const double rnorm5b = norm2(r5b.data(), pulse_compact.NUnknowns() + 2);
-        fmt::println("  [Compact(L=60)->prepareFreeLength] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_branch|={:.3e} ||F||={:.3e}",
+        fmt::println("  [Compact(L=60)->prepareFreeLength] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}",
             pulse_compact.spatialPeriod(), d0_fl, d1_fl, pulse_compact.waveSpeed(),
-            std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()), rnorm5b);
+            std::abs(pulse_compact.waveSpeed() - c_ref), rnorm5b);
         require(d0_fl <= 1.01e-6 && d1_fl <= 1.01e-6 && pulse_compact.spatialPeriod() > L_compact
-            && rnorm5b < 1e-12 && pulse_compact.waveSpeed() > 0.1
+            && rnorm5b < 1e-12 && std::abs(pulse_compact.waveSpeed() - c_ref) < 1e-6
             && std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()) < 1e-8,
-            "Test 6 prepareFreeLengthTarget postconditions failed");
+            "Test 6 prepareFreeLengthTarget postconditions failed (or jumped off fast branch)");
 
         dlclose(lib);
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 7: Synthetic Model 6 (stiff 50x asymmetric tail) autoInitializePulse
+    // -------------------------------------------------------------------------
+    void test_7_stiff_asymmetric_auto_init()
+    {
+        fmt::println("[Test 7] Synthetic Model 6 (stiff 50x asymmetric tail) autoInitializePulse...");
+        constexpr size_t node = 3;
+        constexpr size_t np = 2;
+        constexpr size_t ncol = 10;
+        constexpr size_t nnodes = 41;
+        const double L0 = 10.0; // L_init = 20.0
+        const double yhat_init[node] = { 0.0, 0.0, 0.0 };
+        double p_init[np] = { 0.65, 1.0 };
+
+        TWIST::PulseCollocator col = build_pulse_collocator(
+            ncol, m6_func, m6_fjac, m6_pjac, m6_fpjac, m6_fhess_vec,
+            node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0,
+            [](double xi, double *dst) {
+                const double ch = std::cosh(2.0 * xi);
+                const double s2 = 1.0 / (ch * ch);
+                const double th = std::tanh(2.0 * xi);
+                dst[0] = s2;
+                dst[1] = -4.0 * th * s2;
+                dst[2] = 0.4 * std::exp(-0.08 * std::max(xi, 0.0)) * 0.5 * (1.0 + th);
+            });
+
+        TWIST::PulseAutoInitConfig cfg;
+        cfg.solve_tol = 1e-13;
+        cfg.solve_geps = 1e-12;
+        cfg.solve_min_nodes = 15;
+        cfg.solve_max_nodes = 200;
+        require(col.autoInitializePulse(cfg, true, -1), "Test 7 autoInitializePulse failed on Model 6");
+
+        std::vector<double> r(col.NUnknowns() + 2, 0.0), yp(col.NUnknowns() + 2, 0.0);
+        col.evaluatePulseResidual(r.data(), yp.data());
+        const double rnorm = norm2(r.data(), col.NUnknowns() + 2);
+        const TWIST::PulseTailMetrics tm = col.computeTailMetrics();
+        fmt::println(
+            "  [Model 6] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}",
+            col.waveSpeed(), col.spatialPeriod(),
+            col.slowestUnstableRate(), col.slowestStableRate(),
+            col.leftTailOscillatory(), col.rightTailOscillatory(),
+            tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1,
+            tm.transversality0, tm.transversality1, rnorm);
+
+        require(std::abs(col.slowestUnstableRate() - 4.0) < 1e-10, "Test 7 mu_u mismatch");
+        require(std::abs(col.slowestStableRate() - 0.08) < 1e-10, "Test 7 mu_s mismatch");
+        require(!col.leftTailOscillatory() && !col.rightTailOscillatory(), "Test 7 oscillatory flags should be false");
+        require(rnorm < 1e-12, fmt::format("Test 7 residual too large: {:.3e}", rnorm));
+        require(std::abs(col.waveSpeed() - 0.7) < 1e-9, "Test 7 wave speed mismatch");
+        require(col.spatialPeriod() > 2.0 * L0, "Test 7 domain should have grown");
+        require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-3, "Test 7 linearity defect too large");
+        require(tm.transversality0 > 0.2 && tm.transversality1 > 0.2, "Test 7 transversality too small");
+        require(tm.d0 > 1e-6 * tm.amplitude && tm.d1 > 1e-6 * tm.amplitude, "Test 7 fast tail should be trimmed above noise floor");
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 8: Synthetic Model 7 (saddle-focus oscillating tail) autoInitializePulse
+    // -------------------------------------------------------------------------
+    void test_8_saddle_focus_auto_init()
+    {
+        fmt::println("[Test 8] Synthetic Model 7 (saddle-focus oscillating tail) autoInitializePulse...");
+        constexpr size_t node = 4;
+        constexpr size_t np = 2;
+        constexpr size_t ncol = 10;
+        constexpr size_t nnodes = 51;
+        const double L0 = 12.0; // L_init = 24.0
+        const double yhat_init[node] = { 0.0, 0.0, 0.0, 0.0 };
+        double p_init[np] = { 0.65, 1.0 };
+
+        TWIST::PulseCollocator col = build_pulse_collocator(
+            ncol, m7_func, m7_fjac, m7_pjac, m7_fpjac, m7_fhess_vec,
+            node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0,
+            [](double xi, double *dst) {
+                const double ch = std::cosh(0.5 * xi);
+                const double s2 = 1.0 / (ch * ch);
+                const double th = std::tanh(0.5 * xi);
+                dst[0] = s2;
+                dst[1] = -th * s2;
+                dst[2] = 0.0;
+                dst[3] = 0.0;
+            });
+
+        TWIST::PulseAutoInitConfig cfg;
+        cfg.solve_tol = 1e-13;
+        cfg.solve_geps = 1e-12;
+        cfg.solve_min_nodes = 20;
+        cfg.solve_max_nodes = 250;
+        require(col.autoInitializePulse(cfg, true, -1), "Test 8 autoInitializePulse failed on Model 7");
+
+        std::vector<double> r(col.NUnknowns() + 2, 0.0), yp(col.NUnknowns() + 2, 0.0);
+        col.evaluatePulseResidual(r.data(), yp.data());
+        const double rnorm = norm2(r.data(), col.NUnknowns() + 2);
+        const TWIST::PulseTailMetrics tm = col.computeTailMetrics();
+        fmt::println(
+            "  [Model 7] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}",
+            col.waveSpeed(), col.spatialPeriod(),
+            col.slowestUnstableRate(), col.slowestStableRate(),
+            col.leftTailOscillatory(), col.rightTailOscillatory(),
+            tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1,
+            tm.transversality0, tm.transversality1, rnorm);
+
+        require(std::abs(col.slowestUnstableRate() - 1.0) < 1e-10, "Test 8 mu_u mismatch");
+        require(std::abs(col.slowestStableRate() - 0.25) < 1e-10, "Test 8 mu_s mismatch");
+        require(!col.leftTailOscillatory() && col.rightTailOscillatory(), "Test 8 oscillatory flags mismatch");
+        require(rnorm < 1e-12, fmt::format("Test 8 residual too large: {:.3e}", rnorm));
+        require(std::abs(col.waveSpeed() - 0.7) < 1e-9, "Test 8 wave speed mismatch");
+        require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-3, "Test 8 linearity defect too large");
+        require(tm.transversality0 > 0.2 && tm.transversality1 > 0.2, "Test 8 transversality too small");
     }
 } // namespace
 
@@ -1372,6 +1648,8 @@ int main()
     test_5_moving_equilibrium_continuation();
     test_4_compiled_fhn_and_perf();
     test_6_radau_ivp_initialization();
+    test_7_stiff_asymmetric_auto_init();
+    test_8_saddle_focus_auto_init();
     fmt::println("ALL PULSE TESTS PASSED");
     return 0;
 }

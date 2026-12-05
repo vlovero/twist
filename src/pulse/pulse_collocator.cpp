@@ -825,6 +825,113 @@ namespace TWIST
         return m_proj_ws.m_nu;
     }
 
+    T PulseCollocator::slowestUnstableRate() const
+    {
+        return m_proj_ws.slowestUnstableRate();
+    }
+
+    T PulseCollocator::slowestStableRate() const
+    {
+        return m_proj_ws.slowestStableRate();
+    }
+
+    bool PulseCollocator::leftTailOscillatory() const
+    {
+        return m_proj_ws.leftTailOscillatory();
+    }
+
+    bool PulseCollocator::rightTailOscillatory() const
+    {
+        return m_proj_ws.rightTailOscillatory();
+    }
+
+    PulseTailMetrics PulseCollocator::computeTailMetrics() const
+    {
+        PulseTailMetrics metrics;
+        const size_t m = m_node;
+        if (m == 0 || m_state_curr == nullptr || m_yhat == nullptr) {
+            return metrics;
+        }
+
+        const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m, 0);
+        const size_t npts = N_y / m;
+        double max_d2 = 0.0;
+        for (size_t k = 0; k < npts; k++) {
+            const T *yk = &m_state_curr[k * m];
+            double d2 = 0.0;
+            for (size_t j = 0; j < m; j++) {
+                const double e = yk[j] - m_yhat[j];
+                d2 += e * e;
+            }
+            if (d2 > max_d2) {
+                max_d2 = d2;
+            }
+        }
+        metrics.amplitude = std::sqrt(max_d2);
+
+        const T *y0 = m_state_curr;
+        const T *yn = &m_state_curr[N_y - m];
+        double d0_sq = 0.0, d1_sq = 0.0;
+        for (size_t j = 0; j < m; j++) {
+            const double e0 = y0[j] - m_yhat[j];
+            const double e1 = yn[j] - m_yhat[j];
+            d0_sq += e0 * e0;
+            d1_sq += e1 * e1;
+        }
+        metrics.d0 = std::sqrt(d0_sq);
+        metrics.d1 = std::sqrt(d1_sq);
+        const double amp_safe = std::max(metrics.amplitude, 1e-30);
+        metrics.rel_d0 = metrics.d0 / amp_safe;
+        metrics.rel_d1 = metrics.d1 / amp_safe;
+
+        constexpr size_t kStackM = 64;
+        double stack_J[kStackM * kStackM];
+        double stack_f[kStackM];
+        double stack_e[kStackM];
+        double *J_buf = (m <= kStackM) ? stack_J : (double *)malloc(m * m * sizeof(double));
+        double *f_buf = (m <= kStackM) ? stack_f : (double *)malloc(m * sizeof(double));
+        double *e_buf = (m <= kStackM) ? stack_e : (double *)malloc(m * sizeof(double));
+
+        m_fjac(m_yhat, m_p, J_buf);
+
+        auto eval_end = [&](const T *y_end, const double d_end, double &lin_def_out, double &trans_out) {
+            m_func(y_end, m_p, f_buf);
+            double f_sq = 0.0;
+            double dot = 0.0;
+            for (size_t i = 0; i < m; i++) {
+                e_buf[i] = y_end[i] - m_yhat[i];
+                f_sq += f_buf[i] * f_buf[i];
+                dot += e_buf[i] * f_buf[i];
+            }
+            const double f_norm = std::sqrt(f_sq);
+            trans_out = std::abs(dot) / std::max(d_end * f_norm, 1e-30);
+
+            double diff_sq = 0.0;
+            double lin_sq = 0.0;
+            for (size_t i = 0; i < m; i++) {
+                double lin_i = 0.0;
+                const double *Ji = &J_buf[i * m];
+                for (size_t j = 0; j < m; j++) {
+                    lin_i += Ji[j] * e_buf[j];
+                }
+                const double df = f_buf[i] - lin_i;
+                diff_sq += df * df;
+                lin_sq += lin_i * lin_i;
+            }
+            lin_def_out = std::sqrt(diff_sq) / std::max(std::sqrt(lin_sq), 1e-30);
+        };
+
+        eval_end(y0, metrics.d0, metrics.lin_defect0, metrics.transversality0);
+        eval_end(yn, metrics.d1, metrics.lin_defect1, metrics.transversality1);
+
+        if (m > kStackM) {
+            free(J_buf);
+            free(f_buf);
+            free(e_buf);
+        }
+        return metrics;
+    }
+
     const T *PulseCollocator::equilibrium() const
     {
         return m_yhat;
@@ -848,6 +955,191 @@ namespace TWIST
         m_pmask[contNParam() - 1] = parnum;
     }
 
+    bool PulseCollocator::continueSpsToCriteria(
+        T &eps0_target,
+        T &eps1_target,
+        const T eps_floor,
+        const T lin_tol,
+        const T speed_tol,
+        const bool allow_lin_tighten,
+        const T tol,
+        const T solve_geps,
+        const int solve_min_nodes,
+        const int solve_max_nodes,
+        const T min_damp,
+        const int max_iter,
+        const bool verbose,
+        const int max_sps_steps)
+    {
+        if ((eps0_target <= 0.0) && (eps1_target <= 0.0) && (lin_tol <= 0.0) && (speed_tol <= 0.0)) {
+            return true;
+        }
+
+        double t0 = (eps0_target > 0.0) ? eps0_target : std::numeric_limits<double>::infinity();
+        double t1 = (eps1_target > 0.0) ? eps1_target : std::numeric_limits<double>::infinity();
+        const double geps_use = (solve_geps > 0.0) ? solve_geps : 1e-12;
+
+        setFreeLength(false);
+        ContinuationBounds dummy_bounds{};
+        if (solveTWave(1, dummy_bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
+            return false;
+        }
+        onStepAccepted();
+
+        PulseTailMetrics m_init = computeTailMetrics();
+        const double amplitude_init = m_init.amplitude;
+        const double noise_floor = 1e2 * geps_use * std::max(amplitude_init, 1e-12);
+
+        const bool init_dist_ok = (m_init.d0 <= t0) && (m_init.d1 <= t1);
+        const bool init_lin0_ok = (lin_tol <= 0.0) || (m_init.lin_defect0 <= lin_tol) || (m_init.d0 <= eps_floor);
+        const bool init_lin1_ok = (lin_tol <= 0.0) || (m_init.lin_defect1 <= lin_tol) || (m_init.d1 <= eps_floor);
+        if (init_dist_ok && init_lin0_ok && init_lin1_ok && (speed_tol <= 0.0)) {
+            return true;
+        }
+
+        if (allow_lin_tighten && (lin_tol > 0.0)) {
+            if ((m_init.d0 <= t0) && !init_lin0_ok && (t0 > eps_floor)) {
+                t0 = std::max(0.3 * std::min(t0, m_init.d0), eps_floor);
+            }
+            if ((m_init.d1 <= t1) && !init_lin1_ok && (t1 > eps_floor)) {
+                t1 = std::max(0.3 * std::min(t1, m_init.d1), eps_floor);
+            }
+        }
+
+        setContinuationParameter(m_sps_idx);
+        generateNullspace();
+        const size_t idx_sps_init = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, contNParam()) - 1;
+        if (m_nullspacev[idx_sps_init] < 0.0) {
+            flipNullspaceDirection();
+        }
+
+        const double sps0 = m_p[m_sps_idx];
+        ContinuationBounds bounds{
+            std::max(0.1 * sps0, 0.05),
+            1e-6,
+            std::max(0.35 * sps0, 0.5),
+            0.5 * sps0,
+            std::max(200.0 * sps0, sps0 + 500.0),
+            geps_use,
+            solve_min_nodes,
+            solve_max_nodes,
+            1
+        };
+
+        double min_d0 = m_init.d0;
+        double min_d1 = m_init.d1;
+        double prev_d0 = m_init.d0;
+        double prev_d1 = m_init.d1;
+        int stall0 = 0;
+        int stall1 = 0;
+
+        for (int step = 0; step < max_sps_steps; step++) {
+            PulseCollocator backup{ *this };
+            const double sps_prev = m_p[m_sps_idx];
+            const double c_prev = waveSpeed();
+
+            bounds.dsmax = std::max(0.35 * sps_prev, 0.5);
+            if (bounds.ds <= 0.0) {
+                bounds.ds = std::abs(bounds.ds);
+            }
+            bounds.ds = std::min(bounds.ds, bounds.dsmax);
+            if (sps_prev + bounds.ds >= 0.9 * bounds.parmax) {
+                bounds.parmax = std::max(bounds.parmax * 2.0, sps_prev * 4.0);
+            }
+
+            const bool step_failed = solveTWave(2, bounds, tol, min_damp, max_iter, false);
+            bool reject = step_failed;
+            PulseTailMetrics m_curr;
+            double sps_new = sps_prev;
+            double c_new = c_prev;
+            if (!reject) {
+                sps_new = m_p[m_sps_idx];
+                c_new = waveSpeed();
+                m_curr = computeTailMetrics();
+                const bool bad_sps = !(sps_new > sps_prev);
+                const bool bad_speed = std::abs(c_new - c_prev) > 0.15 * std::max(std::abs(c_prev), 1e-6);
+                const bool bad_amp = (amplitude_init > 0.0) && (m_curr.amplitude < 0.25 * amplitude_init);
+                if (bad_sps || bad_speed || bad_amp) {
+                    reject = true;
+                }
+            }
+
+            if (reject) {
+                copyPulseDataIntoSelf(backup);
+                if (bounds.ds > (2.0 * bounds.dsmin)) {
+                    bounds.ds = std::max(bounds.dsmin, 0.25 * bounds.ds);
+                    continue;
+                }
+                return false;
+            }
+
+            onStepAccepted();
+            bounds.dsmax = std::max(0.35 * sps_new, 0.5);
+            bounds.ds = std::min(std::abs(bounds.ds), bounds.dsmax);
+
+            // Discretization noise-floor guard
+            if ((m_curr.d0 <= noise_floor) && (m_curr.d0 >= 0.95 * prev_d0)) {
+                stall0++;
+            }
+            else if (m_curr.d0 < 0.9 * min_d0) {
+                stall0 = 0;
+            }
+            if ((m_curr.d1 <= noise_floor) && (m_curr.d1 >= 0.95 * prev_d1)) {
+                stall1++;
+            }
+            else if (m_curr.d1 < 0.9 * min_d1) {
+                stall1 = 0;
+            }
+            min_d0 = std::min(min_d0, m_curr.d0);
+            min_d1 = std::min(min_d1, m_curr.d1);
+            prev_d0 = m_curr.d0;
+            prev_d1 = m_curr.d1;
+
+            const bool tail0_floored = (m_curr.d0 <= noise_floor) && (stall0 >= 2);
+            const bool tail1_floored = (m_curr.d1 <= noise_floor) && (stall1 >= 2);
+            const double speed_rel_change = std::abs(c_new - c_prev) / std::max(std::abs(c_new), 1e-12);
+
+            bool tail0_lin_ok = (lin_tol <= 0.0) || (m_curr.lin_defect0 <= lin_tol) || (m_curr.d0 <= eps_floor) || tail0_floored;
+            bool tail1_lin_ok = (lin_tol <= 0.0) || (m_curr.lin_defect1 <= lin_tol) || (m_curr.d1 <= eps_floor) || tail1_floored;
+            if (allow_lin_tighten && (lin_tol > 0.0)) {
+                if ((m_curr.d0 <= t0) && !tail0_lin_ok && (t0 > eps_floor)) {
+                    t0 = std::max(0.3 * std::min(t0, m_curr.d0), eps_floor);
+                }
+                if ((m_curr.d1 <= t1) && !tail1_lin_ok && (t1 > eps_floor)) {
+                    t1 = std::max(0.3 * std::min(t1, m_curr.d1), eps_floor);
+                }
+            }
+
+            const bool tail0_dist_ok = (m_curr.d0 <= t0) || tail0_floored;
+            const bool tail1_dist_ok = (m_curr.d1 <= t1) || tail1_floored;
+            const bool speed_ok = (speed_tol <= 0.0) || (speed_rel_change <= speed_tol);
+
+            if (verbose) {
+                fmt::println(
+                    "  [sps-cont] step={:3d} sps={:.6e} L={:.6e} c={:.10f} dc/c={:.2e} eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) nodes={}",
+                    step + 1,
+                    sps_new,
+                    spatialPeriod(),
+                    c_new,
+                    speed_rel_change,
+                    m_curr.d0,
+                    m_curr.d1,
+                    m_curr.lin_defect0,
+                    m_curr.lin_defect1,
+                    m_nnodes);
+            }
+
+            if (tail0_dist_ok && tail1_dist_ok && tail0_lin_ok && tail1_lin_ok && speed_ok) {
+                if (allow_lin_tighten) {
+                    eps0_target = t0;
+                    eps1_target = t1;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool PulseCollocator::continueSpsUntilEndpoints(
         const T eps0_target,
         const T eps1_target,
@@ -860,83 +1152,23 @@ namespace TWIST
         const bool verbose,
         const int max_sps_steps)
     {
-        if ((eps0_target <= 0.0) && (eps1_target <= 0.0)) {
-            return true;
-        }
-
-        const double t0 = (eps0_target > 0.0) ? eps0_target : std::numeric_limits<double>::infinity();
-        const double t1 = (eps1_target > 0.0) ? eps1_target : std::numeric_limits<double>::infinity();
-
-        setFreeLength(false);
-        ContinuationBounds dummy_bounds{};
-        if (solveTWave(1, dummy_bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
-            return false;
-        }
-
-        T d0 = 0.0, d1 = 0.0;
-        endpointDistances(d0, d1);
-        if ((d0 <= t0) && (d1 <= t1)) {
-            return true;
-        }
-
-        setContinuationParameter(m_sps_idx);
-        generateNullspace();
-
-        const double sps0 = m_p[m_sps_idx];
-        ContinuationBounds bounds{
-            std::max(0.25 * sps0, 0.1),
-            1e-6,
-            std::max(10.0 * sps0, 10.0),
-            0.5 * sps0,
-            std::max(200.0 * sps0, sps0 + 500.0),
-            (solve_geps > 0.0) ? solve_geps : 1e-12,
-            solve_min_nodes,
-            solve_max_nodes,
-            1
-        };
-
-        bool already_failed = false;
-        for (int step = 0; step < max_sps_steps; step++) {
-            PulseCollocator backup{ *this };
-            const bool step_failed = solveTWave(2, bounds, tol, min_damp, max_iter, false);
-            if (step_failed) {
-                copyPulseDataIntoSelf(backup);
-                if (!already_failed) {
-                    bounds.ds = TWIST::sign(bounds.ds) * std::max(bounds.dsmin, 0.25 * bounds.ds);
-                    already_failed = true;
-                    continue;
-                }
-                if (std::abs(bounds.ds) > (2.0 * bounds.dsmin)) {
-                    bounds.ds *= 0.25;
-                    continue;
-                }
-                return false;
-            }
-
-            already_failed = false;
-            onStepAccepted();
-            bounds.dsmax = std::max(bounds.dsmax, 5.0 * m_p[m_sps_idx]);
-
-            endpointDistances(d0, d1);
-            if (verbose) {
-                fmt::println(
-                    "  [sps-cont] step={:3d} sps={:.6e} L={:.6e} c={:.6e} eps=({:.3e}, {:.3e}) nodes={}",
-                    step + 1,
-                    m_p[m_sps_idx],
-                    spatialPeriod(),
-                    waveSpeed(),
-                    d0,
-                    d1,
-                    m_nnodes);
-            }
-            if ((d0 <= t0) && (d1 <= t1)) {
-                return true;
-            }
-        }
-        return false;
+        T t0 = eps0_target;
+        T t1 = eps1_target;
+        return continueSpsToCriteria(
+            t0, t1, 0.0, 0.0, 0.0, false,
+            tol, solve_geps, solve_min_nodes, solve_max_nodes,
+            min_damp, max_iter, verbose, max_sps_steps);
     }
 
-    bool PulseCollocator::prepareFreeLengthTarget(const T eps0_target, const T eps1_target, const T tol, const T min_damp, const int max_iter, const bool verbose)
+    bool PulseCollocator::prepareFreeLengthTarget(
+        const T eps0_target,
+        const T eps1_target,
+        const T tol,
+        const T min_damp,
+        const int max_iter,
+        const bool verbose,
+        const bool allow_target_adjust,
+        const T min_transversality)
     {
         if ((eps0_target <= 0.0) || (eps1_target <= 0.0)) {
             return true;
@@ -944,7 +1176,7 @@ namespace TWIST
         T d0 = 0.0, d1 = 0.0;
         endpointDistances(d0, d1);
         const double rel_diff = std::max(std::abs(d0 - eps0_target) / eps0_target, std::abs(d1 - eps1_target) / eps1_target);
-        if (rel_diff <= 0.25 && m_free_length) {
+        if ((rel_diff <= 0.25) && m_free_length && !allow_target_adjust) {
             setEndpointDistances(eps0_target, eps1_target);
             return true;
         }
@@ -968,25 +1200,25 @@ namespace TWIST
             return false;
         }
 
-        endpointDistances(d0, d1);
-        if ((d0 <= eps0_target) && (d1 <= eps1_target)) {
-            // Sample dense profile to locate crossings ||y(tau) - yhat|| == eps0_target, eps1_target
-            constexpr size_t M = 2001;
-            std::vector<double> ts(M), ys(M * m_node);
-            for (size_t k = 0; k < M; k++) {
-                ts[k] = (double)k / (double)(M - 1);
-            }
-            denseOutput(ts.data(), M, ys.data());
+        double use_eps0 = eps0_target;
+        double use_eps1 = eps1_target;
 
-            auto dist_at_tau = [&](double tau, std::vector<double> &tmp) -> double {
-                denseOutput(&tau, 1, tmp.data());
-                double sq = 0.0;
-                for (size_t j = 0; j < m_node; j++) {
-                    const double e = tmp[j] - m_yhat[j];
-                    sq += e * e;
+        endpointDistances(d0, d1);
+        if ((d0 <= use_eps0) && (d1 <= use_eps1)) {
+            // Subinterval-adapted dense sampling: 16 points per mesh subinterval
+            constexpr size_t S_sub = 16;
+            const size_t n_sub = m_nnodes - 1;
+            const size_t M = n_sub * S_sub + 1;
+            std::vector<double> ts(M), ys(M * m_node), ds(M);
+            for (size_t k = 0; k < n_sub; k++) {
+                const double t_left = m_t[k];
+                const double hk = m_h[k];
+                for (size_t s = 0; s < S_sub; s++) {
+                    ts[k * S_sub + s] = t_left + ((double)s / (double)S_sub) * hk;
                 }
-                return std::sqrt(sq);
-            };
+            }
+            ts[M - 1] = 1.0;
+            denseOutput(ts.data(), M, ys.data());
 
             size_t ipk = 0;
             double peak_d = -1.0;
@@ -996,26 +1228,55 @@ namespace TWIST
                     const double e = ys[k * m_node + j] - m_yhat[j];
                     sq += e * e;
                 }
-                const double dk = std::sqrt(sq);
-                if (dk > peak_d) {
-                    peak_d = dk;
+                ds[k] = std::sqrt(sq);
+                if (ds[k] > peak_d) {
+                    peak_d = ds[k];
                     ipk = k;
                 }
             }
 
-            if ((peak_d > eps0_target) && (peak_d > eps1_target) && (ipk > 0) && (ipk + 1 < M)) {
-                std::vector<double> tmp(m_node);
-                double tau0 = 0.0, tau1 = 1.0;
+            if ((peak_d > use_eps0) && (peak_d > use_eps1) && (ipk > 0) && (ipk + 1 < M)) {
+                std::vector<double> y_tmp(m_node), f_tmp(m_node);
 
-                if (d0 < eps0_target) {
+                auto eval_tau = [&](double tau, double &dist_out, double &trans_out, double &dot_out) {
+                    denseOutput(&tau, 1, y_tmp.data());
+                    m_func(y_tmp.data(), m_p, f_tmp.data());
+                    double d_sq = 0.0, f_sq = 0.0, dot = 0.0;
+                    for (size_t j = 0; j < m_node; j++) {
+                        const double e = y_tmp[j] - m_yhat[j];
+                        d_sq += e * e;
+                        f_sq += f_tmp[j] * f_tmp[j];
+                        dot += e * f_tmp[j];
+                    }
+                    dist_out = std::sqrt(d_sq);
+                    const double fn = std::sqrt(f_sq);
+                    dot_out = dot;
+                    trans_out = std::abs(dot) / std::max(dist_out * fn, 1e-30);
+                };
+
+                auto eval_sample_trans = [&](size_t k, double &trans_out, double &dot_out) {
+                    const double *yk = &ys[k * m_node];
+                    m_func(yk, m_p, f_tmp.data());
+                    double f_sq = 0.0, dot = 0.0;
+                    for (size_t j = 0; j < m_node; j++) {
+                        const double e = yk[j] - m_yhat[j];
+                        f_sq += f_tmp[j] * f_tmp[j];
+                        dot += e * f_tmp[j];
+                    }
+                    dot_out = dot;
+                    trans_out = std::abs(dot) / std::max(ds[k] * std::sqrt(f_sq), 1e-30);
+                };
+
+                auto bisect_left = [&](double target, double &tau_out, double &trans_out) {
+                    if (d0 >= target) {
+                        tau_out = 0.0;
+                        double dist_unused = 0.0, dot_unused = 0.0;
+                        eval_tau(0.0, dist_unused, trans_out, dot_unused);
+                        return;
+                    }
                     size_t k_lo = 0;
                     for (size_t k = 0; k < ipk; k++) {
-                        double sq = 0.0;
-                        for (size_t j = 0; j < m_node; j++) {
-                            const double e = ys[k * m_node + j] - m_yhat[j];
-                            sq += e * e;
-                        }
-                        if (std::sqrt(sq) <= eps0_target) {
+                        if (ds[k] <= target) {
                             k_lo = k;
                         }
                         else {
@@ -1023,27 +1284,31 @@ namespace TWIST
                         }
                     }
                     double a = ts[k_lo], b = ts[std::min(k_lo + 1, ipk)];
+                    double dist_mid = 0.0, trans_mid = 0.0, dot_mid = 0.0;
                     for (int it = 0; it < 50; it++) {
                         const double mid = 0.5 * (a + b);
-                        if (dist_at_tau(mid, tmp) <= eps0_target) {
+                        eval_tau(mid, dist_mid, trans_mid, dot_mid);
+                        if (dist_mid <= target) {
                             a = mid;
                         }
                         else {
                             b = mid;
                         }
                     }
-                    tau0 = 0.5 * (a + b);
-                }
+                    tau_out = 0.5 * (a + b);
+                    eval_tau(tau_out, dist_mid, trans_out, dot_mid);
+                };
 
-                if (d1 < eps1_target) {
+                auto bisect_right = [&](double target, double &tau_out, double &trans_out) {
+                    if (d1 >= target) {
+                        tau_out = 1.0;
+                        double dist_unused = 0.0, dot_unused = 0.0;
+                        eval_tau(1.0, dist_unused, trans_out, dot_unused);
+                        return;
+                    }
                     size_t k_hi = M - 1;
                     for (size_t k = M - 1; k > ipk; k--) {
-                        double sq = 0.0;
-                        for (size_t j = 0; j < m_node; j++) {
-                            const double e = ys[k * m_node + j] - m_yhat[j];
-                            sq += e * e;
-                        }
-                        if (std::sqrt(sq) <= eps1_target) {
+                        if (ds[k] <= target) {
                             k_hi = k;
                         }
                         else {
@@ -1051,19 +1316,102 @@ namespace TWIST
                         }
                     }
                     double a = ts[std::max(ipk, k_hi - 1)], b = ts[k_hi];
+                    double dist_mid = 0.0, trans_mid = 0.0, dot_mid = 0.0;
                     for (int it = 0; it < 50; it++) {
                         const double mid = 0.5 * (a + b);
-                        if (dist_at_tau(mid, tmp) <= eps1_target) {
+                        eval_tau(mid, dist_mid, trans_mid, dot_mid);
+                        if (dist_mid <= target) {
                             b = mid;
                         }
                         else {
                             a = mid;
                         }
                     }
-                    tau1 = 0.5 * (a + b);
+                    tau_out = 0.5 * (a + b);
+                    eval_tau(tau_out, dist_mid, trans_out, dot_mid);
+                };
+
+                double tau0 = 0.0, tau1 = 1.0;
+                double trans0 = 1.0, trans1 = 1.0;
+                bisect_left(use_eps0, tau0, trans0);
+                bisect_right(use_eps1, tau1, trans1);
+
+                // Saddle-focus / low-transversality protection in auto mode
+                if (allow_target_adjust && (d0 < use_eps0) && (leftTailOscillatory() || (trans0 < min_transversality))) {
+                    const double band_lo = std::max(d0, 0.3 * use_eps0);
+                    const double band_hi = std::min(0.5 * peak_d, 3.0 * use_eps0);
+                    double best_trans_dir = -1.0;
+                    double best_tau_dir = tau0;
+                    double best_eps_dir = use_eps0;
+                    double best_trans_any = trans0;
+                    double best_tau_any = tau0;
+                    double best_eps_any = use_eps0;
+                    for (size_t k = 0; k < ipk; k++) {
+                        if ((ds[k] >= band_lo) && (ds[k] <= band_hi)) {
+                            double tk = 0.0, dotk = 0.0;
+                            eval_sample_trans(k, tk, dotk);
+                            if ((dotk > 0.0) && (tk > best_trans_dir)) {
+                                best_trans_dir = tk;
+                                best_tau_dir = ts[k];
+                                best_eps_dir = ds[k];
+                            }
+                            if (tk > best_trans_any) {
+                                best_trans_any = tk;
+                                best_tau_any = ts[k];
+                                best_eps_any = ds[k];
+                            }
+                        }
+                    }
+                    if ((best_trans_dir >= 0.25) && (best_trans_dir > trans0)) {
+                        tau0 = best_tau_dir;
+                        use_eps0 = best_eps_dir;
+                        trans0 = best_trans_dir;
+                    }
+                    else if (best_trans_any > trans0) {
+                        tau0 = best_tau_any;
+                        use_eps0 = best_eps_any;
+                        trans0 = best_trans_any;
+                    }
                 }
 
-                if (tau1 > tau0 + 1e-6) {
+                if (allow_target_adjust && (d1 < use_eps1) && (rightTailOscillatory() || (trans1 < min_transversality))) {
+                    const double band_lo = std::max(d1, 0.3 * use_eps1);
+                    const double band_hi = std::min(0.5 * peak_d, 3.0 * use_eps1);
+                    double best_trans_dir = -1.0;
+                    double best_tau_dir = tau1;
+                    double best_eps_dir = use_eps1;
+                    double best_trans_any = trans1;
+                    double best_tau_any = tau1;
+                    double best_eps_any = use_eps1;
+                    for (size_t k = M - 1; k > ipk; k--) {
+                        if ((ds[k] >= band_lo) && (ds[k] <= band_hi)) {
+                            double tk = 0.0, dotk = 0.0;
+                            eval_sample_trans(k, tk, dotk);
+                            if ((dotk < 0.0) && (tk > best_trans_dir)) {
+                                best_trans_dir = tk;
+                                best_tau_dir = ts[k];
+                                best_eps_dir = ds[k];
+                            }
+                            if (tk > best_trans_any) {
+                                best_trans_any = tk;
+                                best_tau_any = ts[k];
+                                best_eps_any = ds[k];
+                            }
+                        }
+                    }
+                    if ((best_trans_dir >= 0.25) && (best_trans_dir > trans1)) {
+                        tau1 = best_tau_dir;
+                        use_eps1 = best_eps_dir;
+                        trans1 = best_trans_dir;
+                    }
+                    else if (best_trans_any > trans1) {
+                        tau1 = best_tau_any;
+                        use_eps1 = best_eps_any;
+                        trans1 = best_trans_any;
+                    }
+                }
+
+                if ((tau1 > tau0 + 1e-6) && ((tau0 > 1e-12) || (tau1 < 1.0 - 1e-12))) {
                     const double span = tau1 - tau0;
                     const double inv_span = 1.0 / span;
                     const double knot_tol = 1e-6 * span;
@@ -1128,44 +1476,144 @@ namespace TWIST
                     m_work = work_new;
                     m_nnodes = nn_new;
 
-                    setEndpointDistances(eps0_target, eps1_target);
-                    setFreeLength(true);
-                    if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
-                        m_pmask[2] = saved_alpha;
-                    }
+                    setFreeLength(false);
                     onGridAdapted(nn_new);
                     m_proj_ws.resetReference();
                     onParametersUpdated(m_p);
                     onStepAccepted();
-                    return !solveTWave(2, bounds, tol, min_damp, max_iter, verbose);
+
+                    // If trimmed residual is > 1e-5, run a quick Fixed-L polish before enabling Free-L
+                    const int saved_nparam = m_nparam;
+                    m_nparam = 1;
+                    const size_t N_fix = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 1);
+                    m_state_curr[N_fix - 1] = m_p[m_pmask[0]];
+                    evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_work + N_fix);
+                    const double rnorm_trim = norm2(m_work, N_fix);
+                    m_nparam = saved_nparam;
+                    if (!std::isfinite(rnorm_trim) || (rnorm_trim > 1e-5)) {
+                        if (!solveTWave(1, bounds, tol > 0.0 ? tol : 1e-12, min_damp, max_iter, false)) {
+                            onStepAccepted();
+                        }
+                    }
+
+                    setEndpointDistances(use_eps0, use_eps1);
+                    setFreeLength(true);
+                    if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
+                        m_pmask[2] = saved_alpha;
+                    }
+                    PulseCollocator trimmed_backup{ *this };
+                    if (!solveTWave(2, bounds, tol, min_damp, max_iter, verbose)) {
+                        onStepAccepted();
+                        return true;
+                    }
+                    copyPulseDataIntoSelf(trimmed_backup);
                 }
             }
         }
 
-        // Fallback: geometric homotopy in (eps0, eps1) when expanding domain length or if crossing not found
+        // Fallback: log-space homotopy in (log(eps0), log(eps1)) with adaptive step halving
         setFreeLength(true);
         if (saved_alpha > 0 && saved_alpha != m_sps_idx) {
             m_pmask[2] = saved_alpha;
         }
-        double c0 = d0, c1 = d1;
+        double c0 = 0.0, c1 = 0.0;
+        endpointDistances(c0, c1);
+        if ((c0 <= 0.0) || (c1 <= 0.0)) {
+            restore_mode();
+            return false;
+        }
         setEndpointDistances(c0, c1);
-        for (int step = 0; step < 30; step++) {
-            const double r0 = eps0_target / c0;
-            const double r1 = eps1_target / c1;
-            const double next0 = (std::abs(r0 - 1.0) <= 0.5) ? eps0_target : c0 * std::clamp(r0, 0.5, 2.0);
-            const double next1 = (std::abs(r1 - 1.0) <= 0.5) ? eps1_target : c1 * std::clamp(r1, 0.5, 2.0);
+
+        double log_c0 = std::log(c0);
+        double log_c1 = std::log(c1);
+        const double log_t0 = std::log(use_eps0);
+        const double log_t1 = std::log(use_eps1);
+        double frac = 1.0;
+
+        for (int step = 0; step < 40; step++) {
+            const double dlog0 = log_t0 - log_c0;
+            const double dlog1 = log_t1 - log_c1;
+            const double max_rem = std::max(std::abs(dlog0), std::abs(dlog1));
+            if (max_rem <= 1e-13) {
+                setEndpointDistances(use_eps0, use_eps1);
+                return true;
+            }
+            const double step_scale = std::min(1.0, frac * std::min(1.0, 0.7 / max_rem));
+            const double next_log0 = log_c0 + step_scale * dlog0;
+            const double next_log1 = log_c1 + step_scale * dlog1;
+            const double next0 = (step_scale >= 1.0 - 1e-14) ? use_eps0 : std::exp(next_log0);
+            const double next1 = (step_scale >= 1.0 - 1e-14) ? use_eps1 : std::exp(next_log1);
+
+            PulseCollocator backup{ *this };
             setEndpointDistances(next0, next1);
             if (solveTWave(2, bounds, tol, min_damp, max_iter, false)) {
-                return false;
+                copyPulseDataIntoSelf(backup);
+                frac *= 0.5;
+                if (frac < 1e-4) {
+                    restore_mode();
+                    return false;
+                }
+                continue;
             }
             onStepAccepted();
-            c0 = next0;
-            c1 = next1;
-            if ((std::abs(c0 - eps0_target) <= 1e-15 * eps0_target) && (std::abs(c1 - eps1_target) <= 1e-15 * eps1_target)) {
+            log_c0 = std::log(next0);
+            log_c1 = std::log(next1);
+            frac = std::min(1.0, frac * 1.5);
+            if (step_scale >= 1.0 - 1e-14) {
+                setEndpointDistances(use_eps0, use_eps1);
                 return true;
             }
         }
+        restore_mode();
         return false;
+    }
+
+    bool PulseCollocator::autoInitializePulse(const PulseAutoInitConfig &cfg, const bool use_free_length, const int parnum)
+    {
+        setFreeLength(false);
+        ContinuationBounds dummy_bounds{};
+        const double solve_tol = (cfg.solve_tol > 0.0) ? cfg.solve_tol : 1e-12;
+        if (solveTWave(1, dummy_bounds, solve_tol, cfg.min_damp, cfg.max_iter, false)) {
+            return false;
+        }
+        onStepAccepted();
+
+        const PulseTailMetrics m = computeTailMetrics();
+        if (m.amplitude <= 1e-12) {
+            return false;
+        }
+
+        const double A = m.amplitude;
+        const double geps = (cfg.solve_geps > 0.0) ? cfg.solve_geps : 1e-12;
+        const double eps_floor = std::max(1e-6 * A, 1e4 * geps * A);
+        const double eps_ceil = 1e-3 * A;
+        double t0 = std::clamp(cfg.eps_rel * A, eps_floor, eps_ceil);
+        double t1 = t0;
+
+        if (!continueSpsToCriteria(
+                t0, t1, eps_floor, cfg.lin_tol, cfg.speed_tol, true,
+                solve_tol, geps, cfg.solve_min_nodes, cfg.solve_max_nodes,
+                cfg.min_damp, cfg.max_iter, cfg.verbose, cfg.max_sps_steps)) {
+            return false;
+        }
+
+        if (use_free_length) {
+            setFreeLength(true);
+            if (parnum > 0) {
+                setContinuationParameter(parnum);
+            }
+            return prepareFreeLengthTarget(
+                t0, t1, solve_tol, cfg.min_damp, cfg.max_iter,
+                cfg.verbose, true, cfg.min_transversality);
+        }
+
+        T d0 = 0.0, d1 = 0.0;
+        endpointDistances(d0, d1);
+        setEndpointDistances(d0, d1);
+        if (parnum > 0) {
+            setContinuationParameter(parnum);
+        }
+        return true;
     }
 
     bool PulseCollocator::warmupFreeLengthFromPeriodic(const T solve_tol, const T min_damp, const int max_iter, const int parnum, const bool verbose)

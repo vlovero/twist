@@ -152,6 +152,10 @@ namespace TWIST::Pulse
         m_ns = other.m_ns;
         m_nu = other.m_nu;
         m_has_ref = other.m_has_ref;
+        m_mu_u = other.m_mu_u;
+        m_mu_s = other.m_mu_s;
+        m_left_oscillatory = other.m_left_oscillatory;
+        m_right_oscillatory = other.m_right_oscillatory;
 
         const size_t m = m_node;
         const size_t m2 = m * m;
@@ -234,6 +238,10 @@ namespace TWIST::Pulse
         m_lwork = 0;
         m_liwork = 0;
         m_has_ref = false;
+        m_mu_u = 0.0;
+        m_mu_s = 0.0;
+        m_left_oscillatory = false;
+        m_right_oscillatory = false;
     }
 
     void ProjectionBCWorkspace::reserve(const size_t node, const size_t max_nparam)
@@ -439,6 +447,36 @@ namespace TWIST::Pulse
         if (min_abs_re <= 1e-10) {
             return fail(fmt::format("[ProjectionBC] non-hyperbolic equilibrium (min |Re(lambda)| = {:.3e})", min_abs_re));
         }
+
+        // Extract slowest decay rates and oscillatory tail flags directly from Schur eigenvalues
+        double mu_s = -m_wr[0];
+        for (int i = 1; i < ns; i++) {
+            mu_s = std::min(mu_s, -m_wr[i]);
+        }
+        double mu_u = m_wr[ns];
+        for (int i = ns + 1; i < m; i++) {
+            mu_u = std::min(mu_u, m_wr[i]);
+        }
+        bool right_osc = false;
+        for (int i = 0; i < ns; i++) {
+            const double abs_re = -m_wr[i];
+            if ((abs_re <= 1.05 * mu_s) && (std::abs(m_wi[i]) > 1e-8 * abs_re)) {
+                right_osc = true;
+                break;
+            }
+        }
+        bool left_osc = false;
+        for (int i = ns; i < m; i++) {
+            const double abs_re = m_wr[i];
+            if ((abs_re <= 1.05 * mu_u) && (std::abs(m_wi[i]) > 1e-8 * abs_re)) {
+                left_osc = true;
+                break;
+            }
+        }
+        m_mu_u = mu_u;
+        m_mu_s = mu_s;
+        m_left_oscillatory = left_osc;
+        m_right_oscillatory = right_osc;
 
         // Reorder unstable block (indices ns .. m-1) to front of (S_u, U_u)
         memcpy(m_S_u, m_S, m2 * sizeof(double));

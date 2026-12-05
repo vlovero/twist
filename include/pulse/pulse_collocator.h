@@ -11,6 +11,35 @@ namespace TWIST
     struct RadauIVPResult;
     class RadauIVPInitializer;
 
+    struct PulseTailMetrics
+    {
+        double amplitude = 0.0;
+        double d0 = 0.0;
+        double d1 = 0.0;
+        double rel_d0 = 0.0;
+        double rel_d1 = 0.0;
+        double lin_defect0 = 0.0;
+        double lin_defect1 = 0.0;
+        double transversality0 = 0.0;
+        double transversality1 = 0.0;
+    };
+
+    struct PulseAutoInitConfig
+    {
+        double eps_rel = 1e-4;
+        double lin_tol = 1e-3;
+        double speed_tol = 1e-9;
+        double min_transversality = 0.2;
+        double solve_tol = 0.0;
+        double solve_geps = 1e-12;
+        int solve_min_nodes = 2;
+        int solve_max_nodes = -1;
+        double min_damp = 3.0517578125e-05;
+        int max_iter = 100;
+        int max_sps_steps = 500;
+        bool verbose = false;
+    };
+
     class PulseCollocator : public Collocator
     {
     protected:
@@ -45,6 +74,21 @@ namespace TWIST
         void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr) override;
         void writePulseHeader(H5::H5File &file, const std::string &name) const;
         void writePulseSolutionGroup(H5::H5File &file, int index, SolutionTypes solution_type) const;
+        bool continueSpsToCriteria(
+            T &eps0_target,
+            T &eps1_target,
+            T eps_floor,
+            T lin_tol,
+            T speed_tol,
+            bool allow_lin_tighten,
+            T tol,
+            T solve_geps,
+            int solve_min_nodes,
+            int solve_max_nodes,
+            T min_damp,
+            int max_iter,
+            bool verbose,
+            int max_sps_steps);
 
     public:
         PulseCollocator() = default;
@@ -91,6 +135,11 @@ namespace TWIST
         T targetEps1() const;
         size_t stableDim() const;
         size_t unstableDim() const;
+        T slowestUnstableRate() const;
+        T slowestStableRate() const;
+        bool leftTailOscillatory() const;
+        bool rightTailOscillatory() const;
+        PulseTailMetrics computeTailMetrics() const;
         const T *equilibrium() const;
         fpjac_t fpjac() const;
         fhess_vec_t fhessVec() const;
@@ -106,7 +155,17 @@ namespace TWIST
             int max_iter = 100,
             bool verbose = false,
             int max_sps_steps = 500);
-        bool prepareFreeLengthTarget(T eps0_target, T eps1_target, T tol = 1e-12, T min_damp = 3.0517578125e-05, int max_iter = 50, bool verbose = false);
+        bool prepareFreeLengthTarget(
+            T eps0_target,
+            T eps1_target,
+            T tol = 1e-12,
+            T min_damp = 3.0517578125e-05,
+            int max_iter = 50,
+            bool verbose = false,
+            bool allow_target_adjust = false,
+            T min_transversality = 0.2);
+
+        bool autoInitializePulse(const PulseAutoInitConfig &cfg, bool use_free_length = true, int parnum = -1);
 
         /// Refine a periodic-derived guess in Fixed-L mode before switching to Free-L mode with a safe endpoint floor.
         bool warmupFreeLengthFromPeriodic(T solve_tol = 0.0, T min_damp = 3.0517578125e-05, int max_iter = 100, int parnum = -1, bool verbose = false);

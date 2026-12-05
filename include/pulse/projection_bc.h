@@ -15,6 +15,10 @@ namespace TWIST::Pulse
         size_t m_ns = 0;
         size_t m_nu = 0;
         bool m_has_ref = false;
+        double m_mu_u = 0.0;
+        double m_mu_s = 0.0;
+        bool m_left_oscillatory = false;
+        bool m_right_oscillatory = false;
 
         // Core Schur and basis buffers (allocated in one flat block or explicit raw arrays)
         double *m_A_col = nullptr;   // m x m col-major B = A^T (unfactored)
@@ -81,6 +85,11 @@ namespace TWIST::Pulse
 
         void computeResidualBC(const RP(double) y0, const RP(double) yn, const RP(double) yhat, RP(double) out) const;
         void computeLinearizationBCp(func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const RP(double) y0, const RP(double) yn, const RP(double) yhat, const RP(double) p, const int *pmask, int nparam, int sps_idx, RP(double) BCp_out, RP(double) dyhat_out);
+
+        double slowestUnstableRate() const { return m_mu_u; }
+        double slowestStableRate() const { return m_mu_s; }
+        bool leftTailOscillatory() const { return m_left_oscillatory; }
+        bool rightTailOscillatory() const { return m_right_oscillatory; }
     };
 } // namespace TWIST::Pulse
 
