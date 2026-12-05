@@ -977,9 +977,14 @@ namespace
                 cm.evaluatePulseResidual(rm.data(), yp_tmp.data());
                 cp.y()[c] = y0c;
                 cm.y()[c] = y0c;
-                for (size_t r = 0; r < N; r++) {
+                for (size_t r = 0; r < N - node; r++) {
                     const double fd = (rp[r] - rm[r]) / (2.0 * fd_h);
                     max_A_err = std::max(max_A_err, std::abs(A[r * N + c] - fd));
+                }
+                for (size_t j = 0; j < node; j++) {
+                    const size_t r = N - node + j;
+                    const double expected = (c == j) ? 1.0 : ((c == N - node + j) ? -1.0 : 0.0);
+                    max_A_err = std::max(max_A_err, std::abs(A[r * N + c] - expected));
                 }
             }
             double max_B_bc = 0.0;
@@ -1179,12 +1184,16 @@ namespace
                 pp.evaluatePulseResidual(rp.data(), ypt_fd.data());
                 pm.evaluatePulseResidual(rm.data(), ypt_fd.data());
                 double max_fd_err = 0.0;
-                for (size_t r = 0; r < N_pulse; r++) {
+                for (size_t r = 0; r < N_pulse - node; r++) {
                     const double fd = (rp[r] - rm[r]) / (2.0 * fd_h);
                     max_fd_err = std::max(max_fd_err, std::abs(Ax[r] - fd));
                 }
-                fmt::println("  FHN unbordered spectrum A*x vs FD max error: {:.3e}", max_fd_err);
-                require(max_fd_err < 1e-9, fmt::format("FHN spectrum pencil A vs FD mismatch: {:.3e}", max_fd_err));
+                for (size_t j = 0; j < node; j++) {
+                    const double expected = xv[j] - xv[N_pulse - node + j];
+                    max_fd_err = std::max(max_fd_err, std::abs(Ax[N_pulse - node + j] - expected));
+                }
+                fmt::println("  FHN unbordered spectrum A*x vs FD+periodic-BC max error: {:.3e}", max_fd_err);
+                require(max_fd_err < 1e-9, fmt::format("FHN spectrum pencil A vs FD+periodic-BC mismatch: {:.3e}", max_fd_err));
             }
 
             double max_B_bc = 0.0;
@@ -1238,9 +1247,11 @@ namespace
                     i, p_eigs[i].real(), p_eigs[i].imag(), per_eigs[i].real(), per_eigs[i].imag());
             }
             require(min_abs_p < 1e-4, fmt::format("FHN pulse translation eigenvalue too large: {:.3e}", min_abs_p));
-            require(!p_eigs.empty() && !per_eigs.empty(), "FHN spectrum returned no finite eigenvalues");
+            require(p_eigs.size() >= 3 && per_eigs.size() >= 3, "FHN spectrum returned too few finite eigenvalues");
             require(std::abs(p_eigs[0].real() - per_eigs[0].real()) < 1e-3,
                 fmt::format("FHN leading eigenvalue mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[0].real(), per_eigs[0].real()));
+            require(std::abs(p_eigs[2].real() - per_eigs[2].real()) < 1e-3 && std::abs(p_eigs[2].real() - (-0.015)) < 1e-3,
+                fmt::format("FHN essential spectrum mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[2].real(), per_eigs[2].real()));
         }
 
         // HDF5 serialize + reload round-trip
@@ -1417,6 +1428,43 @@ namespace
             c_ref, pulse_ode.spatialPeriod(), rnorm1, d0_1, d1_1);
         require(rnorm1 < 1e-12, fmt::format("Test 6 ODE Radau residual too large: {:.3e}", rnorm1));
         require(std::abs(d0_1 - target_eps) < 1e-12 && std::abs(d1_1 - target_eps) < 1e-12, "Test 6 endpoint mismatch");
+
+        // Verify FHN fast pulse spectrum: translation mode ~ 0, stable (no Re > 1e-3), essential spectrum at Re ~ -0.015
+        {
+            std::vector<double> f_ar, f_ai, f_bt;
+            pulse_ode.spectrum(f_ar, f_ai, f_bt, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+            const size_t n_f = f_ar.size();
+            const double thresh = (double)n_f * std::numeric_limits<double>::epsilon();
+            std::vector<std::complex<double>> f_eigs;
+            f_eigs.reserve(n_f);
+            for (size_t i = 0; i < n_f; i++) {
+                if (std::abs(f_bt[i]) <= thresh) {
+                    continue;
+                }
+                const double re = f_ar[i] / f_bt[i];
+                const double im = f_ai[i] / f_bt[i];
+                if (std::isfinite(re) && std::isfinite(im)) {
+                    f_eigs.emplace_back(re, im);
+                }
+            }
+            std::sort(f_eigs.begin(), f_eigs.end(), [](const std::complex<double> &a, const std::complex<double> &b) {
+                if (std::abs(a.real() - b.real()) > 1e-9) {
+                    return a.real() > b.real();
+                }
+                return a.imag() > b.imag();
+            });
+            double min_abs_f = std::numeric_limits<double>::infinity();
+            for (const auto &ev : f_eigs) {
+                min_abs_f = std::min(min_abs_f, std::abs(ev));
+            }
+            require(f_eigs.size() >= 3, "Test 6 FHN fast pulse spectrum returned too few finite eigenvalues");
+            fmt::println("  [FHN fast pulse spectrum] N={}, finite={}, min |lambda|={:.3e}, max Re={: .6e}, ess Re={: .6e}",
+                n_f, f_eigs.size(), min_abs_f, f_eigs[0].real(), f_eigs[1].real());
+            require(min_abs_f < 1e-4, fmt::format("FHN fast pulse translation eigenvalue too large: {:.3e}", min_abs_f));
+            require(f_eigs[0].real() < 1e-3, fmt::format("FHN fast pulse has spurious unstable eigenvalue: {:.6e}", f_eigs[0].real()));
+            require(std::abs(f_eigs[1].real() - (-0.015)) < 1e-3,
+                fmt::format("FHN fast pulse essential spectrum mismatch: {:.6e} (expected -0.015)", f_eigs[1].real()));
+        }
 
         // 2. Relax a perturbed Collocator via initFromCollocatorWithRadau (RADAU_DG1)
         TWIST::RadauIVPConfig cfg1 = cfg;
