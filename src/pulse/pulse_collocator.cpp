@@ -1586,7 +1586,7 @@ namespace TWIST
         const double A = m.amplitude;
         const double geps = (cfg.solve_geps > 0.0) ? cfg.solve_geps : 1e-12;
         const double eps_floor = std::max(1e-6 * A, 1e4 * geps * A);
-        const double eps_ceil = 1e-3 * A;
+        const double eps_ceil = std::max(1e-3 * A, eps_floor);
         double t0 = std::clamp(cfg.eps_rel * A, eps_floor, eps_ceil);
         double t1 = t0;
 
