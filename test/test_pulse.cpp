@@ -1638,6 +1638,150 @@ namespace
         require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-3, "Test 8 linearity defect too large");
         require(tm.transversality0 > 0.2 && tm.transversality1 > 0.2, "Test 8 transversality too small");
     }
+
+    // -------------------------------------------------------------------------
+    // Test 9: Compiled br_lca end-to-end regression
+    // (initFromNodalDAEWithRadau -> autoInitializePulse -> HDF5 round-trip ->
+    //  Free-L g_Na continuation -> explicit eps stress sweep 1e-4..1e-7).
+    // -------------------------------------------------------------------------
+    void test_9_compiled_br_lca_end_to_end()
+    {
+        const std::string br_spec = "example_models/br_lca.json";
+        const std::string br_lib = fmt::format(".cache/models/lib/br_lca{}", TWIST_LIB_EXT);
+        const std::string br_init = ".cache/models/init_data/br_lca-default.h5";
+        if (!std::filesystem::exists(br_spec) || !std::filesystem::exists(br_lib) || !std::filesystem::exists(br_init)) {
+            fmt::println("[Test 9] SKIPPED (requires example_models/br_lca.json, compiled br_lca library, and init_data/br_lca-default.h5)");
+            return;
+        }
+
+        fmt::println("[Test 9] Compiled br_lca end-to-end (autoInitializePulse, reload, Free-L g_Na cont, eps sweep)...");
+        auto [name, func, fjac, pjac, node, p, diffusion, L_spec, lib] = load_base_twave_data_from_spec(br_spec, "default");
+        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
+        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+        require(fpjac != nullptr && fhess_vec != nullptr, "br_lca library missing fpjac or fhess_vec");
+
+        double *t_init = nullptr;
+        double *y_init = nullptr;
+        size_t nnodes_init = 0;
+        double wave_speed_init = 0.0;
+        {
+            H5::H5File h5_file(br_init, H5F_ACC_RDONLY);
+            H5::Group group = h5_file.openGroup("data");
+            deserialize(group, "nnodes", nnodes_init);
+            deserialize(group, "wave_speed", wave_speed_init);
+            deserialize(group, "t", t_init);
+            deserialize(group, "y", y_init);
+        }
+
+        const double yhat_init[9] = {
+            (-83.3 + 85.0) / 120.0, 0.0, -15.49, 0.1644, 0.01, 0.9814, 0.9673, 0.0033, 0.9884
+        };
+
+        TWIST::RadauIVPConfig rcfg;
+        rcfg.st = 3; // RADAU_DG2
+        rcfg.ncol = 8;
+        rcfg.min_nodes = 20;
+        rcfg.max_nodes = 150;
+        rcfg.geps = 1e-7;
+        rcfg.steady_tol = 1e-6;
+        rcfg.quiet = true;
+
+        TWIST::PulseCollocator pulse = TWIST::PulseCollocator::initFromNodalDAEWithRadau(
+            10, func, fjac, pjac, fpjac, fhess_vec,
+            node, nnodes_init, t_init, y_init, wave_speed_init,
+            diffusion, L_spec, p.size(), p.data(), rcfg,
+            yhat_init, true, 0.0, 0.0, true);
+        free(t_init);
+        free(y_init);
+
+        // 1. Zero-flag autoInitializePulse
+        TWIST::PulseAutoInitConfig acfg;
+        acfg.eps_rel = 1e-4;
+        acfg.solve_geps = 1e-12;
+        acfg.solve_min_nodes = 2;
+        acfg.solve_max_nodes = -1;
+        acfg.min_damp = std::pow(0.5, 15);
+        acfg.max_iter = 100;
+        acfg.verbose = false;
+        require(pulse.autoInitializePulse(acfg, true, -1), "Test 9 autoInitializePulse failed on br_lca");
+        require(!pulse.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false),
+            "Test 9 solveWithAdaptation failed on br_lca");
+
+        const size_t N_auto = pulse.NUnknowns() + 2;
+        std::vector<double> r_auto(N_auto, 0.0), yp_auto(N_auto, 0.0);
+        pulse.evaluatePulseResidual(r_auto.data(), yp_auto.data());
+        const double rnorm_auto = norm2(r_auto.data(), N_auto);
+        const TWIST::PulseTailMetrics tm = pulse.computeTailMetrics();
+        const double c_ref = pulse.waveSpeed();
+        fmt::println("  [br_lca auto] c={:.10f}, L={:.2f}, eps=({:.3e}, {:.3e}), eps/A=({:.2e}, {:.2e}), lin=({:.2e}, {:.2e}), nodes={}, ||F||={:.3e}",
+            c_ref, pulse.spatialPeriod(), tm.d0, tm.d1, tm.rel_d0, tm.rel_d1,
+            tm.lin_defect0, tm.lin_defect1, pulse.getNNodes(), rnorm_auto);
+        require(pulse.spatialPeriod() > 70.0, fmt::format("Test 9 expected L > 70, got {:.2f}", pulse.spatialPeriod()));
+        require(rnorm_auto < 1e-12, fmt::format("Test 9 auto residual too large: {:.3e}", rnorm_auto));
+        require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-2,
+            fmt::format("Test 9 linearity defect too large: ({:.2e}, {:.2e})", tm.lin_defect0, tm.lin_defect1));
+
+        // 2. Serialize to /tmp/twist_test_br_lca_pulse/br_lca-default.h5, reload, check immediate residual
+        const std::string snap_dir = "/tmp/twist_test_br_lca_pulse";
+        const std::string snap_path = snap_dir + "/br_lca-default.h5";
+        std::filesystem::remove_all(snap_dir);
+        pulse.serializePulseToFile(snap_path, "br_lca");
+
+        {
+            TWIST::PulseCollocator reloaded(snap_path, 0);
+            const size_t N_rel = reloaded.NUnknowns() + 2;
+            std::vector<double> r_rel(N_rel, 0.0), yp_rel(N_rel, 0.0);
+            reloaded.evaluatePulseResidual(r_rel.data(), yp_rel.data());
+            const double rnorm_rel = norm2(r_rel.data(), N_rel);
+            fmt::println("  [br_lca reload] ||F||={:.3e}, |dc|={:.3e}", rnorm_rel, std::abs(reloaded.waveSpeed() - c_ref));
+            require(rnorm_rel < 1e-12, fmt::format("Test 9 reloaded residual too large: {:.3e}", rnorm_rel));
+            require(std::abs(reloaded.waveSpeed() - c_ref) < 1e-14, "Test 9 reloaded wave speed mismatch");
+
+            // 3. Free-L g_Na continuation (>= 10 steps, max ||F|| < 1e-12)
+            reloaded.setContinuationParameter(1); // g_Na
+            reloaded.generateNullspace();
+            TWIST::ContinuationBounds bounds{ -0.05, 1e-6, 0.2, 0.5, 5.0, 1e-12, 2, -1, 1 };
+            int accepted = 0;
+            double max_cont_res = 0.0;
+            for (int step = 0; step < 12; step++) {
+                const bool fail = reloaded.solveTWave(3, bounds, 0.0, std::pow(0.5, 15), 100, false);
+                require(!fail, fmt::format("Test 9 Free-L g_Na continuation failed at step {}", step + 1));
+                const size_t N_c = reloaded.NUnknowns() + 3;
+                std::vector<double> r_c(N_c, 0.0), yp_c(N_c, 0.0);
+                reloaded.evaluatePulseResidual(r_c.data(), yp_c.data());
+                const double rn = norm2(r_c.data(), N_c);
+                max_cont_res = std::max(max_cont_res, rn);
+                accepted++;
+            }
+            fmt::println("  [br_lca g_Na cont] steps={}, g_Na={:.4f}, c={:.6f}, L={:.2f}, max||F||={:.3e}",
+                accepted, reloaded.getContinuationParameterValue(), reloaded.waveSpeed(), reloaded.spatialPeriod(), max_cont_res);
+            require(accepted >= 10, "Test 9 expected >= 10 continuation steps");
+            require(max_cont_res < 1e-12, fmt::format("Test 9 continuation residual too large: {:.3e}", max_cont_res));
+        }
+
+        // 4. Explicit --eps stress sweep (1e-4, 1e-5, 1e-6, 1e-7)
+        const double eps_list[4] = { 1e-4, 1e-5, 1e-6, 1e-7 };
+        for (int k = 0; k < 4; k++) {
+            const double eps_k = eps_list[k];
+            TWIST::PulseCollocator p_sw(snap_path, 0);
+            require(p_sw.prepareFreeLengthTarget(eps_k, eps_k, 0.0, std::pow(0.5, 15), 100, false),
+                fmt::format("Test 9 prepareFreeLengthTarget failed at eps={:.1e}", eps_k));
+            require(!p_sw.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false),
+                fmt::format("Test 9 solveWithAdaptation failed at eps={:.1e}", eps_k));
+            const size_t N_sw = p_sw.NUnknowns() + 2;
+            std::vector<double> r_sw(N_sw, 0.0), yp_sw(N_sw, 0.0);
+            p_sw.evaluatePulseResidual(r_sw.data(), yp_sw.data());
+            const double rn_sw = norm2(r_sw.data(), N_sw);
+            const double dc_sw = std::abs(p_sw.waveSpeed() - c_ref);
+            fmt::println("  [br_lca eps={:.1e}] c={:.10f}, |dc|={:.3e}, L={:.2f}, nodes={}, ||F||={:.3e}",
+                eps_k, p_sw.waveSpeed(), dc_sw, p_sw.spatialPeriod(), p_sw.getNNodes(), rn_sw);
+            require(rn_sw < 1e-12, fmt::format("Test 9 sweep eps={:.1e} residual too large: {:.3e}", eps_k, rn_sw));
+            require(dc_sw < 1e-8, fmt::format("Test 9 sweep eps={:.1e} wave speed mismatch: {:.3e}", eps_k, dc_sw));
+        }
+
+        std::filesystem::remove_all(snap_dir);
+        dlclose(lib);
+    }
 } // namespace
 
 int main()
@@ -1650,6 +1794,7 @@ int main()
     test_6_radau_ivp_initialization();
     test_7_stiff_asymmetric_auto_init();
     test_8_saddle_focus_auto_init();
+    test_9_compiled_br_lca_end_to_end();
     fmt::println("ALL PULSE TESTS PASSED");
     return 0;
 }
