@@ -1680,48 +1680,16 @@ namespace TWIST
 
     int PulseCollocator::setupABPencilForSpectrum(T **A, T **B, const bool include_c)
     {
-        // Use periodic boundary conditions v(0) - v(1) = 0 for the linearized
-        // spectral operator rather than the separated lambda=0 projection BCs.
-        // Separated BCs collapse the continuous spectrum onto the absolute
-        // spectrum (Sandstede & Scheel, 2000), whereas periodic BCs recover
-        // both the point spectrum and the essential spectrum of the pulse.
-        const int nparam = include_c ? 1 : 0;
-        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, (size_t)nparam);
+        const int saved_nparam = m_nparam;
+        m_nparam = include_c ? 1 : 0;
+        const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, (size_t)m_nparam);
 
-        DEV::BoundaryConditions periodic_bc;
-        periodic_bc.makePeriodic((ptrdiff_t)m_node, (ptrdiff_t)nparam);
-
-        T *V_phase = nullptr;
-        if (include_c) {
-            V_phase = (T *)calloc(N, sizeof(T));
-            const size_t m = m_node;
-            const size_t s = c_nstages;
-            const size_t n = m_nnodes - 1;
-            for (size_t k = 0; k < n; k++) {
-                const size_t stride_k = m * (s + 1) * k;
-                for (size_t i = 0; i < s; i++) {
-                    const size_t stride_i = m * (i + 1);
-                    for (size_t j = 0; j < m; j++) {
-                        const size_t l = stride_k + stride_i + j;
-                        V_phase[l] = m_h[k] * m_ypold[l] * c_b[i];
-                    }
-                }
-            }
-        }
-
-        DEV::Matrix spec_colmat;
-        spec_colmat.update(
-            m_fjac, m_pjac, (ptrdiff_t)m_nnodes, (ptrdiff_t)m_node, (ptrdiff_t)c_nstages,
-            (ptrdiff_t)nparam, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask,
-            V_phase, &periodic_bc);
-        if (V_phase != nullptr) {
-            free(V_phase);
-        }
-
-        *A = spec_colmat.dense(false);
+        generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
+        *A = m_colmat.dense(false);
         *B = (T *)calloc(N * N, sizeof(T));
         fillSpectrumMassMatrix(N, *B);
 
+        m_nparam = saved_nparam;
         return (int)N;
     }
 
