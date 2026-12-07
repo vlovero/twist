@@ -27,13 +27,18 @@ enum PreprocessingMethods
     RADAU_DG5
 };
 
-enum SimulationMethods
+enum class SimulationMethods
 {
     DIRK5 = 0,
     DIRK865,
     DIRK965,
     DIRK1175,
-    IIF2
+    IIF2,
+    RADAU_DG1,
+    RADAU_DG2,
+    RADAU_DG3,
+    RADAU_DG4,
+    RADAU_DG5
 };
 
 double *add_velocities(const int nside, const double *x, const double *y, const ptrdiff_t Nx, const ptrdiff_t node, const std::vector<std::pair<int, double>> &diffusion);

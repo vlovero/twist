@@ -20,6 +20,7 @@ struct SimulateArgs : public argparse::Args
     double &simulate_vscale = kwarg("vscale", "[EXPERIMENTAL] Scale voltage before sim starts").set_default(0.0);
     double &simulate_atol = kwarg("atol", "absolute tolerance for time stepper").set_default(1e-6);
     double &simulate_rtol = kwarg("rtol", "relative tolerance for time stepper").set_default(2e-3);
+    std::optional<int> &nthreads = kwarg("nthreads", "number of OpenMP threads for RADAU_DG*");
 
     // plotting options
     bool &plotting_colorbar = flag("colorbar", "show colorbar on the plot").set_default(false);

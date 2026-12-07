@@ -184,6 +184,7 @@ if(BUILD_TESTS)
             test_spacetime_dae
             test_periodic_ks
             test_radau_ivp_init
+            test_radau_dg_sim
             test_bp_pd_detection
         )
         if(WITH_LOCAL_CONTINUATION)

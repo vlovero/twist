@@ -103,7 +103,7 @@ _twist() {
                         '--simulate-nloops=[number of times the solution should loop]:nloops:' \
                         '--simulate-xeps=[spatial error tolerance]:xeps:' \
                         '--simulate-animate[animate the simulation]' \
-                        '--simulate-method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2)' \
+                        '--simulate-method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2 RADAU_DG1 RADAU_DG2 RADAU_DG3 RADAU_DG4 RADAU_DG5)' \
                         '--simulate-save-path=[where to save the data]:path:_files' \
                         '--add-bumps=[EXPERIMENTAL repeat wave]:bumps:' \
                         '--simulate-vscale=[EXPERIMENTAL Scale voltage]:vscale:' \
@@ -259,11 +259,12 @@ _twist() {
                         '--nloops=[number of times the solution should loop]:nloops:' \
                         '--xeps=[spatial error tolerance]:xeps:' \
                         '--animate[animate the simulation]' \
-                        '--method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2)' \
+                        '--method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2 RADAU_DG1 RADAU_DG2 RADAU_DG3 RADAU_DG4 RADAU_DG5)' \
                         '--save-data=[where to save the data]:save_path:_files' \
                         '--vscale=[EXPERIMENTAL Scale voltage]:vscale:' \
                         '--atol=[absolute tolerance for time stepper]:atol:' \
                         '--rtol=[relative tolerance for time stepper]:rtol:' \
+                        '--nthreads=[number of OpenMP threads for RADAU_DG*]:nthreads:' \
                         '--colorbar[show colorbar on the plot]' \
                         '--apply-transforms[apply any transforms specified]' \
                         '--hide-ticks[hide the x/y-axis ticks]' \

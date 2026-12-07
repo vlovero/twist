@@ -1,14 +1,23 @@
 #include "cli/cli_simulate.h"
 #include "collocator.h"
 #include "libloader.h"
+#include "preprocess/radau_dg_sim.h"
 #include "python/plotting.h"
 #include "serialize.h"
 #include "tools/helpers.h"
+#include <omp.h>
 
 
 int SimulateArgs::run()
 {
     verify_hdf5_file(data);
+
+    if (nthreads) {
+        if (nthreads.value() <= 0) {
+            throw std::runtime_error("number of threads must be positive");
+        }
+        omp_set_num_threads(nthreads.value());
+    }
 
     const int nsolutions = get_number_of_solutions(data);
     index = ((index % nsolutions) + nsolutions) % nsolutions;
@@ -20,9 +29,6 @@ int SimulateArgs::run()
         throw std::runtime_error("--nloops keyword must be non-negative");
     }
 
-    ptrdiff_t i, j, k;
-    func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
-    func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
     const double wave_speed = collocator.waveSpeed();
     const double L = collocator.spatialPeriod();
     const double *p = collocator.p();
@@ -34,42 +40,68 @@ int SimulateArgs::run()
     std::vector<double> x = linspace(0, 1, nx);
     std::vector<double> t = linspace(0, simulate_nloops * (L / std::abs(wave_speed)), nt);
     double *yeval = (double *)malloc(nx * node * nt * sizeof(double));
-    double *ynov = (double *)malloc(nx * (node - diffusion.size()) * sizeof(double));
-    double *ywithv = (double *)malloc(node * sizeof(double));
+    double *ynov = nullptr;
+    double *ywithv = nullptr;
+    std::tuple<double *, double *, long, double> sim_result = { nullptr, nullptr, 0, wave_speed };
 
-    for (i = 0; i < (ptrdiff_t)nx; i++) {
-        collocator.denseOutput(&x[i], 1, ywithv);
-        x[i] *= L;
+    if (TWIST::is_radau_dg_simulation_method(simulation_method)) {
+        for (size_t i = 0; i < nx; i++) {
+            x[i] *= L;
+        }
+        TWIST::RadauDGSimConfig cfg;
+        cfg.st = TWIST::radau_dg_stages_for_simulation_method(simulation_method);
+        cfg.atol = simulate_atol;
+        cfg.rtol = simulate_rtol;
+        cfg.geps = simulate_xeps;
+        cfg.allow_adapt = simulate_adaptive_mesh;
+        cfg.animate = simulate_animate;
 
-        for (j = 0, k = 0; j < (ptrdiff_t)node; j++, k++) {
-            ynov[i * (node - diffusion.size()) + k] = ywithv[j];
-            for (const auto &[loc, _] : diffusion) {
-                if (loc == k) {
-                    j++;
-                    break;
+        TWIST::RadauDGSimulator sim;
+        sim.initFromCollocator(collocator, simulate_vscale, cfg);
+        sim.run(t[nt - 1], nt, t.data(), nx, x.data(), yeval);
+    }
+    else {
+        ptrdiff_t i, j, k;
+        func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
+        func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
+        ynov = (double *)malloc(nx * (node - diffusion.size()) * sizeof(double));
+        ywithv = (double *)malloc(node * sizeof(double));
+
+        for (i = 0; i < (ptrdiff_t)nx; i++) {
+            collocator.denseOutput(&x[i], 1, ywithv);
+            x[i] *= L;
+
+            for (j = 0, k = 0; j < (ptrdiff_t)node; j++, k++) {
+                ynov[i * (node - diffusion.size()) + k] = ywithv[j];
+                for (const auto &[loc, _] : diffusion) {
+                    if (loc == k) {
+                        j++;
+                        break;
+                    }
                 }
             }
+            ynov[i * (node - diffusion.size())] *= 1 + simulate_vscale;
         }
-        ynov[i * (node - diffusion.size())] *= 1 + simulate_vscale;
-    }
 
-    std::tuple<double *, double *, long, double> sim_result;
-    switch (simulation_method) {
-    case SimulationMethods::DIRK5:
-        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
-        break;
-    case SimulationMethods::DIRK865:
-        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
-        break;
-    case SimulationMethods::DIRK965:
-        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
-        break;
-    case SimulationMethods::DIRK1175:
-        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
-        break;
-    case SimulationMethods::IIF2:
-        sim_result = rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], -1, simulate_atol, simulate_rtol, false, nt, t.data(), nx, x.data(), yeval, simulate_animate);
-        break;
+        switch (simulation_method) {
+        case SimulationMethods::DIRK5:
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            break;
+        case SimulationMethods::DIRK865:
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            break;
+        case SimulationMethods::DIRK965:
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            break;
+        case SimulationMethods::DIRK1175:
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            break;
+        case SimulationMethods::IIF2:
+            sim_result = rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], -1, simulate_atol, simulate_rtol, false, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            break;
+        default:
+            break;
+        }
     }
 
     // make sure directories exist

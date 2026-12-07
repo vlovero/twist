@@ -52,7 +52,7 @@ _twist_completions() {
             opts="-h --help -p --parameter-set -f --file-type -c --wave-speed --derivatives-included"
             ;;
         simulate)
-            opts="-h --help --adaptive-mesh --nspace --nsample --nloops --xeps --animate --method --save-data --vscale --atol --rtol --colorbar --apply-transforms --hide-ticks --with-initial-profile --rc-file --colorbar-label --xlabel --ylabel --save-fig --profile-ylabel"
+            opts="-h --help --adaptive-mesh --nspace --nsample --nloops --xeps --animate --method --save-data --vscale --atol --rtol --nthreads --colorbar --apply-transforms --hide-ticks --with-initial-profile --rc-file --colorbar-label --xlabel --ylabel --save-fig --profile-ylabel"
             ;;
         local-continuation)
             opts="-h --help --parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"
