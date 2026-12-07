@@ -358,7 +358,7 @@ namespace TWIST::Modulating
                 col += 2;
             }
             // Compute Vc_inv via Gaussian elimination on st x st
-            complex_t aug[4][8];
+            complex_t aug[MAX_RADAU_STAGES][2 * MAX_RADAU_STAGES];
             for (size_t i = 0; i < st; i++) {
                 for (size_t j = 0; j < st; j++) {
                     aug[i][j] = cc.Vc[i * st + j];

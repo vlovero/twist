@@ -50,7 +50,7 @@ _twist() {
                         '--stim-dur=[duration which stimulation is applied to variable 0]:duration:' \
                         '--stim-amp=[amplitude if stimulation applied to variable 0]:amplitude:' \
                         '--num-space=[number of points in spatial discretization]:points:' \
-                        '(-m --method)'{-m,--method}'=[method]:method:(DIRK5_N DIRK865_N DIRK965_N DIRK1175_N DIRK5_A DIRK865_A DIRK965_A DIRK1175_A IIF2_N RADAU_DG1 RADAU_DG2 RADAU_DG3)' \
+                        '(-m --method)'{-m,--method}'=[method]:method:(DIRK5_N DIRK865_N DIRK965_N DIRK1175_N DIRK5_A DIRK865_A DIRK965_A DIRK1175_A IIF2_N RADAU_DG1 RADAU_DG2 RADAU_DG3 RADAU_DG4 RADAU_DG5)' \
                         '(-d --display-start-and-end)'{-d,--display-start-and-end}'[show the solutions before and after performing the preprocessing]' \
                         '(-r --refine-rest-state)'{-r,--refine-rest-state}'[Refine the supplied rest state using root-finding]' \
                         '(-o --stop-at-ode)'{-o,--stop-at-ode}'[Stop the preprocessing after the local dynamics have been integrated]' \
@@ -153,7 +153,7 @@ _twist() {
                         '--dsmax=[maximum continuation step size]:dsmax:' \
                         '--geps=[unified space-time global error tolerance]:geps:' \
                         '--ncol=[spatial GL collocation stages]:ncol:' \
-                        '--ncol-time=[temporal Radau IIA dG stages (2=dG1, 3=dG2, 4=dG3)]:ncol_time:(2 3 4)' \
+                        '--ncol-time=[temporal Radau IIA dG stages (2=dG1, 3=dG2, 4=dG3, 5=dG4, 6=dG5)]:ncol_time:(2 3 4 5 6)' \
                         '--nt=[initial number of temporal elements]:nt:' \
                         '--min-nodes=[minimum spatial nodes during adaptation]:min_nodes:' \
                         '--max-nodes=[maximum spatial nodes during adaptation]:max_nodes:' \
@@ -332,7 +332,7 @@ _twist() {
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '(-p --parameter-set)'{-p,--parameter-set}'=[which parameter set to use]:parameter_set:' \
                         '*--from-data=[optional HDF5 file and solution index]:from_data:_files' \
-                        '(-m --method)'{-m,--method}'=[initialization method]:method:(radau_dg1 radau_dg2 radau_dg3 direct)' \
+                        '(-m --method)'{-m,--method}'=[initialization method]:method:(radau_dg1 radau_dg2 radau_dg3 radau_dg4 radau_dg5 direct)' \
                         '--time-ode=[time duration for local ODE stimulus]:time:' \
                         '--stim-time=[time at which stimulation is applied to variable 0]:time:' \
                         '--stim-dur=[duration for which stimulation is applied to variable 0]:duration:' \

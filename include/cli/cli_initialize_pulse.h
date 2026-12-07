@@ -14,6 +14,8 @@ enum class PulseInitMethod
     RADAU_DG1 = 0,
     RADAU_DG2,
     RADAU_DG3,
+    RADAU_DG4,
+    RADAU_DG5,
     DIRECT
 };
 
@@ -22,7 +24,7 @@ struct InitializePulseArgs : public argparse::Args
     std::string &model = arg("model", "path to JSON spec file of the model (assumed that model is compiled)");
     std::string &parameter_set = kwarg("p,parameter-set", "which parameter set to use").set_default("default");
     std::vector<std::string> &from_data = kwarg("from-data", "optional HDF5 file and solution index to initialize from: <file.h5> [index]").set_default(std::vector<std::string>{}).multi_argument();
-    std::optional<PulseInitMethod> &method = kwarg("m,method", "initialization method: radau_dg1, radau_dg2, radau_dg3, direct (defaults to radau_dg2 without --from-data, direct with --from-data)");
+    std::optional<PulseInitMethod> &method = kwarg("m,method", "initialization method: radau_dg1, radau_dg2, radau_dg3, radau_dg4, radau_dg5, direct (defaults to radau_dg2 without --from-data, direct with --from-data)");
 
     // local ODE + co-moving Radau-DG IVP options (matching `initialize`)
     std::optional<double> &time_ode = kwarg("time-ode", "time duration for local ODE stimulus when initializing with radau_dg*");

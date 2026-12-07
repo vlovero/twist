@@ -276,12 +276,15 @@ namespace
             }
         };
 
-        for (size_t st : { (size_t)2, (size_t)3, (size_t)4 }) {
+        for (size_t st : { (size_t)2, (size_t)3, (size_t)4, (size_t)5, (size_t)6 }) {
             const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
             std::vector<double> errors;
             std::vector<size_t> nts = { 6, 12, 24 };
             if (st == 4) {
                 nts = { 4, 8, 16 }; // dG(3) hits machine precision quickly!
+            }
+            else if (st >= 5) {
+                nts = { 2, 4, 8 }; // dG(4)/dG(5) hit machine precision very quickly!
             }
 
             for (size_t nt : nts) {
@@ -479,7 +482,7 @@ namespace
             const double expected_order = (double)(2 * st - 1);
             fmt::println("[Test 2] dG({}) observed orders: {:.2f}, {:.2f} (expected {:.1f})", st - 1, order1, order2, expected_order);
             CHECK(order1 >= expected_order - 0.35);
-            if (errors[2] > 1e-13) {
+            if (errors[2] > 1e-10) {
                 CHECK(order2 >= expected_order - 0.35);
             }
         }

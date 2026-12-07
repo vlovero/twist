@@ -178,8 +178,8 @@ namespace TWIST::Modulating
         size_t m_delta_fjac_cap = 0;
 
         mutable TWIST::ColMat::Matrix m_real_mats[2];
-        mutable TWIST::ColMat::ComplexMatrix m_complex_mats[2];
-        mutable TWIST::ColMat::Matrix m_stage_mats[4];
+        mutable TWIST::ColMat::ComplexMatrix m_complex_mats[MAX_RADAU_COMPLEX];
+        mutable TWIST::ColMat::Matrix m_stage_mats[MAX_RADAU_STAGES];
         mutable bool m_hw_factored = false;
         double *m_loc_weights = nullptr;
         size_t m_loc_weights_cap = 0;

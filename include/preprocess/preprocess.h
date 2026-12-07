@@ -22,7 +22,9 @@ enum PreprocessingMethods
     IIF2_N,
     RADAU_DG1,
     RADAU_DG2,
-    RADAU_DG3
+    RADAU_DG3,
+    RADAU_DG4,
+    RADAU_DG5
 };
 
 enum SimulationMethods

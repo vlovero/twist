@@ -4,9 +4,12 @@
 
 namespace TWIST::Modulating
 {
+    constexpr size_t MAX_RADAU_STAGES = 6;
+    constexpr size_t MAX_RADAU_COMPLEX = 3;
+
     struct RadauDGMethod
     {
-        size_t st;                 // number of temporal stages (2, 3, or 4)
+        size_t st;                 // number of temporal stages (2, 3, 4, 5, or 6)
         const double *c;           // length st, Radau IIA nodes in (0, 1], c[st-1] == 1
         const double *b;           // length st, quadrature weights (last row of A)
         const double *A;           // st x st, row-major Butcher matrix A^R

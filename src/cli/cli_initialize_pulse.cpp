@@ -22,7 +22,26 @@ namespace
     TWIST::RadauIVPConfig build_radau_cfg(const InitializePulseArgs &args, const PulseInitMethod method)
     {
         TWIST::RadauIVPConfig cfg;
-        cfg.st = (method == PulseInitMethod::RADAU_DG1) ? 2 : ((method == PulseInitMethod::RADAU_DG3) ? 4 : 3);
+        switch (method) {
+        case PulseInitMethod::RADAU_DG1:
+            cfg.st = 2;
+            break;
+        case PulseInitMethod::RADAU_DG2:
+            cfg.st = 3;
+            break;
+        case PulseInitMethod::RADAU_DG3:
+            cfg.st = 4;
+            break;
+        case PulseInitMethod::RADAU_DG4:
+            cfg.st = 5;
+            break;
+        case PulseInitMethod::RADAU_DG5:
+            cfg.st = 6;
+            break;
+        default:
+            cfg.st = 3;
+            break;
+        }
         cfg.ncol = args.ncol;
         cfg.min_nodes = args.min_nodes;
         cfg.max_nodes = args.max_nodes;

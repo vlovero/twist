@@ -30,10 +30,10 @@ namespace TWIST::Modulating
         size_t n_space = 0;
         double dtau_T = 1.0;
         TWIST::ColMat::ComplexBoundaryConditions bc;
-        TWIST::ColMat::ComplexMatrix mats[4]; // one per eigenvalue lambda_k of (A^R)^(-1)
-        complex_t Vc[16];
-        complex_t Vc_inv[16];
-        complex_t lam[4];
+        TWIST::ColMat::ComplexMatrix mats[MAX_RADAU_STAGES]; // one per eigenvalue lambda_k of (A^R)^(-1)
+        complex_t Vc[MAX_RADAU_STAGES * MAX_RADAU_STAGES];
+        complex_t Vc_inv[MAX_RADAU_STAGES * MAX_RADAU_STAGES];
+        complex_t lam[MAX_RADAU_STAGES];
     };
 
     class FloquetAnalyzer

@@ -10,7 +10,7 @@ namespace TWIST
 {
     struct RadauIVPConfig
     {
-        size_t st = 3;            // Radau IIA stages: 2 (dG1), 3 (dG2), 4 (dG3)
+        size_t st = 3;            // Radau IIA stages: 2 (dG1), 3 (dG2), 4 (dG3), 5 (dG4), 6 (dG5)
         size_t ncol = 8;          // Spatial GL collocation stages (1..16)
         size_t min_nodes = 20;    // Minimum spatial mesh nodes during AMR
         size_t max_nodes = 150;   // Maximum spatial mesh nodes during AMR

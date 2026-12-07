@@ -2460,7 +2460,7 @@ namespace TWIST::Modulating
             inter_g_tm.resize(tot_end);
             inter_tang.resize(tot_end + 3);
 
-            double w_rad[5];
+            double w_rad[MAX_RADAU_STAGES + 1];
             size_t cached_prev_src = (size_t)-1;
             SparseDenseOutputOp op_prev_cached;
             for (size_t n = 0; n < nt_new; n++) {

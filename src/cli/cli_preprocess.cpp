@@ -10,7 +10,7 @@
 
 int PreprocessArgs::run()
 {
-    const bool is_radau = (method == PreprocessingMethods::RADAU_DG1) || (method == PreprocessingMethods::RADAU_DG2) || (method == PreprocessingMethods::RADAU_DG3);
+    const bool is_radau = (method == PreprocessingMethods::RADAU_DG1) || (method == PreprocessingMethods::RADAU_DG2) || (method == PreprocessingMethods::RADAU_DG3) || (method == PreprocessingMethods::RADAU_DG4) || (method == PreprocessingMethods::RADAU_DG5);
     if (!is_radau && !tf_pde.has_value()) {
         throw std::runtime_error(fmt::format("--time-pde is required when using method '{}'", magic_enum::enum_name(method)));
     }
@@ -104,7 +104,26 @@ int PreprocessArgs::run()
         func_t func = TWIST::load_symbol<func_t>(lib, "func");
         func_t fjac = TWIST::load_symbol<func_t>(lib, "fjac");
         pjac_t pjac = TWIST::load_symbol<pjac_t>(lib, "pjac");
-        const size_t st = (method == PreprocessingMethods::RADAU_DG1) ? 2 : ((method == PreprocessingMethods::RADAU_DG3) ? 4 : 3);
+        size_t st = 3;
+        switch (method) {
+        case PreprocessingMethods::RADAU_DG1:
+            st = 2;
+            break;
+        case PreprocessingMethods::RADAU_DG2:
+            st = 3;
+            break;
+        case PreprocessingMethods::RADAU_DG3:
+            st = 4;
+            break;
+        case PreprocessingMethods::RADAU_DG4:
+            st = 5;
+            break;
+        case PreprocessingMethods::RADAU_DG5:
+            st = 6;
+            break;
+        default:
+            break;
+        }
         const double use_max_time = (max_time > 0.0) ? max_time : (tf_pde.has_value() ? tf_pde.value() : 0.0);
         OpenBLASThreadContext __openblas_context(1);
         generate_initial_guess_radau(func_ode, fjac_ode, func, fjac, pjac, name.get_c_str(), parameter_set.c_str(), L, p.data(), p.size(), Nx, node, rest_state.data(), tf_ode, { stim_time, stim_dur, stim_amp }, diffusion, st, ncol, min_nodes, max_nodes, geps, steady_tol, rtol, atol, use_max_time, max_steps, init_speed, !no_adapt, center_wave, display_start_and_end, refine_rest_state, stop_at_ode, verbose, quiet);

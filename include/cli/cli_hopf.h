@@ -19,7 +19,7 @@ struct HopfArgs : public argparse::Args
     double &geps = kwarg("geps", "unified space-time global error tolerance").set_default(1e-10);
 
     std::optional<int> &ncol = kwarg("ncol", "spatial GL collocation stages (auto-inferred from HDF5 if omitted)");
-    int &ncol_time = kwarg("ncol-time", "temporal Radau IIA dG stages (2=dG1, 3=dG2, 4=dG3)").set_default(3);
+    int &ncol_time = kwarg("ncol-time", "temporal Radau IIA dG stages (2=dG1, 3=dG2, 4=dG3, 5=dG4, 6=dG5)").set_default(3);
     int &nt = kwarg("nt", "initial number of temporal elements").set_default(20);
     int &min_nodes = kwarg("min-nodes", "minimum spatial nodes during adaptation").set_default(20);
     int &max_nodes = kwarg("max-nodes", "maximum spatial nodes during adaptation").set_default(200);
