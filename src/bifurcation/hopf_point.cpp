@@ -5,7 +5,7 @@
 #include "shared.h"
 #include <cstddef>
 
-namespace Hopf
+namespace TWIST::Bifurcation
 {
     void locate_pairs(const std::vector<double> &wr, const std::vector<double> &wi, std::vector<ptrdiff_t> &indices)
     {
@@ -81,7 +81,7 @@ namespace Hopf
         return nunstable;
     }
 
-    void setup_M_and_D(const ptrdiff_t node, double *M, double *D, const std::vector<int> &to_delete, const diffusion_t &diffusion, const double L, const double speed)
+    void setup_m_and_d(const ptrdiff_t node, double *M, double *D, const std::vector<int> &to_delete, const diffusion_t &diffusion, const double L, const double speed)
     {
         ptrdiff_t i, j, k;
 
@@ -109,7 +109,7 @@ namespace Hopf
         dlatrn(node, M, node);
     }
 
-    void add_BBlock_to_partition(const ptrdiff_t node, const ptrdiff_t nstages, complex_t *block, const ptrdiff_t ldblock, const complex_t mu, const double *M, const double *A, const double *b)
+    void add_b_block_to_partition(const ptrdiff_t node, const ptrdiff_t nstages, complex_t *block, const ptrdiff_t ldblock, const complex_t mu, const double *M, const double *A, const double *b)
     {
         ptrdiff_t i, j, k, l;
 
@@ -131,7 +131,7 @@ namespace Hopf
         }
     }
 
-    void add_BBlock_to_partition(const ptrdiff_t node, const ptrdiff_t nstages, double *block, const ptrdiff_t ldblock, const double mu, const double *M, const double *A, const double *b)
+    void add_b_block_to_partition(const ptrdiff_t node, const ptrdiff_t nstages, double *block, const ptrdiff_t ldblock, const double mu, const double *M, const double *A, const double *b)
     {
         ptrdiff_t i, j, k, l;
 
@@ -154,7 +154,7 @@ namespace Hopf
     }
 
 
-    void set_BBlock_as_partition(const ptrdiff_t node, const ptrdiff_t nstages, complex_t *block, const ptrdiff_t ldblock, const complex_t mu, const double *M, const double *A, const double *b)
+    void set_b_block_as_partition(const ptrdiff_t node, const ptrdiff_t nstages, complex_t *block, const ptrdiff_t ldblock, const complex_t mu, const double *M, const double *A, const double *b)
     {
         ptrdiff_t i, j, k, l;
 
@@ -179,24 +179,23 @@ namespace Hopf
         }
     }
 
-    void generate_matrices(const complex_t k, TWIST::Collocator *collocator, DEV::ComplexMatrix &A, DEV::ComplexMatrix &B, DEV::ComplexBoundaryConditions *bc, DEV::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
+    void generate_matrices(const complex_t k, TWIST::Collocator *collocator, TWIST::ColMat::ComplexMatrix &A, TWIST::ColMat::ComplexMatrix &B, TWIST::ColMat::ComplexBoundaryConditions *bc, TWIST::ColMat::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
     {
         complex_t mu;
         ptrdiff_t i, node, nstages;
         func_t fjac;
         pjac_t pjac;
         int pmask[2];
-        void *handle;
         const double *h = collocator->h();
 
-        handle = collocator->getLibHandle();
-        fjac = (func_t)dlsym(handle, "fjac");
-        pjac = (pjac_t)dlsym(handle, "pjac");
+        const TWIST::LibHandle &handle = collocator->getLibHandle();
+        fjac = TWIST::load_symbol<func_t>(handle, "fjac");
+        pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
 
         node = collocator->getNode();
         nstages = collocator->getNStages();
 
-        // setup_M_and_D(node, M, D, , diffusion, L, speed)
+        // setup_m_and_d(node, M, D, , diffusion, L, speed)
         if (!essential) {
             bc->makePeriodic(collocator->getNode(), 0);
             zbc->makeZero(collocator->getNode(), 0);
@@ -206,15 +205,15 @@ namespace Hopf
 
         for (i = 0; i < A.m_nblocks; i++) {
             mu = h[i] * k;
-            add_BBlock_to_partition(node, nstages, (A.m_partitions + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
-            add_BBlock_to_partition(node, nstages, (A.m_partitions_mm + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
+            add_b_block_to_partition(node, nstages, (A.m_partitions + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
+            add_b_block_to_partition(node, nstages, (A.m_partitions_mm + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
 
-            set_BBlock_as_partition(node, nstages, (B.m_partitions + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
-            set_BBlock_as_partition(node, nstages, (B.m_partitions_mm + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
+            set_b_block_as_partition(node, nstages, (B.m_partitions + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
+            set_b_block_as_partition(node, nstages, (B.m_partitions_mm + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
         }
     }
 
-    void get_initial_eigenvector(const complex_t k, std::valarray<complex_t> &v, TWIST::Collocator *collocator, DEV::ComplexMatrix &A, DEV::ComplexMatrix &B, DEV::ComplexBoundaryConditions *bc, DEV::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk)
+    void get_initial_eigenvector(const complex_t k, std::valarray<complex_t> &v, TWIST::Collocator *collocator, TWIST::ColMat::ComplexMatrix &A, TWIST::ColMat::ComplexMatrix &B, TWIST::ColMat::ComplexBoundaryConditions *bc, TWIST::ColMat::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk)
     {
         ptrdiff_t i;
         std::valarray<complex_t> x, y;
@@ -244,7 +243,7 @@ namespace Hopf
         mu += k;
     }
 
-    void refine_eigenpair(complex_t &k, std::valarray<complex_t> &z, TWIST::Collocator *collocator, DEV::ComplexMatrix &A, DEV::ComplexMatrix &B, DEV::ComplexBoundaryConditions *bc, DEV::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
+    void refine_eigenpair(complex_t &k, std::valarray<complex_t> &z, TWIST::Collocator *collocator, TWIST::ColMat::ComplexMatrix &A, TWIST::ColMat::ComplexMatrix &B, TWIST::ColMat::ComplexBoundaryConditions *bc, TWIST::ColMat::ComplexBoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
     {
         ptrdiff_t i;
         double norm;
@@ -272,4 +271,4 @@ namespace Hopf
         }
     }
 
-} // namespace Hopf
+} // namespace TWIST::Bifurcation

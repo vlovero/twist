@@ -118,7 +118,7 @@ namespace
         }
     }
 
-    // 1. Verify addMassBlock on DEV::Matrix and DEV::ComplexMatrix against dense LAPACK
+    // 1. Verify addMassBlock on TWIST::ColMat::Matrix and TWIST::ColMat::ComplexMatrix against dense LAPACK
     void verify_add_mass_block()
     {
         const size_t node = 3;
@@ -136,7 +136,7 @@ namespace
             y_init[i * node + 2] = 0.3 * std::sin(2.0 * M_PI * t[i]);
         }
 
-        TWIST::SpatialSlice slice;
+        TWIST::Modulating::SpatialSlice slice;
         slice.init(nstages, node, nnodes, t.data(), test_func, test_fjac, test_pjac, diff, 2.0 * L0);
         slice.updateMassMatrices(p[0], p[3]);
 
@@ -153,10 +153,10 @@ namespace
         Y[(nnodes - 1) * (nstages + 1) * node + 0] = 0.5;
         Y[(nnodes - 1) * (nstages + 1) * node + 2] = 0.0;
 
-        // Real DEV::Matrix solve check
+        // Real TWIST::ColMat::Matrix solve check
         {
-            DEV::Matrix mat;
-            DEV::BoundaryConditions bc;
+            TWIST::ColMat::Matrix mat;
+            TWIST::ColMat::BoundaryConditions bc;
             bc.makePeriodic(node, 0);
             int pmask[2] = { 0, 0 };
             mat.update(test_fjac, test_pjac, nnodes, node, nstages, 0, slice.unscaled_spatial_period, slice.h, Y.data(), p, pmask, nullptr, &bc);
@@ -164,7 +164,7 @@ namespace
             mat.addMassBlock(slice.M, slice.c_A, slice.c_b, slice.h, scale);
 
             // Exact reference: (A_base + scale * B_M) * x_true = b via gemv + applyMass
-            DEV::Matrix mat_base;
+            TWIST::ColMat::Matrix mat_base;
             mat_base.update(test_fjac, test_pjac, nnodes, node, nstages, 0, slice.unscaled_spatial_period, slice.h, Y.data(), p, pmask, nullptr, &bc);
             std::vector<double> x_true(slice.n_space), b(slice.n_space), b_mass(slice.n_space), x_sol(slice.n_space), mwork(node * nstages);
             for (size_t i = 0; i < slice.n_space; i++) {
@@ -181,20 +181,20 @@ namespace
             for (size_t i = 0; i < slice.n_space; i++) {
                 max_err = std::max(max_err, std::abs(x_sol[i] - x_true[i]));
             }
-            fmt::println("[Test 1a] DEV::Matrix addMassBlock forward error: {:.3e}", max_err);
+            fmt::println("[Test 1a] TWIST::ColMat::Matrix addMassBlock forward error: {:.3e}", max_err);
             CHECK(max_err < 1e-12);
         }
 
-        // Complex DEV::ComplexMatrix solve check
+        // Complex TWIST::ColMat::ComplexMatrix solve check
         {
-            DEV::Matrix mat_base;
-            DEV::BoundaryConditions bc;
+            TWIST::ColMat::Matrix mat_base;
+            TWIST::ColMat::BoundaryConditions bc;
             bc.makePeriodic(node, 0);
             int pmask[2] = { 0, 0 };
             mat_base.update(test_fjac, test_pjac, nnodes, node, nstages, 0, slice.unscaled_spatial_period, slice.h, Y.data(), p, pmask, nullptr, &bc);
 
-            DEV::ComplexMatrix cmat;
-            DEV::ComplexBoundaryConditions cbc;
+            TWIST::ColMat::ComplexMatrix cmat;
+            TWIST::ColMat::ComplexBoundaryConditions cbc;
             cbc.makePeriodic(node, 0);
             cmat.copyPartitionsFrom(mat_base, &cbc);
             const std::complex<double> cscale(-2.68, 3.05);
@@ -220,7 +220,7 @@ namespace
             for (size_t i = 0; i < slice.n_space; i++) {
                 max_err = std::max(max_err, std::abs(x_sol[i] - x_true[i]));
             }
-            fmt::println("[Test 1b] DEV::ComplexMatrix addMassBlock forward error: {:.3e}", max_err);
+            fmt::println("[Test 1b] TWIST::ColMat::ComplexMatrix addMassBlock forward error: {:.3e}", max_err);
             CHECK(max_err < 1e-12);
         }
     }
@@ -263,7 +263,7 @@ namespace
 
         // Spatial PDE residual (autonomous) + forcing f_ext(tau, xi) so exact_y satisfies:
         //   B * y_t = R_space(y) + B_forcing(tau)
-        auto eval_exact_slice = [&](const TWIST::SpatialSlice &sl, double tau, double *y_out, double *dydt_out) {
+        auto eval_exact_slice = [&](const TWIST::Modulating::SpatialSlice &sl, double tau, double *y_out, double *dydt_out) {
             const size_t npts = sl.nPoints();
             for (size_t q = 0; q < npts; q++) {
                 double xi = 1.0;
@@ -277,7 +277,7 @@ namespace
         };
 
         for (size_t st : { (size_t)2, (size_t)3, (size_t)4 }) {
-            const TWIST::RadauDGMethod &rm = TWIST::getRadauDG(st);
+            const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
             std::vector<double> errors;
             std::vector<size_t> nts = { 6, 12, 24 };
             if (st == 4) {
@@ -285,9 +285,9 @@ namespace
             }
 
             for (size_t nt : nts) {
-                std::vector<TWIST::SpatialSlice> slices(nt);
-                std::vector<TWIST::SparseDenseOutputOp> transfers(nt);
-                std::vector<TWIST::SubintervalCondenser> condensers(nt);
+                std::vector<TWIST::Modulating::SpatialSlice> slices(nt);
+                std::vector<TWIST::Modulating::SparseDenseOutputOp> transfers(nt);
+                std::vector<TWIST::Modulating::SubintervalCondenser> condensers(nt);
                 std::vector<double> dtau(nt, 1.0 / (double)nt);
 
                 // Varying spatial meshes M_n across temporal elements!
@@ -341,7 +341,7 @@ namespace
                     y_stages[i] = y_ex_stages[i] + 0.05 * std::sin(0.13 * (double)(i + 1));
                 }
 
-                TWIST::RealSchurSpaceTimePrecond precond;
+                TWIST::Modulating::RealSchurSpaceTimePrecond precond;
                 std::vector<double> weights_end(total_end);
                 for (size_t n = 0; n < nt; n++) {
                     slices[n].fillQuadratureWeights(&weights_end[end_off[n]], true);
@@ -349,7 +349,7 @@ namespace
                         weights_end[end_off[n] + i] *= dtau[n];
                     }
                 }
-                std::vector<double> gmres_work(Krylov::gmres_lwork(total_end, 40));
+                std::vector<double> gmres_work(TWIST::Krylov::gmres_lwork(total_end, 40));
 
                 // Solve nonlinear manufactured space-time dG(q) BVP with Newton-GMRES
                 for (int it = 0; it < 12; it++) {
@@ -422,7 +422,7 @@ namespace
                         return 0;
                     };
                     int gm_iters = 0;
-                    const int gm_status = Krylov::gmres(A_op, M_op, total_end, sol_Y.data(), b_Y.data(), weights_end.data(), gmres_work.data(), 40, 80, 1e-12, 1e-14, &gm_iters, false);
+                    const int gm_status = TWIST::Krylov::gmres(A_op, M_op, total_end, sol_Y.data(), b_Y.data(), weights_end.data(), gmres_work.data(), 40, 80, 1e-12, 1e-14, &gm_iters, false);
                     fmt::println("  [Nt={}] it={}: ||G||={:.3e}, gmres_status={}, gm_iters={}", nt, it, rnorm, gm_status, gm_iters);
 
                     for (size_t n = 0; n < nt; n++) {
@@ -515,9 +515,9 @@ namespace
                 out[8] = -sps * 2.0 / c;
             };
 
-            std::vector<TWIST::SpatialSlice> slices(nt);
-            std::vector<TWIST::SparseDenseOutputOp> transfers(nt);
-            std::vector<TWIST::SubintervalCondenser> condensers(nt);
+            std::vector<TWIST::Modulating::SpatialSlice> slices(nt);
+            std::vector<TWIST::Modulating::SparseDenseOutputOp> transfers(nt);
+            std::vector<TWIST::Modulating::SubintervalCondenser> condensers(nt);
             std::vector<double> dtau(nt, 1.0 / (double)nt);
 
             for (size_t n = 0; n < nt; n++) {
@@ -544,7 +544,7 @@ namespace
                 condensers[n].factor(&slices[n], st, &y_stages[n * st * ns], p_unst, dtau[n] * T_unst, true);
             }
 
-            TWIST::RealSchurSpaceTimePrecond precond;
+            TWIST::Modulating::RealSchurSpaceTimePrecond precond;
             precond.update(nt, slices.data(), condensers.data(), y_end.data(), dtau.data(), T_unst, p_unst, 0.55);
 
             std::vector<double> x_true(total_end), b_Y(total_end), x_sol(total_end, 0.0);
@@ -568,8 +568,8 @@ namespace
             };
             A_op(x_true.data(), b_Y.data(), total_end);
             int gm_iters = 0;
-            std::vector<double> gwork(Krylov::gmres_lwork(total_end, 40));
-            const int status = Krylov::gmres(A_op, M_op, total_end, x_sol.data(), b_Y.data(), weights_end.data(), gwork.data(), 40, 40, 1e-9, 1e-12, &gm_iters, false);
+            std::vector<double> gwork(TWIST::Krylov::gmres_lwork(total_end, 40));
+            const int status = TWIST::Krylov::gmres(A_op, M_op, total_end, x_sol.data(), b_Y.data(), weights_end.data(), gwork.data(), 40, 40, 1e-9, 1e-12, &gm_iters, false);
 
             double max_err = 0.0;
             for (size_t i = 0; i < total_end; i++) {
@@ -634,7 +634,7 @@ namespace
         auto stiff_pjac = [](const double *, const double *, const int *, const int, double *) {};
         auto stiff_func = [](const double *, const double *, double *) {};
 
-        TWIST::SpatialSlice slice;
+        TWIST::Modulating::SpatialSlice slice;
         slice.init(ncol, node, nnodes, t.data(), stiff_func, stiff_fjac, stiff_pjac, diff, 2.0 * L0);
         slice.updateMassMatrices(p[0], p[3]);
 
@@ -644,20 +644,20 @@ namespace
             Y[i] = 0.3 * std::sin(0.07 * (double)(i + 1));
         }
 
-        DEV::BoundaryConditions rbc;
-        DEV::ComplexBoundaryConditions cbc;
+        TWIST::ColMat::BoundaryConditions rbc;
+        TWIST::ColMat::ComplexBoundaryConditions cbc;
         rbc.makePeriodic(node, 0);
         cbc.makePeriodic(node, 0);
         int pmask[2] = { 0, 0 };
 
-        DEV::Matrix base_mat, real_mat;
+        TWIST::ColMat::Matrix base_mat, real_mat;
         base_mat.update(stiff_fjac, stiff_pjac, nnodes, node, ncol, 0, slice.unscaled_spatial_period, slice.h, Y.data(), p, pmask, nullptr, &rbc);
 
         real_mat.copyPartitionsFrom(base_mat, &rbc, false);
         real_mat.addMassBlockSparse(slice.m_nnz, slice.m_rows, slice.m_cols, slice.m_vals, slice.c_A, slice.c_b, slice.h, -3.5, false);
         real_mat.factor();
 
-        DEV::Matrix real_ref;
+        TWIST::ColMat::Matrix real_ref;
         real_ref.copyPartitionsFrom(base_mat, &rbc, true);
         real_ref.addMassBlock(slice.M, slice.c_A, slice.c_b, slice.h, -3.5, true);
 
@@ -677,7 +677,7 @@ namespace
         CHECK(rel_r < 1e-13);
 
         // Complex single RHS and nrhs=64
-        DEV::ComplexMatrix cmat, cref;
+        TWIST::ColMat::ComplexMatrix cmat, cref;
         const std::complex<double> cscale(-2.6, 3.05);
         cmat.copyPartitionsFrom(base_mat, &cbc, false);
         cmat.addMassBlockSparse(slice.m_nnz, slice.m_rows, slice.m_cols, slice.m_vals, slice.c_A, slice.c_b, slice.h, cscale, false);
@@ -726,7 +726,7 @@ namespace
             for (size_t i = 0; i < nnodes; i++) {
                 t[i] = (double)i / (double)(nnodes - 1);
             }
-            TWIST::SpatialSlice slice;
+            TWIST::Modulating::SpatialSlice slice;
             slice.init(ncol, node, nnodes, t.data(), test_func, test_fjac, test_pjac, diff, 4.0);
             slice.updateMassMatrices(0.75, 0.6);
 
@@ -774,13 +774,13 @@ namespace
             t2[i] = (double)i / (double)(nnodes + 3);
         }
 
-        TWIST::SpatialSlice sl_prev, sl_cur;
+        TWIST::Modulating::SpatialSlice sl_prev, sl_cur;
         sl_prev.init(ncol, node, nnodes, t.data(), test_func, test_fjac, test_pjac, diff, 2.0 * L0);
         sl_cur.init(ncol, node, nnodes + 4, t2.data(), test_func, test_fjac, test_pjac, diff, 2.0 * L0);
         sl_prev.updateMassMatrices(p[0], p[3]);
         sl_cur.updateMassMatrices(p[0], p[3]);
 
-        TWIST::SparseDenseOutputOp tr_id, tr_nonid;
+        TWIST::Modulating::SparseDenseOutputOp tr_id, tr_nonid;
         tr_id.build(sl_cur, sl_cur);
         tr_nonid.build(sl_prev, sl_cur);
 
@@ -793,7 +793,7 @@ namespace
             }
         }
 
-        TWIST::SubintervalCondenser cond;
+        TWIST::Modulating::SubintervalCondenser cond;
         const double dtau_T = 1.5;
         cond.factor(&sl_cur, st, y_stages.data(), p, dtau_T, true);
 
@@ -873,7 +873,7 @@ namespace
             t_grid[i] = (double)i / (double)(nnodes - 1);
         }
 
-        std::vector<TWIST::SpatialSlice> slices(nt);
+        std::vector<TWIST::Modulating::SpatialSlice> slices(nt);
         for (size_t n = 0; n < nt; n++) {
             slices[n].init(ncol, node, nnodes, t_grid.data(), test_func, test_fjac, test_pjac, diff, L0);
             slices[n].updateMassMatrices(c, p[1]);
@@ -887,10 +887,10 @@ namespace
             }
         }
 
-        DEV::BoundaryConditions bc;
+        TWIST::ColMat::BoundaryConditions bc;
         bc.makePeriodic((ptrdiff_t)node, 0);
         int pmask[2] = { 0, 0 };
-        DEV::Matrix A_ref;
+        TWIST::ColMat::Matrix A_ref;
         A_ref.update(test_fjac, test_pjac, (ptrdiff_t)nnodes, (ptrdiff_t)node, (ptrdiff_t)ncol, 0, L0, slices[0].h, y_end.data(), p, pmask, nullptr, &bc);
 
         // Build zero-temporal-mean RHS r such that sum_n r_n = 0 (avoids k=0 1e-4 regularization bias)
@@ -917,7 +917,7 @@ namespace
             }
 
             // Enforce sum_n (B * r_prev) = 0 -> already zero because sum_n r_n = 0!
-            TWIST::RealSchurSpaceTimePrecond pc;
+            TWIST::Modulating::RealSchurSpaceTimePrecond pc;
             pc.update(nt, slices.data(), nullptr, y_end.data(), dtau.data(), T, p, 1.0);
             CHECK(pc.isBlockDiag());
             pc.apply(r.data(), z.data());
@@ -985,7 +985,7 @@ namespace
         };
         A_op(x_true.data(), b.data(), N);
 
-        std::vector<double> work(Krylov::gmres_lwork(N, 60));
+        std::vector<double> work(TWIST::Krylov::gmres_lwork(N, 60));
         auto rel_w_err = [&]() -> double {
             A_op(x.data(), res.data(), N);
             double n2 = 0.0, b2 = 0.0;
@@ -999,14 +999,14 @@ namespace
 
         std::fill(x.begin(), x.end(), 0.0);
         int it1 = 0;
-        int st1 = Krylov::gmres(A_op, M_op, N, x.data(), b.data(), wts.data(), work.data(), 60, 120, 1e-12, 1e-13, &it1, false, true);
+        int st1 = TWIST::Krylov::gmres(A_op, M_op, N, x.data(), b.data(), wts.data(), work.data(), 60, 120, 1e-12, 1e-13, &it1, false, true);
         const double e1 = rel_w_err();
         CHECK(st1 == 0);
         CHECK(e1 < 1e-11);
 
         std::fill(x.begin(), x.end(), 0.0);
         int it2 = 0;
-        int st2 = Krylov::gmres(A_op, M_op, N, x.data(), b.data(), wts.data(), work.data(), 60, 120, 1e-6, 1e-13, &it2, false, false);
+        int st2 = TWIST::Krylov::gmres(A_op, M_op, N, x.data(), b.data(), wts.data(), work.data(), 60, 120, 1e-6, 1e-13, &it2, false, false);
         const double e2 = rel_w_err();
         CHECK(st2 == 0);
         CHECK(e2 < 1e-5);
@@ -1015,7 +1015,7 @@ namespace
             x[i] = 0.3 * x_true[i];
         }
         int it3 = 0;
-        int st3 = Krylov::gmres(A_op, M_op, N, x.data(), b.data(), nullptr, work.data(), 60, 120, 1e-12, 1e-13, &it3, false, true);
+        int st3 = TWIST::Krylov::gmres(A_op, M_op, N, x.data(), b.data(), nullptr, work.data(), 60, 120, 1e-12, 1e-13, &it3, false, true);
         const double e3 = rel_w_err();
         CHECK(st3 == 0);
         CHECK(e3 < 1e-11);
@@ -1056,7 +1056,7 @@ namespace
         for (size_t i = 0; i < nnodes; i++) {
             t[i] = (double)i / (double)(nnodes - 1);
         }
-        TWIST::SpatialSlice sl;
+        TWIST::Modulating::SpatialSlice sl;
         sl.init(ncol, node, nnodes, t.data(), test_func, +stiff_jump_fjac, test_pjac, diff, 2.0 * L0);
         sl.updateMassMatrices(p[0], p[3]);
 
@@ -1097,8 +1097,8 @@ namespace
             }
 
             // Reference: UMFPACK exact direct solve
-            TWIST::SubintervalCondenser cond_umf;
-            cond_umf.setMode(TWIST::LocalStageSolverMode::Umfpack);
+            TWIST::Modulating::SubintervalCondenser cond_umf;
+            cond_umf.setMode(TWIST::Modulating::LocalStageSolverMode::Umfpack);
             cond_umf.factor(&sl, st, y_stages.data(), p, dtau_T, true);
 
             std::vector<double> dk_umf(st * ns), op_umf(st * ns);
@@ -1113,14 +1113,14 @@ namespace
             CHECK(rel_umf < 1e-12);
 
             // BGS-IRK single + batch + HybridUmfpack (factor -> fallback promotes -> second factor uses UMFPACK)
-            for (auto mode : { TWIST::LocalStageSolverMode::BlockGaussSeidel, TWIST::LocalStageSolverMode::HybridUmfpack }) {
-                TWIST::SubintervalCondenser cond;
+            for (auto mode : { TWIST::Modulating::LocalStageSolverMode::BlockGaussSeidel, TWIST::Modulating::LocalStageSolverMode::HybridUmfpack }) {
+                TWIST::Modulating::SubintervalCondenser cond;
                 cond.setMode(mode);
                 cond.factor(&sl, st, y_stages.data(), p, dtau_T, true);
 
                 std::vector<double> dk_1(st * ns), dk_b(st * ns * K), op_out(st * ns);
                 cond.solveLocalStages(rhs_1.data(), dk_1.data(), true, 1e-12);
-                if (mode == TWIST::LocalStageSolverMode::HybridUmfpack) {
+                if (mode == TWIST::Modulating::LocalStageSolverMode::HybridUmfpack) {
                     // Self-promoting hybrid switches to exact UMFPACK on next factor after local GMRES fallback
                     cond.factor(&sl, st, y_stages.data(), p, dtau_T, true);
                     cond.solveLocalStages(rhs_1.data(), dk_1.data(), true, 1e-12);
@@ -1143,7 +1143,7 @@ namespace
                         batch_diff = std::max(batch_diff, std::abs(dk_b[(l * K + 0) * ns + i] - dk_1[l * ns + i]));
                     }
                 }
-                fmt::println("[Test 10] st={} {}: rel_res={:.2e}, rel_sol_vs_umf={:.2e}, batch_diff={:.2e}, rich={}, lgmres={}", st, TWIST::localStageSolverModeName(mode), rel_res, rel_sol, batch_diff, cond.statRichardsonSweeps(), cond.statGmresFallbacks());
+                fmt::println("[Test 10] st={} {}: rel_res={:.2e}, rel_sol_vs_umf={:.2e}, batch_diff={:.2e}, rich={}, lgmres={}", st, TWIST::Modulating::local_stage_solver_mode_name(mode), rel_res, rel_sol, batch_diff, cond.statRichardsonSweeps(), cond.statGmresFallbacks());
                 CHECK(rel_res < 1e-10);
                 CHECK(rel_sol < 1e-10);
                 CHECK(batch_diff < 1e-10);
@@ -1208,15 +1208,15 @@ namespace
         // Compare restarted GMRES(12), FGMRES(12), LGMRES(12,4), GCRO-DR(12,4) on two consecutive solves
         int nit_gm = 0, nit_fgm = 0, nit_lgm1 = 0, nit_lgm2 = 0, nit_gc1 = 0, nit_gc2 = 0;
         std::vector<double> x_gm(n, 0.0), x_fgm(n, 0.0), x_lgm1(n, 0.0), x_lgm2(n, 0.0), x_gc1(n, 0.0), x_gc2(n, 0.0);
-        std::vector<double> wk(Krylov::fgmres_lwork(n, restart, 4));
-        Krylov::GmresRecycleState rec_lgm, rec_gc;
+        std::vector<double> wk(TWIST::Krylov::fgmres_lwork(n, restart, 4));
+        TWIST::Krylov::GmresRecycleState rec_lgm, rec_gc;
 
-        int st_gm = Krylov::fgmres(A_op, M_op, n, x_gm.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gm, Krylov::KrylovMethod::GMRES, nullptr, 0, true, 1e-12);
-        int st_fgm = Krylov::fgmres(A_op, M_op, n, x_fgm.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_fgm, Krylov::KrylovMethod::FGMRES, nullptr, 0, true, 1e-12);
-        int st_lgm1 = Krylov::fgmres(A_op, M_op, n, x_lgm1.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_lgm1, Krylov::KrylovMethod::LGMRES, &rec_lgm, 4, true, 1e-12);
-        int st_lgm2 = Krylov::fgmres(A_op, M_op, n, x_lgm2.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_lgm2, Krylov::KrylovMethod::LGMRES, &rec_lgm, 4, false, 1e-12);
-        int st_gc1 = Krylov::fgmres(A_op, M_op, n, x_gc1.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gc1, Krylov::KrylovMethod::GCRODR, &rec_gc, 4, true, 1e-12);
-        int st_gc2 = Krylov::fgmres(A_op, M_op, n, x_gc2.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gc2, Krylov::KrylovMethod::GCRODR, &rec_gc, 4, false, 1e-12);
+        int st_gm = TWIST::Krylov::fgmres(A_op, M_op, n, x_gm.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gm, TWIST::Krylov::KrylovMethod::GMRES, nullptr, 0, true, 1e-12);
+        int st_fgm = TWIST::Krylov::fgmres(A_op, M_op, n, x_fgm.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_fgm, TWIST::Krylov::KrylovMethod::FGMRES, nullptr, 0, true, 1e-12);
+        int st_lgm1 = TWIST::Krylov::fgmres(A_op, M_op, n, x_lgm1.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_lgm1, TWIST::Krylov::KrylovMethod::LGMRES, &rec_lgm, 4, true, 1e-12);
+        int st_lgm2 = TWIST::Krylov::fgmres(A_op, M_op, n, x_lgm2.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_lgm2, TWIST::Krylov::KrylovMethod::LGMRES, &rec_lgm, 4, false, 1e-12);
+        int st_gc1 = TWIST::Krylov::fgmres(A_op, M_op, n, x_gc1.data(), b1.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gc1, TWIST::Krylov::KrylovMethod::GCRODR, &rec_gc, 4, true, 1e-12);
+        int st_gc2 = TWIST::Krylov::fgmres(A_op, M_op, n, x_gc2.data(), b2.data(), wts.data(), wk.data(), restart, maxiter, 1e-11, 1e-14, &nit_gc2, TWIST::Krylov::KrylovMethod::GCRODR, &rec_gc, 4, false, 1e-12);
 
         const double rr_gm = rel_res(x_gm, b2);
         const double rr_fgm = rel_res(x_fgm, b1);
@@ -1274,7 +1274,7 @@ namespace
                 }
             }
 
-            TWIST::CyclicWindowTree tree;
+            TWIST::Modulating::CyclicWindowTree tree;
             tree.buildAndFactor(M, dims.data(), B_ptrs.data());
             CHECK(tree.isReady());
             tree.apply(f.data(), u_tree.data());
@@ -1290,9 +1290,9 @@ namespace
         const size_t nt = 8;
         const size_t st = 3;
         const size_t M = 4;
-        std::vector<TWIST::SpatialSlice> slices(nt);
-        std::vector<TWIST::SparseDenseOutputOp> transfers(nt);
-        std::vector<TWIST::SubintervalCondenser> condensers(nt);
+        std::vector<TWIST::Modulating::SpatialSlice> slices(nt);
+        std::vector<TWIST::Modulating::SparseDenseOutputOp> transfers(nt);
+        std::vector<TWIST::Modulating::SubintervalCondenser> condensers(nt);
         std::vector<double> dtau(nt, 1.0 / (double)nt);
         std::vector<size_t> w_start(M), w_end(M);
         for (size_t w = 0; w < M; w++) {
@@ -1330,11 +1330,11 @@ namespace
             soff += st * slices[n].n_space;
         }
 
-        TWIST::TwoLevelTreePrecond two_lvl;
+        TWIST::Modulating::TwoLevelTreePrecond two_lvl;
         two_lvl.update(nt, M, w_start.data(), w_end.data(), slices.data(), st, y_stages.data(), dtau.data(), T, p, true);
         CHECK(two_lvl.isReady());
 
-        TWIST::DirectTreePrecond dir_pc;
+        TWIST::Modulating::DirectTreePrecond dir_pc;
         dir_pc.update(nt, M, w_start.data(), w_end.data(), slices.data(), condensers.data(), transfers.data(), false);
         CHECK(dir_pc.isReady());
 
@@ -1396,7 +1396,7 @@ namespace
 
     void verify_tcolmat_blas3_openmp()
     {
-        // Verify DEV::linalg::gemm and DEV::linalg::trsm produce identical results inside an OpenMP parallel region
+        // Verify TWIST::ColMat::linalg::gemm and TWIST::ColMat::linalg::trsm produce identical results inside an OpenMP parallel region
         // when OpenBLASThreadContext(1) sets openblas_get_num_threads() == 1 (allowing AMX BLAS3 dispatch for size > 16).
         const int M = 36, N = 18, K = 36;
         std::vector<double> L(M * M, 0.0), A(M * K, 0.0), B(K * N, 0.0);
@@ -1417,16 +1417,16 @@ namespace
 
         std::vector<double> C_seq(M * N, 0.1), C_omp(M * N, 0.1);
         std::vector<double> X_seq = B, X_omp = B;
-        DEV::linalg::gemm<double>("N", "N", M, N, K, -1.0, A.data(), M, B.data(), K, 1.0, C_seq.data(), M);
-        DEV::linalg::trsm<double>("L", "L", "N", "U", M, N, 1.0, L.data(), M, X_seq.data(), M);
+        TWIST::ColMat::linalg::gemm<double>("N", "N", M, N, K, -1.0, A.data(), M, B.data(), K, 1.0, C_seq.data(), M);
+        TWIST::ColMat::linalg::trsm<double>("L", "L", "N", "U", M, N, 1.0, L.data(), M, X_seq.data(), M);
 
         {
             OpenBLASThreadContext blas_guard(1);
 #pragma omp parallel for schedule(static) num_threads(2)
             for (int tid = 0; tid < 2; tid++) {
                 if (tid == 0) {
-                    DEV::linalg::gemm<double>("N", "N", M, N, K, -1.0, A.data(), M, B.data(), K, 1.0, C_omp.data(), M);
-                    DEV::linalg::trsm<double>("L", "L", "N", "U", M, N, 1.0, L.data(), M, X_omp.data(), M);
+                    TWIST::ColMat::linalg::gemm<double>("N", "N", M, N, K, -1.0, A.data(), M, B.data(), K, 1.0, C_omp.data(), M);
+                    TWIST::ColMat::linalg::trsm<double>("L", "L", "N", "U", M, N, 1.0, L.data(), M, X_omp.data(), M);
                 }
             }
         }

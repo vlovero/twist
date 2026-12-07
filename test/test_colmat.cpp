@@ -5,7 +5,7 @@
 #include <random>
 #include <valarray>
 
-void test_make_V(double *&V, const sparse::RealCSCMatrix &A, const ptrdiff_t nparam)
+void test_make_V(double *&V, const TWIST::Sparse::RealCSCMatrix &A, const ptrdiff_t nparam)
 {
     int64_t i, j, k, l, stop;
     // allocate V
@@ -26,12 +26,12 @@ void test_make_V(double *&V, const sparse::RealCSCMatrix &A, const ptrdiff_t npa
     }
 }
 
-void report_dense(sparse::RealCSCMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
+void report_dense(TWIST::Sparse::RealCSCMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
 {
 
     double *Ad = A.dense(true);
     std::valarray<int> ipiv(2 * b.size());
-    DEV::internal::FinalBlock<double> M;
+    TWIST::ColMat::internal::FinalBlock<double> M;
     int info;
 
     x = b;
@@ -43,7 +43,7 @@ void report_dense(sparse::RealCSCMatrix &A, const std::valarray<double> &b, std:
     free(Ad);
 }
 
-void report_umfpack(sparse::RealCSCMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
+void report_umfpack(TWIST::Sparse::RealCSCMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
 {
 
     A.Control[UMFPACK_SYM_PIVOT_TOLERANCE] = 1;
@@ -59,7 +59,7 @@ void report_umfpack(sparse::RealCSCMatrix &A, const std::valarray<double> &b, st
     fmt::println("UMFPack backward error: {:.8e}\n", std::abs(r).max());
 }
 
-void report_mixed(sparse::CollocationMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
+void report_mixed(TWIST::Sparse::CollocationMatrix &A, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
 {
     A.solve(&b[0], &x[0]);
 
@@ -69,7 +69,7 @@ void report_mixed(sparse::CollocationMatrix &A, const std::valarray<double> &b, 
     fmt::println("mixed backward error  : {:.8e}\n", std::abs(r).max());
 }
 
-void report_tree(DEV::Matrix &A, const sparse::RealCSCMatrix &M, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
+void report_tree(TWIST::ColMat::Matrix &A, const TWIST::Sparse::RealCSCMatrix &M, const std::valarray<double> &b, std::valarray<double> &x, std::valarray<double> &r)
 {
     A.solve(&b[0], &x[0]);
 
@@ -129,10 +129,10 @@ struct TestColMatsArgs : public argparse::Args
     {
         std::string path;
         TWIST::Collocator collocator;
-        sparse::RealCSCMatrix A;
-        sparse::CollocationMatrix As;
-        DEV::Matrix mat;
-        DEV::BoundaryConditions bc;
+        TWIST::Sparse::RealCSCMatrix A;
+        TWIST::Sparse::CollocationMatrix As;
+        TWIST::ColMat::Matrix mat;
+        TWIST::ColMat::BoundaryConditions bc;
         func_t fjac;
         pjac_t pjac;
         ptrdiff_t ngrid, ncol, node, nparam;
@@ -143,13 +143,11 @@ struct TestColMatsArgs : public argparse::Args
         if (name && (name != "random")) {
             path = fmt::format(".cache/continuation_data/{}-default-sps-latest.h5", name.value());
             TWIST::Collocator tmp(path, 0);
-            void *handle = tmp.getLibHandle();
+            const TWIST::LibHandle &handle = tmp.getLibHandle();
             collocator = tmp;
-            collocator.setLibHandle(handle);
-            tmp.setLibHandle(nullptr);
             assert(handle);
-            fjac = (func_t)dlsym(handle, "fjac");
-            pjac = (pjac_t)dlsym(handle, "pjac");
+            fjac = TWIST::load_symbol<func_t>(handle, "fjac");
+            pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
             assert(fjac);
             assert(pjac);
         }

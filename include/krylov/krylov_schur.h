@@ -16,19 +16,19 @@
 extern "C" void dhseqr_(const char *job, const char *compz, const int *n, const int *ilo, const int *ihi, double *h, const int *ldh, double *wr, double *wi, double *z, const int *ldz, double *work, const int *lwork, int *info);
 
 
-namespace Krylov::better
+namespace TWIST::Krylov
 {
 
     void generate_random_matrix(double *x, const ptrdiff_t nx, const int seed);
     // double norminf(const double *x, const ptrdiff_t nx);
-    bool leading_eigenvalue_is_complex(const double *H, const ptrdiff_t ldH);
+    bool leading_eigenvalue_is_complex(const double *H, const ptrdiff_t ld_h);
 
     struct KSResult
     {
         double *H = 0;
-        ptrdiff_t ldH = 0;
+        ptrdiff_t ld_h = 0;
         double *Q = 0;
-        ptrdiff_t ldQ = 0;
+        ptrdiff_t ld_q = 0;
         ptrdiff_t nconverged = 0;
         ptrdiff_t lwork = 0;
         double *work = 0;
@@ -85,18 +85,18 @@ namespace Krylov::better
 
 
     template <typename Op_t>
-    void next_arnoldi(Op_t Ax, const ptrdiff_t n, const ptrdiff_t k, RP(double) Q, const ptrdiff_t ldQ, RP(double) H, const ptrdiff_t ldH, RP(double) r)
+    void next_arnoldi(Op_t Ax, const ptrdiff_t n, const ptrdiff_t k, RP(double) Q, const ptrdiff_t ld_q, RP(double) H, const ptrdiff_t ld_h, RP(double) r)
     {
         ptrdiff_t i;
         double normv;
-        double *v = &Q[(k + 1) * ldQ];
-        double *w = &H[k * ldH];
+        double *v = &Q[(k + 1) * ld_q];
+        double *w = &H[k * ld_h];
 
-        Ax(&Q[k * ldQ], v);
-        dgemv("C", n, k + 1, +1.0, Q, ldQ, v, 1, 0.0, w, 1);
-        dgemv("N", n, k + 1, -1.0, Q, ldQ, w, 1, 1.0, v, 1);
-        dgemv("C", n, k + 1, +1.0, Q, ldQ, v, 1, 0.0, r, 1);
-        dgemv("N", n, k + 1, -1.0, Q, ldQ, r, 1, 1.0, v, 1);
+        Ax(&Q[k * ld_q], v);
+        dgemv("C", n, k + 1, +1.0, Q, ld_q, v, 1, 0.0, w, 1);
+        dgemv("N", n, k + 1, -1.0, Q, ld_q, w, 1, 1.0, v, 1);
+        dgemv("C", n, k + 1, +1.0, Q, ld_q, v, 1, 0.0, r, 1);
+        dgemv("N", n, k + 1, -1.0, Q, ld_q, r, 1, 1.0, v, 1);
 
         for (i = 0; i < (k + 1); i++) {
             w[i] += r[i];
@@ -116,7 +116,7 @@ namespace Krylov::better
     void krylov_schur(Op_t Ax, const ptrdiff_t n, const ptrdiff_t neig, const ptrdiff_t nsub, KSResult &result, const double tol, const bool verbose = true, const int seed = 69, const int maxiter = 1000)
     {
         double *H, *Q, *work, *r, *b, *mags, *wr, *wi, *bhat, *Qhat, *Hhat, *U, *lapack_work;
-        ptrdiff_t ldH, ldQ, p, s, i, j, ndim, is_c;
+        ptrdiff_t ld_h, ld_q, p, s, i, j, ndim, is_c;
         int sdim[1], info[1];
         int *select, lapack_lwork;
         double eps, umax;
@@ -128,9 +128,9 @@ namespace Krylov::better
 
         // get H and Q that will store schur decomp
         H = result.H;
-        ldH = result.ldH;
+        ld_h = result.ld_h;
         Q = result.Q;
-        ldQ = result.ldQ;
+        ld_q = result.ld_q;
 
         // assign all workspace arrays
         work = result.work;
@@ -161,13 +161,13 @@ namespace Krylov::better
         for (i = 0; i < maxiter; i++) {
             // expand arnoldi
             for (j = s; j < nsub; j++) {
-                next_arnoldi(Ax, n, j, Q, ldQ, H, ldH, r);
+                next_arnoldi(Ax, n, j, Q, ld_q, H, ld_h, r);
             }
-            dlacpy("A", 1, nsub - p, &H[p * ldH + nsub], ldH, b, 1);
+            dlacpy("A", 1, nsub - p, &H[p * ld_h + nsub], ld_h, b, 1);
 
             // compute schur
             ndim = nsub - p;
-            dgees("V", "N", NULL, ndim, &H[p * ldH + p], ldH, sdim, wr, wi, U, ndim, lapack_work, lapack_lwork, NULL, info);
+            dgees("V", "N", NULL, ndim, &H[p * ld_h + p], ld_h, sdim, wr, wi, U, ndim, lapack_work, lapack_lwork, NULL, info);
             // sort schur
             for (j = 0; j < ndim; j++) {
                 mags[j] = std::hypot(wr[j], wi[j]);
@@ -178,18 +178,18 @@ namespace Krylov::better
             for (j = 0; j < ndim; j++) {
                 select[j] = std::hypot(wr[j], wi[j]) >= mags[neig];
             }
-            dtrsen("N", "V", select, ndim, &H[p * ldH + p], ldH, U, ndim, wr, wi, sdim, NULL, NULL, lapack_work, ndim, (int *)(&lapack_work[ndim]), lapack_lwork - ndim, info);
+            dtrsen("N", "V", select, ndim, &H[p * ld_h + p], ld_h, U, ndim, wr, wi, sdim, NULL, NULL, lapack_work, ndim, (int *)(&lapack_work[ndim]), lapack_lwork - ndim, info);
 
             // get bhat
             dgemv("C", ndim, ndim, 1.0, U, ndim, b, 1, 0.0, bhat, 1);
             // update H
             if (0 < p) {
-                dgemm("N", "N", p, ndim, ndim, 1.0, &H[p * ldH], ldH, U, ndim, 0.0, Hhat, p);
-                dlacpy("A", p, ndim, Hhat, p, &H[p * ldH], ldH);
+                dgemm("N", "N", p, ndim, ndim, 1.0, &H[p * ld_h], ld_h, U, ndim, 0.0, Hhat, p);
+                dlacpy("A", p, ndim, Hhat, p, &H[p * ld_h], ld_h);
             }
 
             // check if complex
-            is_c = leading_eigenvalue_is_complex(&H[p * ldH + p], ldH);
+            is_c = leading_eigenvalue_is_complex(&H[p * ld_h + p], ld_h);
             // update s
             s = p + 1 + is_c;
 
@@ -198,19 +198,19 @@ namespace Krylov::better
             }
 
             // update Q
-            dgemm("N", "N", n, ndim, ndim, 1.0, &Q[p * ldQ], ldQ, U, ndim, 0.0, Qhat, n);
-            dlacpy("A", n, ndim, Qhat, n, &Q[p * ldQ], ldQ);
+            dgemm("N", "N", n, ndim, ndim, 1.0, &Q[p * ld_q], ld_q, U, ndim, 0.0, Qhat, n);
+            dlacpy("A", n, ndim, Qhat, n, &Q[p * ld_q], ld_q);
             // truncate H
-            dlacpy("A", 1, ndim, bhat, 1, &H[p * ldH + s], ldH);
+            dlacpy("A", 1, ndim, bhat, 1, &H[p * ld_h + s], ld_h);
             // truncate Q
-            memcpy(&Q[s * ldQ], &Q[nsub * ldQ], n * sizeof(double));
+            memcpy(&Q[s * ld_q], &Q[nsub * ld_q], n * sizeof(double));
 
             // check for convergence
             eps = std::max(norminf(H, nsub * (nsub + 1)) * 2e-16, umax * tol);
             if (norminf(bhat, 1 + is_c) < eps) {
                 // clear converged part of truncated H
                 for (j = 0; j < (1 + is_c); j++) {
-                    H[(p + j) * ldH + s] = 0;
+                    H[(p + j) * ld_h + s] = 0;
                 }
                 // increment converged count
                 p += 1 + is_c;
@@ -221,4 +221,4 @@ namespace Krylov::better
         }
         result.nconverged = p;
     }
-} // namespace Krylov::better
+} // namespace TWIST::Krylov

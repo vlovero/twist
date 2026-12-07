@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstring>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     enum class PrecondMode
     {
@@ -18,7 +18,7 @@ namespace TWIST
         DirectLagged = 3
     };
 
-    inline PrecondMode parsePrecondMode(const char *name)
+    inline PrecondMode parse_precond_mode(const char *name)
     {
         if (!name) {
             return PrecondMode::SchurBE;
@@ -35,7 +35,7 @@ namespace TWIST
         return PrecondMode::SchurBE;
     }
 
-    inline const char *precondModeName(PrecondMode m)
+    inline const char *precond_mode_name(PrecondMode m)
     {
         switch (m) {
         case PrecondMode::SchurBE:
@@ -119,9 +119,9 @@ namespace TWIST
         size_t m_ref_sig_nnodes = 0;
         double *m_ref_sig_t = nullptr;
         size_t m_ref_sig_cap = 0;
-        DEV::BoundaryConditions m_real_bc;
-        DEV::ComplexBoundaryConditions m_complex_bc;
-        DEV::Matrix m_ref_jac;
+        TWIST::ColMat::BoundaryConditions m_real_bc;
+        TWIST::ColMat::ComplexBoundaryConditions m_complex_bc;
+        TWIST::ColMat::Matrix m_ref_jac;
 
         // Per-slice offsets & mesh transfers
         size_t *m_offsets = nullptr;
@@ -148,8 +148,8 @@ namespace TWIST
         // Schur block solvers
         SchurBlock *m_blocks = nullptr;
         size_t m_nblocks = 0;
-        mutable DEV::Matrix *m_real_mats = nullptr;
-        mutable DEV::ComplexMatrix *m_complex_mats = nullptr;
+        mutable TWIST::ColMat::Matrix *m_real_mats = nullptr;
+        mutable TWIST::ColMat::ComplexMatrix *m_complex_mats = nullptr;
         size_t m_nreal_mats = 0;
         size_t m_ncomplex_mats = 0;
         size_t m_real_cap = 0;
@@ -161,4 +161,4 @@ namespace TWIST
         mutable complex_t *m_cwork = nullptr;
         size_t m_cwork_cap = 0;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

@@ -17,8 +17,8 @@
 
 extern void dggev5(const char *jobvl, const char *jobvr, const int n, double *A, const int ldA, double *B, const int ldB, double *alphar, double *alphai, double *beta, double *vl, const int ldvl, double *vr, const int ldvr, double *work, const int lwork, int *jpvt, int *info);
 
-static const char *__no_use_col_mat = std::getenv("NO_USE_COL_MAT");
-static const char *__no_use_tree_mat = std::getenv("NO_USE_TREE_MAT");
+static const char *__no_use_col_mat = getenv("NO_USE_COL_MAT");
+static const char *__no_use_tree_mat = getenv("NO_USE_TREE_MAT");
 
 inline bool use_tree_mat()
 {
@@ -80,7 +80,7 @@ namespace TWIST
         g(Y, Yold, Ypold, out);
     }
 
-    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period)
+    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle)
     {
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = collocator.m_pmask[i];
@@ -119,10 +119,12 @@ namespace TWIST
         m_nparam = other.m_nparam;
         m_diffusion = other.m_diffusion;
         m_spatial_period = other.m_spatial_period;
+        m_handle = other.m_handle;
         // m_jac_csc = other.m_jac_csc;
         // m_jac_coo = other.m_jac_coo;
         m_serialization_index = other.m_serialization_index;
         m_serialization_file = other.m_serialization_file;
+        m_handle = other.m_handle;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -207,16 +209,15 @@ namespace TWIST
             ::deserialize(group, "ndiff", ndiff);
             std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
             if (!std::filesystem::exists(lib_path)) {
-                fmt::println("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name);
-                exit(1);
+                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name));
             }
-            m_handle = dlopen(lib_path.c_str(), RTLD_LAZY);
+            m_handle = open_shared_library(lib_path);
             for (int i = 0; i < ndiff; i++) {
                 m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
             }
-            m_func = (func_t)dlsym(m_handle, "func");
-            m_fjac = (func_t)dlsym(m_handle, "fjac");
-            m_pjac = (pjac_t)dlsym(m_handle, "pjac");
+            m_func = load_symbol<func_t>(m_handle, "func");
+            m_fjac = load_symbol<func_t>(m_handle, "fjac");
+            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
@@ -262,16 +263,15 @@ namespace TWIST
             ::deserialize(group, "ndiff", ndiff);
             std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
             if (!std::filesystem::exists(lib_path)) {
-                fmt::println("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name);
-                exit(1);
+                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name));
             }
-            m_handle = dlopen(lib_path.c_str(), RTLD_LAZY);
+            m_handle = open_shared_library(lib_path);
             for (int i = 0; i < ndiff; i++) {
                 m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
             }
-            m_func = (func_t)dlsym(m_handle, "func");
-            m_fjac = (func_t)dlsym(m_handle, "fjac");
-            m_pjac = (pjac_t)dlsym(m_handle, "pjac");
+            m_func = load_symbol<func_t>(m_handle, "func");
+            m_fjac = load_symbol<func_t>(m_handle, "fjac");
+            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
@@ -333,10 +333,7 @@ namespace TWIST
             free(m_work);
             m_work = nullptr;
         }
-        if (m_handle) {
-            dlclose(m_handle);
-            m_handle = nullptr;
-        }
+        m_handle.reset();
     }
 
     // helper routine to generate a vector of plottable points
@@ -933,7 +930,7 @@ namespace TWIST
         m_colmat.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
     }
 
-    void Collocator::generateJacobianColmat(DEV::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v)
+    void Collocator::generateJacobianColmat(TWIST::ColMat::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v)
     {
         const size_t n = m_nnodes - 1;
         const size_t s = c_nstages;
@@ -1031,7 +1028,7 @@ namespace TWIST
         // );
         m_jac_csc.Control[UMFPACK_BLOCK_SIZE] = m_node * (c_nstages + 1);
 
-        if (false || use_col_mat()) {
+        if (use_col_mat()) {
             m_collocation_matrix.update(&m_jac_csc, m_nnodes, c_nstages, m_node, m_nparam);
         }
     }
@@ -1089,22 +1086,6 @@ namespace TWIST
         for (i = 0; i < m_nnodes; i++) {
             F[i] /= theta;
         }
-
-#if ENABLE_SHOW_MONITOR_FUNCTION
-        if (static const char *env = std::getenv("SHOW_MONITOR_FUNCTION"); env && (*env != '0')) {
-            {
-                H5::H5File res_file(".cache/solve_res.h5", H5F_ACC_TRUNC);
-                H5::Group group = res_file.createGroup("data");
-                ::serialize<double, 1>(group, "x", m_t, { m_nnodes });
-                ::serialize<double, 2>(group, "y", F, { m_nnodes, 1 });
-            }
-#error "update with correct call to run_python_script;
-            int code = run_python_script;
-            if (code) {
-                exit(0);
-            }
-        }
-#endif
     }
 
     T *Collocator::monitorFunctionInfo(const T eps, const size_t min_nnodes, const size_t max_nnodes, size_t &nnodes_opt, const bool small_change) const
@@ -1295,9 +1276,9 @@ namespace TWIST
         }
     }
 
-    void Collocator::setupSparseABPencilForSpectrum(sparse::RealCSCMatrix &AA, sparse::RealCSCMatrix &B, const T sigma)
+    void Collocator::setupSparseABPencilForSpectrum(TWIST::Sparse::RealCSCMatrix &AA, TWIST::Sparse::RealCSCMatrix &B, const T sigma)
     {
-        sparse::RealCSCMatrix A, BB;
+        TWIST::Sparse::RealCSCMatrix A, BB;
         size_t row_offset, r, k, j, i;
         T M[m_node * m_node];
         T D[m_node];
@@ -1381,9 +1362,9 @@ namespace TWIST
         }
     }
 
-    std::tuple<sparse::RealCSCMatrix, sparse::RealCSCMatrix, std::vector<T>, double *, ptrdiff_t> Collocator::setupForSubspace(const ptrdiff_t k, const T sigma)
+    std::tuple<TWIST::Sparse::RealCSCMatrix, TWIST::Sparse::RealCSCMatrix, std::vector<T>, double *, ptrdiff_t> Collocator::setupForSubspace(const ptrdiff_t k, const T sigma)
     {
-        sparse::RealCSCMatrix A, B;
+        TWIST::Sparse::RealCSCMatrix A, B;
         double *tmp;
         std::vector<T> v1;
         ptrdiff_t m;
@@ -1412,12 +1393,12 @@ namespace TWIST
         ptrdiff_t i, nsub;
         double mu;
         double *tmp;
-        DEV::Matrix A1, A2;
-        DEV::BoundaryConditions bc;
+        TWIST::ColMat::Matrix A1, A2;
+        TWIST::ColMat::BoundaryConditions bc;
 
         // need to construct M
         double M[m_node * m_node], D[m_node];
-        Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
+        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
         // construct A's
         bc.makePeriodic(m_node, 0);
         A1.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
@@ -1425,12 +1406,12 @@ namespace TWIST
         for (i = 0; i < A1.m_nblocks; i++) {
             mu = m_h[i] * sigma;
             // construct A + sB
-            Hopf::add_BBlock_to_partition(m_node, c_nstages, (A1.m_partitions + i)->A, (A1.m_partitions + i)->ldA(), +mu, M, c_A, c_b);
+            TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A1.m_partitions + i)->A, (A1.m_partitions + i)->ldA(), +mu, M, c_A, c_b);
             // construct A - sB
-            Hopf::add_BBlock_to_partition(m_node, c_nstages, (A2.m_partitions + i)->A, (A1.m_partitions + i)->ldA(), -mu, M, c_A, c_b);
+            TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A2.m_partitions + i)->A, (A1.m_partitions + i)->ldA(), -mu, M, c_A, c_b);
 
-            Hopf::add_BBlock_to_partition(m_node, c_nstages, (A1.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), +mu, M, c_A, c_b);
-            Hopf::add_BBlock_to_partition(m_node, c_nstages, (A2.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), -mu, M, c_A, c_b);
+            TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A1.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), +mu, M, c_A, c_b);
+            TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A2.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), -mu, M, c_A, c_b);
         }
         // make M(x) = (A + sB)solve(A - sB, x)
         tmp = (double *)malloc(A1.size() * sizeof(double));
@@ -1448,8 +1429,8 @@ namespace TWIST
         };
         nsub = std::max<ptrdiff_t>({ 2 * k + 1, (ptrdiff_t)std::ceil(2 * std::sqrt(A1.size())), 20l });
 
-        Krylov::better::KSResult result;
-        Krylov::better::krylov_schur(Mop, A1.size(), k, nsub, result, 1e-8);
+        TWIST::Krylov::KSResult result;
+        TWIST::Krylov::krylov_schur(Mop, A1.size(), k, nsub, result, 1e-8);
         ptrdiff_t nc = result.nconverged;
         fmt::println("nc = {}", nc);
         wr.resize(nc);
@@ -1519,8 +1500,7 @@ namespace TWIST
     {
         // I don't know any other ways of doing this...
         if (c_nstages != other.c_nstages) {
-            puts("cannot copy collocator with different number of stages");
-            exit(1);
+            throw std::runtime_error("cannot copy collocator with different number of stages");
         }
         m_func = other.m_func;
         m_fjac = other.m_fjac;
@@ -1531,6 +1511,7 @@ namespace TWIST
         m_nparam = other.m_nparam;
         m_diffusion = other.m_diffusion;
         m_spatial_period = other.m_spatial_period;
+        m_handle = other.m_handle;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -1573,7 +1554,11 @@ namespace TWIST
         tmid[2 * m_nnodes - 2] = m_t[m_nnodes - 1];
 
         denseOutput(tmid, nnodes_mid, ymid);
-        return Collocator(c_nstages, m_func, m_fjac, m_pjac, m_node, nnodes_mid, tmid, ymid, m_np, m_p, m_diffusion, m_spatial_period);
+        Collocator doubled(c_nstages, m_func, m_fjac, m_pjac, m_node, nnodes_mid, tmid, ymid, m_np, m_p, m_diffusion, m_spatial_period);
+        doubled.setLibHandle(m_handle);
+        free(tmid);
+        free(ymid);
+        return doubled;
     }
 
     double Collocator::getDirection() const
@@ -1630,8 +1615,8 @@ namespace TWIST
         std::valarray<double> v;
         Collocator backup(*this);
         bool converged;
-        DEV::Matrix A, B;
-        DEV::BoundaryConditions bc, zbc;
+        TWIST::ColMat::Matrix A, B;
+        TWIST::ColMat::BoundaryConditions bc, zbc;
         double M[m_node * m_node], D[m_node];
 
         ContinuationBounds bounds = {
@@ -1655,8 +1640,8 @@ namespace TWIST
         delta = 0;
         converged = false;
 
-        Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
-        BranchPoint::get_initial_eigenvector(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
+        TWIST::Bifurcation::get_initial_eigenvector(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
 
         for (niter = 0; niter < 100; niter++) {
             // init for newton
@@ -1665,8 +1650,8 @@ namespace TWIST
             solveTWave(2, bounds, 0.0, pow(0.5, 15), 100, false);
 
             // get first residual
-            Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
-            BranchPoint::refine_eigenpair(k0, v, this, A, B, &bc, &zbc, NULL, c_A, c_b, false);
+            TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
+            TWIST::Bifurcation::refine_eigenpair(k0, v, this, A, B, &bc, &zbc, NULL, c_A, c_b, false);
             R0 = k0;
 
             // print stuff out
@@ -1684,9 +1669,9 @@ namespace TWIST
             copyCollocatorDataIntoSelf(backup);
             solveTWave(2, bounds, 0.0, pow(0.5, 15), 10, false);
             // get first residual
-            Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
+            TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
             k1 = k0;
-            BranchPoint::refine_eigenpair(k1, v, this, A, B, &bc, &zbc, NULL, c_A, c_b, false);
+            TWIST::Bifurcation::refine_eigenpair(k1, v, this, A, B, &bc, &zbc, NULL, c_A, c_b, false);
             R1 = k0;
 
             // get newton step
@@ -1779,38 +1764,38 @@ namespace TWIST
         std::valarray<complex_t> v;
 
         Collocator backup(*this);
-        DEV::ComplexMatrix A, B;
-        DEV::ComplexBoundaryConditions bc, zbc;
+        TWIST::ColMat::ComplexMatrix A, B;
+        TWIST::ColMat::ComplexBoundaryConditions bc, zbc;
 
         // initialize everything (k, M, D, bc, v);
         results.clear();
         results.emplace_back(lambda0);
         k = lambda0;
-        Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
+        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
         bc.makePeriodic(m_node, 0);
         zbc.makeZero(m_node, 0);
         // get initial eigenvector
-        Hopf::get_initial_eigenvector(lambda0, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+        TWIST::Bifurcation::get_initial_eigenvector(lambda0, v, this, A, B, &bc, &zbc, M, c_A, c_b);
 
         for (i = 0; i < nsteps; i++) {
             // set gamma and refine
             gamma = (double)i * (2.0 * M_PI / (nsteps - 1));
             // fmt::println("gamma = {}", gamma);
             bc.makePhaseShift(gamma, m_node, 0, m_state_curr);
-            Hopf::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b, true);
+            TWIST::Bifurcation::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b, true);
             results.emplace_back(k);
         }
 
         k = lambda0;
         bc.makePeriodic(m_node, 0);
-        Hopf::get_initial_eigenvector(lambda0, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+        TWIST::Bifurcation::get_initial_eigenvector(lambda0, v, this, A, B, &bc, &zbc, M, c_A, c_b);
 
         for (i = 0; i < nsteps; i++) {
             // set gamma and refine
             gamma = (double)i * (-2.0 * M_PI / (nsteps - 1));
             // fmt::println("gamma = {}", gamma);
             bc.makePhaseShift(gamma, m_node, 0, m_state_curr);
-            Hopf::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b, true);
+            TWIST::Bifurcation::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b, true);
             results.emplace_back(k);
         }
     }
@@ -1829,21 +1814,21 @@ namespace TWIST
         ptrdiff_t N;
 
         Collocator backup(*this);
-        DEV::ComplexMatrix A, B;
-        DEV::ComplexBoundaryConditions bc, zbc;
+        TWIST::ColMat::ComplexMatrix A, B;
+        TWIST::ColMat::ComplexBoundaryConditions bc, zbc;
 
-        Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
+        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
 
         k = unstable_modes[index];
         // fmt::println("init k = {}", k.real());
-        Hopf::get_initial_eigenvector(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+        TWIST::Bifurcation::get_initial_eigenvector(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
 
         generateNullspace();
         if (getContinuationParameterValue() == bounds.parmax) {
             bounds.ds = -std::abs(bounds.ds);
         }
         else {
-            Hopf::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+            TWIST::Bifurcation::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
         }
 
         dp = bounds.parmax - bounds.parmin;
@@ -1864,8 +1849,8 @@ namespace TWIST
             bounds.ds = ds;
             copyCollocatorDataIntoSelf(backup);
             solveTWave(2, bounds, 0.0, pow(0.5, 15), 10, false);
-            Hopf::setup_M_and_D(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
-            Hopf::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
+            TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_p[0]);
+            TWIST::Bifurcation::refine_eigenpair(k, v, this, A, B, &bc, &zbc, M, c_A, c_b);
             R0 = k.real();
             // fmt::println("{:4d} : {: .12e} : {: .12e} : {: .12e}", niter++, R0, ds_lo, ds_hi);
             if (std::abs(R0) < 1e-10) {
@@ -2013,8 +1998,7 @@ namespace TWIST
             for (i = 0; i < N; i++) {
                 fmt::println("{:5d} : {: .8e}", i, rhs[i]);
             }
-            fmt::println("init norm not finite");
-            exit(1);
+            throw std::runtime_error("init norm not finite");
         }
 
         if (norm_rhs < tol) {
@@ -2064,7 +2048,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(rhs, delta);
                 }
-                else if (false || use_col_mat()) {
+                else if (use_col_mat()) {
                     m_collocation_matrix.solve(rhs, delta);
                 }
                 else {
@@ -2091,7 +2075,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
-                else if (false || use_col_mat()) {
+                else if (use_col_mat()) {
                     m_collocation_matrix.solve(Rk, dV);
                 }
                 else {
@@ -2143,7 +2127,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(rhs1, deltab);
                 }
-                else if (false || use_col_mat()) {
+                else if (use_col_mat()) {
                     m_collocation_matrix.solve(rhs1, deltab);
                 }
                 else {
@@ -2256,7 +2240,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
-                else if (false || use_col_mat()) {
+                else if (use_col_mat()) {
                     m_collocation_matrix.solve(Rk, dV);
                 }
                 else {
@@ -2617,15 +2601,18 @@ namespace TWIST
             work = (T *)realloc(work, lwork * sizeof(T));
             dgeev("N", eigenfunctions ? "V" : "N", N, B, N, alphar.data(), alphai.data(), NULL, N, *V, N, work, lwork, &info);
             if (info != 0) {
-                exit(1);
-                fmt::println("dgeev returned code {}", info);
                 for (i = 0; i < N; i++) {
                     for (size_t j = 0; j < N; j++) {
                         if (!std::isfinite(B[i * N + j])) {
-                            fmt::println("nonfinite entry in matrix at index ({:5d}, {:5d})", j, i);
+                            fmt::println(stderr, "nonfinite entry in matrix at index ({:5d}, {:5d})", j, i);
                         }
                     }
                 }
+                free(A);
+                free(B);
+                free(jpvt);
+                free(work);
+                throw std::runtime_error(fmt::format("dgeev returned code {}", info));
             }
 
             for (i = 0; i < (size_t)N; i++) {
@@ -2673,7 +2660,7 @@ namespace TWIST
 
     void Collocator::essentialSpectrum(const double gamma, std::vector<T> &alphar, std::vector<T> &alphai, std::vector<T> &beta, SpectrumStrategy)
     {
-        sparse::RealCSCMatrix sA, sB;
+        TWIST::Sparse::RealCSCMatrix sA, sB;
         std::complex<T> *A, *B, *work = nullptr;
         std::complex<T> dummy[1];
         int N, info, lwork;
@@ -2876,21 +2863,21 @@ namespace TWIST
         }
     }
 
-    sparse::RealCSCMatrix Collocator::getBaseJacobian()
+    TWIST::Sparse::RealCSCMatrix Collocator::getBaseJacobian()
     {
         m_nparam = 1;
         generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
         return m_jac_csc;
     }
 
-    sparse::RealCSCMatrix Collocator::getContinuationJacobian(const T *v)
+    TWIST::Sparse::RealCSCMatrix Collocator::getContinuationJacobian(const T *v)
     {
         m_nparam = 2;
         generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, v ? (T *)v : m_nullspacev);
         return m_jac_csc;
     }
 
-    sparse::COOMatrix &Collocator::getBaseJacobianCOO()
+    TWIST::Sparse::COOMatrix &Collocator::getBaseJacobianCOO()
     {
         m_nparam = 1;
         generateJacobian(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
@@ -2965,7 +2952,7 @@ namespace TWIST
         if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
-        else if (false || use_col_mat()) {
+        else if (use_col_mat()) {
             m_collocation_matrix.solve(r, m_nullspacev);
         }
         else {
@@ -2985,7 +2972,7 @@ namespace TWIST
         if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
-        else if (false || use_col_mat()) {
+        else if (use_col_mat()) {
             m_collocation_matrix.solve(r, m_nullspacev);
         }
         else {
@@ -3112,19 +3099,14 @@ namespace TWIST
         return 2 * m_spatial_period;
     }
 
-    void *Collocator::getLibHandle() const
+    const LibHandle &Collocator::getLibHandle() const
     {
         return m_handle;
     }
 
-    void Collocator::clearLibHandle()
+    void Collocator::setLibHandle(LibHandle handle)
     {
-        m_handle = nullptr;
-    }
-
-    void Collocator::setLibHandle(void *handle)
-    {
-        m_handle = handle;
+        m_handle = std::move(handle);
     }
 
     std::pair<double, double> Collocator::getJacobianDet()
@@ -3148,9 +3130,9 @@ namespace TWIST
         return m_nullspacev;
     }
 
-    void Collocator::setupSparsePencilB(sparse::COOMatrix &B)
+    void Collocator::setupSparsePencilB(TWIST::Sparse::COOMatrix &B)
     {
-        sparse::COOMatrix BB;
+        TWIST::Sparse::COOMatrix BB;
         size_t N, row_offset, r, k, j, i;
         T M[m_node * m_node];
         T D[m_node];

@@ -5,7 +5,7 @@
 #include "tools/helpers.h"
 #include <numeric>
 
-extern void solve_vanderT(const ptrdiff_t n, const double *alpha, const double *b, double *x);
+extern void solve_vander_t(const ptrdiff_t n, const double *alpha, const double *b, double *x);
 
 std::pair<double, double> get_coeffs(ptrdiff_t order)
 {
@@ -19,7 +19,7 @@ std::pair<double, double> get_coeffs(ptrdiff_t order)
     // get coeffs (1st derivative)
     memset(b, 0, n * sizeof(double));
     b[1] = 1;
-    solve_vanderT(n, alpha, b, coeffs);
+    solve_vander_t(n, alpha, b, coeffs);
     C1 = std::accumulate(alpha, alpha + n, 0.0, [&](double acc, double it) {
         ptrdiff_t i = it;
         ptrdiff_t j = i + order / 2;
@@ -29,7 +29,7 @@ std::pair<double, double> get_coeffs(ptrdiff_t order)
     // get coeffs (2nd derivative)
     b[1] = 0;
     b[2] = 2;
-    solve_vanderT(n, alpha, b, coeffs);
+    solve_vander_t(n, alpha, b, coeffs);
     C2 = std::accumulate(alpha, alpha + n, 0.0, [&](double acc, double it) {
         ptrdiff_t i = it;
         ptrdiff_t j = i + order / 2;

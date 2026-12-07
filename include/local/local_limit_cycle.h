@@ -7,6 +7,16 @@
 
 namespace TWIST::Local
 {
+    struct LimitCycleContinuer;
+
+    /// @brief RAII scope guard binding the active LimitCycleContinuer for C-style ODE trampolines.
+    struct ScopedActiveLC
+    {
+        const LimitCycleContinuer *m_prev = nullptr;
+        explicit ScopedActiveLC(const LimitCycleContinuer *cur);
+        ~ScopedActiveLC();
+    };
+
     struct LimitCycleContinuer
     {
         const LocalODESystem *m_sys = nullptr;
@@ -54,12 +64,12 @@ namespace TWIST::Local
         double *m_adapt_v = nullptr; // m_nnodes + 2
 
         // Collocation linear solvers
-        DEV::BoundaryConditionsBlocks<double> m_bc2;
-        DEV::BoundaryConditionsBlocks<double> m_bc1;
-        DEV::BoundaryConditionsBlocks<double> m_bc0;
-        DEV::Matrix m_mat2;
-        DEV::Matrix m_mat1;
-        DEV::Matrix m_mat0;
+        TWIST::ColMat::BoundaryConditionsBlocks<double> m_bc2;
+        TWIST::ColMat::BoundaryConditionsBlocks<double> m_bc1;
+        TWIST::ColMat::BoundaryConditionsBlocks<double> m_bc0;
+        TWIST::ColMat::Matrix m_mat2;
+        TWIST::ColMat::Matrix m_mat1;
+        TWIST::ColMat::Matrix m_mat0;
 
         // Cached state metrics on current converged solution
         double m_trivial_err = 0.0;

@@ -194,7 +194,7 @@ namespace
             }
         };
 
-        auto eval_exact_slice = [&](const TWIST::SpatialSlice &sl, double t, double *y_out, double *dydt_out) {
+        auto eval_exact_slice = [&](const TWIST::Modulating::SpatialSlice &sl, double t, double *y_out, double *dydt_out) {
             const size_t npts = sl.nPoints();
             for (size_t q = 0; q < npts; q++) {
                 double xi = 1.0;
@@ -208,15 +208,15 @@ namespace
         };
 
         for (size_t st : { (size_t)2, (size_t)3, (size_t)4 }) {
-            const TWIST::RadauDGMethod &rm = TWIST::getRadauDG(st);
+            const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
             std::vector<size_t> nsteps_list = (st == 4) ? std::vector<size_t>{ 4, 8, 16 } : std::vector<size_t>{ 6, 12, 24 };
             std::vector<double> errors;
 
             for (size_t nsteps : nsteps_list) {
                 const double dt = tf / (double)nsteps;
 
-                TWIST::SpatialSlice sl_prev, sl_cur;
-                auto make_mesh = [&](size_t step_idx, TWIST::SpatialSlice &sl) {
+                TWIST::Modulating::SpatialSlice sl_prev, sl_cur;
+                auto make_mesh = [&](size_t step_idx, TWIST::Modulating::SpatialSlice &sl) {
                     const size_t nn = 9 + (step_idx % 3);
                     std::vector<double> t_sp(nn);
                     for (size_t i = 0; i < nn; i++) {
@@ -236,7 +236,7 @@ namespace
                 double max_alg_err = 0.0;
                 for (size_t n = 0; n < nsteps; n++) {
                     make_mesh(n + 1, sl_cur);
-                    TWIST::SparseDenseOutputOp P;
+                    TWIST::Modulating::SparseDenseOutputOp P;
                     P.build(sl_prev, sl_cur);
 
                     const size_t ns = sl_cur.n_space;
@@ -262,8 +262,8 @@ namespace
                         memcpy(&y_st[l * ns], y0.data(), ns * sizeof(double));
                     }
 
-                    TWIST::SubintervalCondenser condenser;
-                    condenser.setMode(TWIST::LocalStageSolverMode::Hybrid);
+                    TWIST::Modulating::SubintervalCondenser condenser;
+                    condenser.setMode(TWIST::Modulating::LocalStageSolverMode::Hybrid);
 
                     for (int it = 0; it < 12; it++) {
                         for (size_t j = 0; j < st; j++) {
@@ -524,7 +524,7 @@ namespace
             for (size_t i = 0; i < nn_over; i++) {
                 t_over[i] = (double)i / (double)(nn_over - 1);
             }
-            TWIST::SpatialSlice tmp_sl;
+            TWIST::Modulating::SpatialSlice tmp_sl;
             tmp_sl.init(ncol, 3, nn_over, t_over.data(), fhn_func, fhn_fjac, fhn_pjac, diff, L);
             const size_t npts = tmp_sl.nPoints();
             double *u_ode = add_velocities(2, x_ode.data(), y_ode.data(), 600, 2, diff);
@@ -589,7 +589,7 @@ namespace
         CHECK(r.converged_steady);
 
         // Compute exact GL integrals on [0, 0.5] and [0.5, 1.0] for variable 0
-        const TWIST::SpatialSlice &sl = init.slice();
+        const TWIST::Modulating::SpatialSlice &sl = init.slice();
         const double *Y = init.stateEnd();
         const size_t s = sl.nstages;
         const size_t m = sl.node;

@@ -9,7 +9,7 @@
 #include <omp.h>
 #include <vector>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     // =========================================================================
     // CyclicWindowTree
@@ -515,8 +515,8 @@ namespace TWIST
         if (m_c_mats_cap < nt) {
             delete[] m_c_mats;
             delete[] m_c_cmats;
-            m_c_mats = new DEV::Matrix[nt];
-            m_c_cmats = new DEV::ComplexMatrix[nt];
+            m_c_mats = new TWIST::ColMat::Matrix[nt];
+            m_c_cmats = new TWIST::ColMat::ComplexMatrix[nt];
             m_c_mats_cap = nt;
         }
         if (m_win_cap < M) {
@@ -668,7 +668,7 @@ namespace TWIST
         }
 
         // Update smoother on window boundaries
-        const char *env_sm = std::getenv("TWIST_HOPF_COARSE_SMOOTHER");
+        const char *env_sm = getenv("TWIST_HOPF_COARSE_SMOOTHER");
         const bool use_smoother = !(env_sm && env_sm[0] == '0' && env_sm[1] == '\0');
         if (use_smoother) {
             m_smoother.update(M, m_win_fine_ptrs, nullptr, m_win_y_end, m_win_dtau, T, p, 1.0, smoother_bdf2);
@@ -677,7 +677,7 @@ namespace TWIST
         // Assemble coarse Radau-2 (3rd-order L-stable) or BE-1 transfer C_n^(c) per slice in parallel
         OpenBLASThreadContext __ob_ctx(1);
         const size_t node2 = node * node;
-        const RadauDGMethod &radau2 = getRadauDG(2);
+        const RadauDGMethod &radau2 = get_radau_dg(2);
 #pragma omp parallel for schedule(dynamic, 1)
         for (size_t n = 0; n < nt; n++) {
             const size_t tid = (size_t)omp_get_thread_num();
@@ -916,7 +916,7 @@ namespace TWIST
 
         // 2. Coarse time-varying cyclic binary-tree solve + fine Schur high-freq smoother (or identity if disabled)
         m_tree.apply(r_c, z_c);
-        const char *env_sm = std::getenv("TWIST_HOPF_COARSE_SMOOTHER");
+        const char *env_sm = getenv("TWIST_HOPF_COARSE_SMOOTHER");
         const bool use_smoother = !(env_sm && env_sm[0] == '0' && env_sm[1] == '\0');
         if (use_smoother) {
             m_smoother.apply(r_f, z_f);
@@ -1161,4 +1161,4 @@ namespace TWIST
     {
         m_tree.apply(r, z);
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

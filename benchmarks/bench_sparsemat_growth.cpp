@@ -16,7 +16,7 @@ struct StringLiteral
     char value[N];
 };
 
-void make_V(double *&V, const sparse::RealCSCMatrix &A, const ptrdiff_t nparam)
+void make_V(double *&V, const TWIST::Sparse::RealCSCMatrix &A, const ptrdiff_t nparam)
 {
     int64_t i, j, k, l, start, stop;
     // allocate V
@@ -77,7 +77,7 @@ static void BM_umfpack(benchmark::State &state)
             throw std::runtime_error(fmt::format("{} solver failed using {} grid points", __PRETTY_FUNCTION__, N_nodes));
         }
     }
-    sparse::CollocationMatrix mat;
+    TWIST::Sparse::CollocationMatrix mat;
 
     for (auto _ : state) {
         auto A = collocator.getBaseJacobian();
@@ -97,7 +97,7 @@ static void BM_mixed(benchmark::State &state)
             throw std::runtime_error(fmt::format("{} solver failed using {} grid points", __PRETTY_FUNCTION__, N_nodes));
         }
     }
-    sparse::CollocationMatrix mat;
+    TWIST::Sparse::CollocationMatrix mat;
     auto A = collocator.getBaseJacobian();
     mat.update(&A, collocator.getNNodes(), collocator.getNStages(), collocator.getNode(), 1);
 
@@ -120,7 +120,7 @@ static void BM_tree(benchmark::State &state)
             throw std::runtime_error(fmt::format("{} solver failed using {} grid points", __PRETTY_FUNCTION__, N_nodes));
         }
     }
-    DEV::Matrix mat;
+    TWIST::ColMat::Matrix mat;
     auto A = collocator.getBaseJacobian();
     const ptrdiff_t ngrid = collocator.getNNodes();
     const ptrdiff_t node = collocator.getNode();
@@ -132,10 +132,10 @@ static void BM_tree(benchmark::State &state)
     const double *p = collocator.p();
     const int pmask[2] = { 0, (int)collocator.getContinuationParameterIndex() };
     double *V = nullptr;
-    void *handle = collocator.getLibHandle();
-    func_t fjac = (func_t)dlsym(handle, "fjac");
-    pjac_t pjac = (pjac_t)dlsym(handle, "pjac");
-    DEV::BoundaryConditions bc;
+    const TWIST::LibHandle &handle = collocator.getLibHandle();
+    func_t fjac = TWIST::load_symbol<func_t>(handle, "fjac");
+    pjac_t pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
+    TWIST::ColMat::BoundaryConditions bc;
     bc.makePeriodic(node, nparam);
     make_V(V, A, nparam);
 

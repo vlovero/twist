@@ -1,5 +1,10 @@
 #pragma once
 
+#include "fmt/format.h"
+#include <memory>
+#include <stdexcept>
+#include <string>
+
 #ifdef _WIN32
 inline constexpr const char *TWIST_LIB_EXT = ".dll";
 #else
@@ -72,3 +77,45 @@ DLFCN_EXPORT char *dlerror(void);
 /* Translate address to symbolic information (no POSIX standard) */
 DLFCN_EXPORT int dladdr(const void *addr, Dl_info *info);
 #endif
+
+namespace TWIST
+{
+    using LibHandle = std::shared_ptr<void>;
+
+    /// @brief Open a compiled model shared library with reference-counted RAII ownership.
+    /// @param path Filesystem path to the compiled shared library (.so or .dll).
+    /// @return Non-null shared handle that calls dlclose() when the last owner is destroyed.
+    /// @throws std::runtime_error if the library cannot be opened.
+    inline LibHandle open_shared_library(const std::string &path)
+    {
+        void *raw = dlopen(path.c_str(), RTLD_LAZY);
+        if (raw == nullptr) {
+            const char *err = dlerror();
+            throw std::runtime_error(fmt::format("Failed to open shared library '{}': {}", path, err ? err : "unknown error"));
+        }
+        return LibHandle(raw, [](void *handle) {
+            if (handle != nullptr) {
+                dlclose(handle);
+            }
+        });
+    }
+
+    /// @brief Resolve a C symbol from a loaded shared library handle.
+    /// @tparam FuncT Target function pointer type.
+    /// @param handle Loaded shared library handle.
+    /// @param symbol_name Null-terminated C symbol name.
+    /// @param required When true, throws std::runtime_error if the symbol is missing.
+    /// @return Resolved function pointer (or nullptr when required is false and missing).
+    template <typename FuncT>
+    inline FuncT load_symbol(const LibHandle &handle, const char *symbol_name, const bool required = true)
+    {
+        if (!handle) {
+            throw std::runtime_error(fmt::format("Cannot resolve symbol '{}' from null library handle", symbol_name));
+        }
+        void *sym = dlsym(handle.get(), symbol_name);
+        if (required && (sym == nullptr)) {
+            throw std::runtime_error(fmt::format("Required symbol '{}' not found in model library", symbol_name));
+        }
+        return (FuncT)sym;
+    }
+} // namespace TWIST

@@ -2,7 +2,7 @@
 #include <array>
 #include <stdexcept>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     namespace
     {
@@ -136,7 +136,7 @@ namespace TWIST
         constexpr RadauDGMethod METHOD_DG3 = { 4, DG3_c, DG3_b, DG3_A, DG3_A_inv, DG3_A_inv_ones, DG3_T, DG3_T_inv, 0, 2, nullptr, DG3_complex_re, DG3_complex_im, DG3_D_tau, DG3_err_weights, 1.0 / 5040.0, DG3_P_in.data(), DG3_gamma_ones.data(), DG3_L_irk.data(), DG3_L_irk_diff.data() };
     } // namespace
 
-    const RadauDGMethod &getRadauDG(size_t st)
+    const RadauDGMethod &get_radau_dg(size_t st)
     {
         switch (st) {
         case 2:
@@ -150,9 +150,9 @@ namespace TWIST
         }
     }
 
-    void radauDenseWeights(size_t st, double theta, double *weights_out)
+    void radau_dense_weights(size_t st, double theta, double *weights_out)
     {
-        const RadauDGMethod &m = getRadauDG(st);
+        const RadauDGMethod &m = get_radau_dg(st);
         const size_t n = st + 1;
         double nodes[5];
         nodes[0] = 0.0;
@@ -169,4 +169,4 @@ namespace TWIST
             weights_out[j] = prod;
         }
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

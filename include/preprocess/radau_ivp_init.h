@@ -80,7 +80,7 @@ namespace TWIST
         // for interactive visualization (`-d`). Caller frees `*x_out` and `*y_phys_out`.
         void exportPhysicalProfile(size_t npts_out, double **x_out, double **y_phys_out) const;
 
-        const SpatialSlice &slice() const
+        const Modulating::SpatialSlice &slice() const
         {
             return m_slice;
         }
@@ -122,10 +122,10 @@ namespace TWIST
         double m_c_floor = 1e-6;
         double *m_p = nullptr;
 
-        SpatialSlice m_slice;
-        SpatialSlice m_slice_next;
-        SparseDenseOutputOp m_transfer;
-        SubintervalCondenser m_condenser;
+        Modulating::SpatialSlice m_slice;
+        Modulating::SpatialSlice m_slice_next;
+        Modulating::SparseDenseOutputOp m_transfer;
+        Modulating::SubintervalCondenser m_condenser;
 
         size_t m_n_space = 0;
         size_t m_space_cap = 0;

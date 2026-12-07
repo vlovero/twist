@@ -715,7 +715,7 @@ namespace TWIST::Local
             if (pos == std::string::npos) {
                 return 0;
             }
-            return std::atoi(s.c_str() + pos + 1);
+            return atoi(s.c_str() + pos + 1);
         };
         std::sort(names.begin(), names.end(), [&](const std::string &a, const std::string &b) { return parse_idx(a) < parse_idx(b); });
     }

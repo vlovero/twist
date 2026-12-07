@@ -78,7 +78,7 @@ namespace
             }
         };
 
-        Krylov::PeriodicKSResult res;
+        TWIST::Krylov::PeriodicKSResult res;
         // Direct check of periodic_real_schur on mats[0..p-1]
         {
             std::vector<double> H_copy(p * dim * dim), Z_copy(p * dim * dim), wr_d(dim), wi_d(dim);
@@ -88,12 +88,12 @@ namespace
                 Zp[n] = Z_copy.data() + n * dim * dim;
                 std::copy(mats[n].begin(), mats[n].end(), Hp[n]);
             }
-            Krylov::periodic_real_schur(p, dim, Hp.data(), Zp.data(), wr_d.data(), wi_d.data());
+            TWIST::Krylov::periodic_real_schur(p, dim, Hp.data(), Zp.data(), wr_d.data(), wi_d.data());
             for (size_t i = 0; i < 6; i++) {
                 fmt::println("  direct_prs[{}] = ({:.6e}, {:.6e})", i, wr_d[i], wi_d[i]);
             }
         }
-        Krylov::periodic_krylov_schur(apply_op, p, dims.data(), nullptr, neig, nsub, res, 1e-12, true, 42, 60);
+        TWIST::Krylov::periodic_krylov_schur(apply_op, p, dims.data(), nullptr, neig, nsub, res, 1e-12, true, 42, 60);
 
         for (size_t i = 0; i < res.nconverged; i++) {
             fmt::println("  synth eig[{}] = ({:.6e}, {:.6e}) |mu|={:.6e}", i, res.wr[i], res.wi[i], std::hypot(res.wr[i], res.wi[i]));
@@ -178,9 +178,9 @@ namespace
         const double p[4] = { c, growth, decay_w, 1.0 };
         const diffusion_t diff = { { 0, KS_D } };
 
-        std::vector<TWIST::SpatialSlice> slices(nt);
-        std::vector<TWIST::SparseDenseOutputOp> transfers(nt);
-        std::vector<TWIST::SubintervalCondenser> condensers(nt);
+        std::vector<TWIST::Modulating::SpatialSlice> slices(nt);
+        std::vector<TWIST::Modulating::SparseDenseOutputOp> transfers(nt);
+        std::vector<TWIST::Modulating::SubintervalCondenser> condensers(nt);
         std::vector<double> dtau(nt, 1.0 / (double)nt);
 
         for (size_t n = 0; n < nt; n++) {
@@ -226,8 +226,8 @@ namespace
 
         auto apply_op = [&](size_t n, const double *v_in, double *v_out) { condensers[n].applyCondensedC(v_in, transfers[n], v_out, true); };
 
-        Krylov::PeriodicKSResult res;
-        Krylov::periodic_krylov_schur(apply_op, nt, dims.data(), weights.data(), 6, 16, res, 1e-11, true, 7, 80);
+        TWIST::Krylov::PeriodicKSResult res;
+        TWIST::Krylov::periodic_krylov_schur(apply_op, nt, dims.data(), weights.data(), 6, 16, res, 1e-11, true, 7, 80);
 
         for (size_t i = 0; i < res.nconverged; i++) {
             fmt::println("  dae eig[{}] = ({:.6e}, {:.6e}) |mu|={:.6e}", i, res.wr[i], res.wi[i], std::hypot(res.wr[i], res.wi[i]));

@@ -14,16 +14,15 @@ int SimulateArgs::run()
     index = ((index % nsolutions) + nsolutions) % nsolutions;
     TWIST::Collocator collocator(data, index);
     const ptrdiff_t node = collocator.getNode();
-    void *lib = collocator.getLibHandle();
+    const TWIST::LibHandle &lib = collocator.getLibHandle();
 
     if (simulate_nloops < 0.0) {
-        puts("--nloops keyword must be non-negative");
-        return 1;
+        throw std::runtime_error("--nloops keyword must be non-negative");
     }
 
     ptrdiff_t i, j, k;
-    func_t func_ode = (func_t)dlsym(lib, "func_ode");
-    func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+    func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
+    func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
     const double wave_speed = collocator.waveSpeed();
     const double L = collocator.spatialPeriod();
     const double *p = collocator.p();
@@ -57,16 +56,16 @@ int SimulateArgs::run()
     std::tuple<double *, double *, long, double> sim_result;
     switch (simulation_method) {
     case SimulationMethods::DIRK5:
-        sim_result = rxdiff_simulate<Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
         break;
     case SimulationMethods::DIRK865:
-        sim_result = rxdiff_simulate<Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
         break;
     case SimulationMethods::DIRK965:
-        sim_result = rxdiff_simulate<Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
         break;
     case SimulationMethods::DIRK1175:
-        sim_result = rxdiff_simulate<Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+        sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, simulate_atol, simulate_rtol, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
         break;
     case SimulationMethods::IIF2:
         sim_result = rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], -1, simulate_atol, simulate_rtol, false, nt, t.data(), nx, x.data(), yeval, simulate_animate);
@@ -132,7 +131,7 @@ int SimulateArgs::run()
         args.emplace_back(profile_ylabel.value());
     }
 
-    run_python_script(python::simviz::get_script(), args);
+    run_python_script(TWIST::Python::simviz::get_script(), args);
 
     free(std::get<0>(sim_result));
     free(std::get<1>(sim_result));

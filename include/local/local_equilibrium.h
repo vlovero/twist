@@ -6,6 +6,13 @@
 
 namespace TWIST::Local
 {
+    /// @brief Candidate bifurcation point detected along an equilibrium continuation step.
+    struct BifCandidate
+    {
+        double s_dist;
+        EquilibriumPoint pt;
+    };
+
     struct EquilibriumContinuer
     {
         const LocalODESystem *m_sys = nullptr;

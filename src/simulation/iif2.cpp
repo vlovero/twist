@@ -1,4 +1,5 @@
 #include "preprocess/drxd.h"
+#include "preprocess/iif2_work.h"
 #include "shared.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -13,120 +14,58 @@
 
 #define PARALLEL_NEWTON 1
 
-// these are copied from FFTW header
-#define FFTW_MEASURE (0U)
-#define FFTW_DESTROY_INPUT (1U << 0)
-#define FFTW_UNALIGNED (1U << 1)
-#define FFTW_CONSERVE_MEMORY (1U << 2)
-#define FFTW_EXHAUSTIVE (1U << 3)     /* NO_EXHAUSTIVE is default */
-#define FFTW_PRESERVE_INPUT (1U << 4) /* cancels FFTW_DESTROY_INPUT */
-#define FFTW_PATIENT (1U << 5)        /* IMPATIENT is default */
-#define FFTW_ESTIMATE (1U << 6)
-#define FFTW_WISDOM_ONLY (1U << 21)
-
 #define LOCAL_NEWTON_MAX_ITER 30
-
-using complex_t = std::complex<double>;
-using fftw_complex = complex_t;
 
 BS::light_thread_pool pool(2);
 #if PARALLEL_NEWTON
 BS::light_thread_pool newton_pool(2);
 #endif
 
-// I want to use the overloaded operators and exp function
-// from std::complex. fftw_complex is just a double[2] so
-// the memory layout is identical to std::complex and
-// C's _Complex. To use std::complex I can't include
-// fftw header so extern everything I'll be using.
-
-extern "C" {
-    struct __plan;
-    typedef struct __plan *fftw_plan;
-
-    void fftw_destroy_plan(fftw_plan p);
-    fftw_plan fftw_plan_many_dft_r2c(int rank, const int *n, int howmany, double *in, const int *inembed, int istride, int idist, fftw_complex *out, const int *onembed, int ostride, int odist, unsigned int flags);
-    void fftw_execute_dft_r2c(const fftw_plan p, double *in, fftw_complex *out);
-    fftw_plan fftw_plan_many_dft_c2r(int rank, const int *n, int howmany, fftw_complex *in, const int *inembed, int istride, int idist, double *out, const int *onembed, int ostride, int odist, unsigned int flags);
-    void fftw_execute_dft_c2r(const fftw_plan p, fftw_complex *in, double *out);
-    void *fftw_malloc(size_t n);
-    void fftw_free(void *p);
+RFFTContext::RFFTContext(const int n_grid, const int n_freq, const diffusion_t &diffusion)
+{
+    m_plan = fftw_plan_many_dft_r2c(1, &n_grid, diffusion.size(), NULL, NULL, 1, n_grid, NULL, NULL, 1, n_freq, FFTW_ESTIMATE);
 }
 
-// Context and work structs to simplify the time stepping
-// and integrtion loop. It's not the most efficient to use
-// different memory blocks, but it made the code so much
-// nicer and easier to write
-
-struct RFFTContext
+void RFFTContext::run(double *input, fftw_complex *output) const
 {
-    fftw_plan plan;
+    fftw_execute_dft_r2c(m_plan, input, output);
+}
 
-    RFFTContext() = delete;
-
-    RFFTContext(const int N, const int NF, const diffusion_t &diffusion)
-    {
-        plan = fftw_plan_many_dft_r2c(1, &N, diffusion.size(), NULL, NULL, 1, N, NULL, NULL, 1, NF, FFTW_ESTIMATE);
-    }
-
-    void run(double *input, fftw_complex *output) const
-    {
-        fftw_execute_dft_r2c(plan, input, output);
-    }
-
-    ~RFFTContext()
-    {
-        fftw_destroy_plan(plan);
-    }
-};
-
-struct IRFFTContext
+RFFTContext::~RFFTContext()
 {
-    fftw_plan plan;
+    fftw_destroy_plan(m_plan);
+}
 
-    IRFFTContext() = delete;
-
-    IRFFTContext(const int N, const int NF, const diffusion_t &diffusion)
-    {
-        plan = fftw_plan_many_dft_c2r(1, &N, diffusion.size(), NULL, NULL, 1, NF, NULL, NULL, 1, N, FFTW_ESTIMATE);
-    }
-
-    void run(fftw_complex *input, double *output) const
-    {
-        fftw_execute_dft_c2r(plan, input, output);
-    }
-
-    ~IRFFTContext()
-    {
-        fftw_destroy_plan(plan);
-    }
-};
-
-struct IIF2Work
+IRFFTContext::IRFFTContext(const int n_grid, const int n_freq, const diffusion_t &diffusion)
 {
-    double *b;
-    double *bdiff;
-    fftw_complex *tmp;
-    bool *converged;
+    m_plan = fftw_plan_many_dft_c2r(1, &n_grid, diffusion.size(), NULL, NULL, 1, n_freq, NULL, NULL, 1, n_grid, FFTW_ESTIMATE);
+}
 
-    IIF2Work() = delete;
+void IRFFTContext::run(fftw_complex *input, double *output) const
+{
+    fftw_execute_dft_c2r(m_plan, input, output);
+}
 
-    IIF2Work(const int Nx, const int Ny, const int Ndiff)
-    {
-        b = (double *)fftw_malloc(Nx * Ny * sizeof(double));
-        bdiff = (double *)fftw_malloc(Nx * Ndiff * sizeof(double));
-        tmp = (fftw_complex *)fftw_malloc((Nx / 2 + 1) * Ndiff * sizeof(fftw_complex));
-        converged = (bool *)malloc(Nx);
-    }
+IRFFTContext::~IRFFTContext()
+{
+    fftw_destroy_plan(m_plan);
+}
 
-    ~IIF2Work()
-    {
-        fftw_free(b);
-        fftw_free(bdiff);
-        fftw_free(tmp);
-        free(converged);
-    }
-};
+IIF2Work::IIF2Work(const int n_x, const int n_y, const int n_diff)
+{
+    m_b = (double *)fftw_malloc(n_x * n_y * sizeof(double));
+    m_bdiff = (double *)fftw_malloc(n_x * n_diff * sizeof(double));
+    m_tmp = (fftw_complex *)fftw_malloc((n_x / 2 + 1) * n_diff * sizeof(fftw_complex));
+    m_converged = (bool *)malloc(n_x);
+}
+
+IIF2Work::~IIF2Work()
+{
+    fftw_free(m_b);
+    fftw_free(m_bdiff);
+    fftw_free(m_tmp);
+    free(m_converged);
+}
 
 void local_newton(const ptrdiff_t i, const double hdt, const double *p, func_t func, func_t fjac, RP(bool) converged, const ptrdiff_t Nx, const ptrdiff_t Ny, const double *b, RP(double) zn1, RP(double) fn1)
 {
@@ -193,10 +132,10 @@ void step_iif2_fftw(bool *step_converged, RP(double) zn1, RP(double) fn1, func_t
     bool *converged = nullptr;
     fftw_complex *tmp = nullptr;
 
-    b = work->b;
-    bdiff = work->bdiff;
-    tmp = work->tmp;
-    converged = work->converged;
+    b = work->m_b;
+    bdiff = work->m_bdiff;
+    tmp = work->m_tmp;
+    converged = work->m_converged;
 
     for (i = 0; i < Nz; i++) {
         b[i] = zn[i] + hdt * fn[i];
@@ -384,14 +323,14 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate_iif2(func_t fu
         animation_file = fopen(".cache/animation.dat", "wb");
         fflush(animation_file);
 
-        animation_thread = new std::thread([&] { animation_thread_code = run_python_script(python::animate::get_script(), {}); });
+        animation_thread = new std::thread([&] { animation_thread_code = run_python_script(TWIST::Python::animate::get_script(), {}); });
         // give python time to boot and create window
         std::this_thread::sleep_for(std::chrono::duration<double>(2.0));
 
         fseek(animation_file, 0, SEEK_SET);
-        double dNx = Nx;
+        double d_nx = Nx;
         double dnode = 1;
-        fwrite(&dNx, 1, sizeof(double), animation_file);
+        fwrite(&d_nx, 1, sizeof(double), animation_file);
         fwrite(&dnode, 1, sizeof(double), animation_file);
         fwrite(x, 1, Nx * sizeof(double), animation_file);
         fwrite(yn, 1, Nx * sizeof(double), animation_file);
@@ -499,9 +438,9 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate_iif2(func_t fu
 
         if (animate && (animation_thread_code == INT_MAX)) {
             fseek(animation_file, 0, SEEK_SET);
-            double dNx = Nx;
+            double d_nx = Nx;
             double dnode = 1;
-            fwrite(&dNx, 1, sizeof(double), animation_file);
+            fwrite(&d_nx, 1, sizeof(double), animation_file);
             fwrite(&dnode, 1, sizeof(double), animation_file);
             fwrite(x, 1, Nx * sizeof(double), animation_file);
             fwrite(yn, 1, Nx * sizeof(double), animation_file);

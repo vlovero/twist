@@ -6,7 +6,7 @@
 #include <cstring>
 #include <omp.h>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     RealSchurSpaceTimePrecond::~RealSchurSpaceTimePrecond()
     {
@@ -158,12 +158,12 @@ namespace TWIST
         }
         if (m_real_cap < nt) {
             delete[] m_real_mats;
-            m_real_mats = new DEV::Matrix[nt];
+            m_real_mats = new TWIST::ColMat::Matrix[nt];
             m_real_cap = nt;
         }
         if (m_complex_cap < nt) {
             delete[] m_complex_mats;
-            m_complex_mats = new DEV::ComplexMatrix[nt];
+            m_complex_mats = new TWIST::ColMat::ComplexMatrix[nt];
             m_complex_cap = nt;
         }
 
@@ -449,13 +449,13 @@ namespace TWIST
             }
 
             if (!blk.is_complex) {
-                DEV::Matrix &mat = m_real_mats[blk.mat_idx];
+                TWIST::ColMat::Matrix &mat = m_real_mats[blk.mat_idx];
                 mat.copyPartitionsFrom(m_ref_jac, &m_real_bc, false);
                 mat.addMassBlockSparse(m_ref_slice.m_nnz, m_ref_slice.m_rows, m_ref_slice.m_cols, m_ref_slice.m_vals, m_ref_slice.c_A, m_ref_slice.c_b, m_ref_slice.h, -a_eff / m_T, false);
                 mat.factor();
             }
             else {
-                DEV::ComplexMatrix &mat = m_complex_mats[blk.mat_idx];
+                TWIST::ColMat::ComplexMatrix &mat = m_complex_mats[blk.mat_idx];
                 mat.copyPartitionsFrom(m_ref_jac, &m_complex_bc, false);
                 // Solve (A_ref - (a - i * sgn * beta)/T * B_ref) (z_k + i z_{k+1}) = -(1/T) (r_k + i r_{k+1})
                 const complex_t scale(-a_eff / m_T, +(blk.sgn * blk.beta) / m_T);
@@ -607,4 +607,4 @@ namespace TWIST
             }
         }
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

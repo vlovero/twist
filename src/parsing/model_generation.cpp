@@ -46,7 +46,7 @@ aux_list_t create_aux_funcs(const simdjson::dom::element &doc)
 
 void process_aux_funcs(std::vector<std::string> &rhs, const simdjson::dom::element &doc)
 {
-    FunctionExpander expander;
+    TWIST::Experimental::FunctionExpander expander;
     std::ostringstream stream;
     SymEngine::Expression tmp_expr;
 
@@ -55,7 +55,7 @@ void process_aux_funcs(std::vector<std::string> &rhs, const simdjson::dom::eleme
     // register all auxillary functions
     for (const auto &[aux_name, aux_detail] : aux) {
         const auto &[aux_func_args, aux_func_defn] = aux_detail;
-        expander.register_function(aux_name, aux_func_args, aux_func_defn);
+        expander.registerFunction(aux_name, aux_func_args, aux_func_defn);
     }
 
     for (auto &rhs_defn : rhs) {
@@ -79,7 +79,7 @@ void process_aux_funcs(std::vector<std::string> &rhs, const simdjson::dom::eleme
         stream.clear();
         stream << sym_rhs_defn;
         rhs_defn = stream.str();
-        rhs_defn = expander.expand_string(rhs_defn);
+        rhs_defn = expander.expandString(rhs_defn);
     }
 }
 
@@ -420,16 +420,13 @@ std::string generate_transform_code(const tsl::ordered_map<std::string, std::pai
 void check_invalid_names(const std::vector<std::string> &names)
 {
     if (std::find(names.begin(), names.end(), "c") != names.end()) {
-        fmt::println(COLOR_RED "Error: 'c' is a reserved name for the wave speed. Use a different name for this parameter");
-        exit(1);
+        throw std::runtime_error("'c' is a reserved name for the wave speed. Use a different name for this parameter");
     }
     else if (std::find(names.begin(), names.end(), "sps") != names.end()) {
-        fmt::println(COLOR_RED "Error: 'sps' is a reserved name for the spatial period scale alias. Use a different name for this parameter");
-        exit(1);
+        throw std::runtime_error("'sps' is a reserved name for the spatial period scale alias. Use a different name for this parameter");
     }
     else if (std::find(names.begin(), names.end(), "spatial_period_scale") != names.end()) {
-        fmt::println(COLOR_RED "Error: 'spatial_period_scale' is a reserved name for the spatial period scale. Use a different name for this parameter");
-        exit(1);
+        throw std::runtime_error("'spatial_period_scale' is a reserved name for the spatial period scale. Use a different name for this parameter");
     }
 }
 
@@ -671,6 +668,6 @@ void compile_model(const char *path, const char *compiler, const bool source_onl
     fmt::println("running: {}", cmd);
     sys_code = system(cmd.c_str());
     if (sys_code != 0) {
-        exit(sys_code);
+        throw std::runtime_error(fmt::format("Model compilation failed with exit code {}", sys_code));
     }
 }

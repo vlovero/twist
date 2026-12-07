@@ -83,12 +83,12 @@ namespace
 
         const size_t node = col.getNode();
         double M[node * node], D[node];
-        Hopf::setup_M_and_D(node, M, D, col.indicesToDelete(), col.getDiffusion(), col.spatialPeriod(), col.waveSpeed());
-        DEV::ComplexMatrix A, B;
-        DEV::ComplexBoundaryConditions bc, zbc;
+        TWIST::Bifurcation::setup_m_and_d(node, M, D, col.indicesToDelete(), col.getDiffusion(), col.spatialPeriod(), col.waveSpeed());
+        TWIST::ColMat::ComplexMatrix A, B;
+        TWIST::ColMat::ComplexBoundaryConditions bc, zbc;
         std::valarray<std::complex<double>> v;
-        Hopf::get_initial_eigenvector(best_k, v, &col, A, B, &bc, &zbc, M, col.colA(), col.colB());
-        Hopf::refine_eigenpair(best_k, v, &col, A, B, &bc, &zbc, M, col.colA(), col.colB());
+        TWIST::Bifurcation::get_initial_eigenvector(best_k, v, &col, A, B, &bc, &zbc, M, col.colA(), col.colB());
+        TWIST::Bifurcation::refine_eigenpair(best_k, v, &col, A, B, &bc, &zbc, M, col.colA(), col.colB());
 
         out_omega = std::abs(best_k.imag());
         out_psi.resize(v.size());
@@ -115,12 +115,10 @@ int HopfArgs::run()
         throw std::runtime_error(fmt::format("file {} does not exist", model));
     }
     if (from_data.empty() && resume.empty()) {
-        fmt::println(COLOR_RED "Error: must specify either --from-data <steady.h5> [idx] or --resume <hopf.h5> [idx]" COLOR_RESET);
-        return 1;
+        throw std::runtime_error("must specify either --from-data <steady.h5> [idx] or --resume <hopf.h5> [idx]");
     }
     if (!from_data.empty() && !resume.empty()) {
-        fmt::println(COLOR_RED "Error: --from-data and --resume are mutually exclusive" COLOR_RESET);
-        return 1;
+        throw std::runtime_error("--from-data and --resume are mutually exclusive");
     }
 
     simdjson::dom::parser parser;
@@ -129,18 +127,17 @@ int HopfArgs::run()
     const std::string name = std::string(get_json_string(doc, "name"));
     const std::vector<std::string> params = entry_to_list<std::string>("params", doc, false);
 
-    TWIST::HopfBranchSolver solver;
+    TWIST::Modulating::HopfBranchSolver solver;
     std::string param_name;
     std::string target_h5_path;
     std::string branch_name;
     int source_idx = -1;
     bool skip_initial_serialize = false;
-    void *lib = nullptr;
+    TWIST::LibHandle lib;
 
     if (!resume.empty()) {
         if (resume.size() > 3) {
-            fmt::println("--resume expects <file.h5> [branch] [index]");
-            return 1;
+            throw std::runtime_error("--resume expects <file.h5> [branch] [index]");
         }
         const std::string &resume_path = resume[0];
         verify_hdf5_file(resume_path);
@@ -154,11 +151,10 @@ int HopfArgs::run()
 
         if (ftype == TWIST::FileType::hopf_continuation) {
             if (resume.size() > 2) {
-                fmt::println("--resume on a standalone hopf file expects <hopf.h5> [index]");
-                return 1;
+                throw std::runtime_error("--resume on a standalone hopf file expects <hopf.h5> [index]");
             }
             const int nsol = get_number_of_solutions(h5file);
-            int idx = (resume.size() == 2) ? std::atoi(resume[1].c_str()) : (nsol - 1);
+            int idx = (resume.size() == 2) ? atoi(resume[1].c_str()) : (nsol - 1);
             idx = ((idx % nsol) + nsol) % nsol;
 
             H5::Group basic = h5file.openGroup("basic_info");
@@ -179,17 +175,16 @@ int HopfArgs::run()
         else {
             std::vector<std::string> branches = get_hopf_branch_names(h5file);
             if (branches.empty()) {
-                fmt::println(COLOR_RED "No Hopf branches found in '{}' under /hopf_branches." COLOR_RESET, resume_path);
-                return 1;
+                throw std::runtime_error(fmt::format("No Hopf branches found in '{}' under /hopf_branches.", resume_path));
             }
             if (resume.size() == 1) {
                 if (branches.size() > 1) {
-                    fmt::println("Multiple Hopf branches found in '{}'. Re-run with `--resume {} <branch> [index]`:", resume_path, resume_path);
+                    fmt::println(stderr, "Multiple Hopf branches found in '{}'. Re-run with `--resume {} <branch> [index]`:", resume_path, resume_path);
                     for (const std::string &b : branches) {
                         H5::Group bg = h5file.openGroup(fmt::format("hopf_branches/{}", b));
-                        fmt::println("  {} ({} solutions)", b, get_number_of_solutions(bg));
+                        fmt::println(stderr, "  {} ({} solutions)", b, get_number_of_solutions(bg));
                     }
-                    return 1;
+                    throw std::runtime_error("Multiple Hopf branches found; specify a branch name with --resume");
                 }
                 branch_name = branches[0];
             }
@@ -202,15 +197,14 @@ int HopfArgs::run()
                     branch_name = fmt::format("from_{}", arg_b);
                 }
                 else {
-                    fmt::println(COLOR_RED "Hopf branch '{}' not found in '{}'." COLOR_RESET, arg_b, resume_path);
-                    return 1;
+                    throw std::runtime_error(fmt::format("Hopf branch '{}' not found in '{}'.", arg_b, resume_path));
                 }
             }
 
             const std::string branch_path = fmt::format("hopf_branches/{}", branch_name);
             H5::Group bg = h5file.openGroup(branch_path);
             const int nsol = get_number_of_solutions(bg);
-            int idx = (resume.size() == 3) ? std::atoi(resume[2].c_str()) : (nsol - 1);
+            int idx = (resume.size() == 3) ? atoi(resume[2].c_str()) : (nsol - 1);
             idx = ((idx % nsol) + nsol) % nsol;
 
             H5::Group basic = bg.openGroup("basic_info");
@@ -232,8 +226,7 @@ int HopfArgs::run()
     }
     else {
         if (from_data.size() > 2) {
-            fmt::println("--from-data expects <steady.h5> [index]");
-            return 1;
+            throw std::runtime_error("--from-data expects <steady.h5> [index]");
         }
         const std::string &h5_path = from_data[0];
         verify_hdf5_file(h5_path);
@@ -242,7 +235,7 @@ int HopfArgs::run()
 
         int sol_idx = -1;
         if (from_data.size() == 2) {
-            sol_idx = std::atoi(from_data[1].c_str());
+            sol_idx = atoi(from_data[1].c_str());
             sol_idx = ((sol_idx % nsol) + nsol) % nsol;
         }
         else {
@@ -257,16 +250,14 @@ int HopfArgs::run()
                 }
             }
             if (hopf_indices.empty()) {
-                fmt::println(COLOR_RED "No Hopf bifurcation (torusPoint) found in '{}'." COLOR_RESET, h5_path);
-                fmt::println("Run `twist postprocess {} -s -b` first to locate Hopf points.", h5_path);
-                return 1;
+                throw std::runtime_error(fmt::format("No Hopf bifurcation (torusPoint) found in '{}'. Run `twist postprocess {} -s -b` first to locate Hopf points.", h5_path, h5_path));
             }
             if (hopf_indices.size() > 1) {
                 H5::Group basic = h5data.openGroup("basic_info");
                 int pmask_file[2] = { 0, 1 };
                 deserialize(basic, "pmask", pmask_file);
-                fmt::println("Multiple Hopf points found in '{}'. Re-run with `--from-data {} <index>`:", h5_path, h5_path);
-                fmt::println("  {:>6s} | {:>14s} | {:>14s} | {:>14s}", "index", "parameter", "wave speed", "omega");
+                fmt::println(stderr, "Multiple Hopf points found in '{}'. Re-run with `--from-data {} <index>`:", h5_path, h5_path);
+                fmt::println(stderr, "  {:>6s} | {:>14s} | {:>14s} | {:>14s}", "index", "parameter", "wave speed", "omega");
                 for (int hi : hopf_indices) {
                     H5::Group g = h5data.openGroup(fmt::format("{}", hi));
                     double *p_arr = nullptr;
@@ -278,10 +269,10 @@ int HopfArgs::run()
                         deserialize(hg, "omega", om);
                         omega_str = fmt::format("{:.6e}", om);
                     }
-                    fmt::println("  {:6d} | {:14.6e} | {:14.6f} | {:>14s}", hi, p_arr[pmask_file[1]], p_arr[0], omega_str);
+                    fmt::println(stderr, "  {:6d} | {:14.6e} | {:14.6f} | {:>14s}", hi, p_arr[pmask_file[1]], p_arr[0], omega_str);
                     free(p_arr);
                 }
-                return 1;
+                throw std::runtime_error("Multiple Hopf points found; specify a solution index with --from-data");
             }
             sol_idx = hopf_indices[0];
         }
@@ -300,10 +291,8 @@ int HopfArgs::run()
         TWIST::Collocator col;
         bool use_stored_hopf = false;
         if (use_ncol == nstages_file) {
-            TWIST::Collocator tmp(h5data, sol_idx);
-            lib = tmp.getLibHandle();
-            col = tmp;
-            tmp.clearLibHandle();
+            col = TWIST::Collocator(h5data, sol_idx);
+            lib = col.getLibHandle();
         }
         else {
             col = load_collocator_from_h5data_and_index(h5data, sol_idx, use_ncol, &lib);
@@ -333,25 +322,20 @@ int HopfArgs::run()
         if (!use_stored_hopf) {
             fmt::println("Computing Hopf eigenpair at solution index {}...", sol_idx);
             if (!compute_hopf_eigenpair_fallback(col, omega, psi, &h5data, sol_idx)) {
-                fmt::println(COLOR_RED "Failed to locate/refine Hopf eigenpair at index {}." COLOR_RESET, sol_idx);
-                if (lib) {
-                    dlclose(lib);
-                }
-                return 1;
+                throw std::runtime_error(fmt::format("Failed to locate/refine Hopf eigenpair at index {}.", sol_idx));
             }
         }
 
         fmt::println("Initialized from Hopf point {} ({} = {:.6e}, c = {:.6f}, omega = {:.6f}, T0 = {:.6f})", sol_idx, param_name, col.p()[parnum], col.waveSpeed(), omega, (2.0 * M_PI) / omega);
 
         solver.initFromHopfPoint(col, omega, psi.data(), (size_t)nt, (size_t)ncol_time, parnum);
-        col.clearLibHandle();
 
         target_h5_path = h5_path;
         source_idx = sol_idx;
         branch_name = (tag == "latest") ? fmt::format("from_{}", sol_idx) : fmt::format("from_{}_{}", sol_idx, tag);
     }
 
-    TWIST::HopfContinuationBounds bounds;
+    TWIST::Modulating::HopfContinuationBounds bounds;
     bounds.ds = ds;
     bounds.dsmin = dsmin;
     bounds.dsmax = dsmax;
@@ -364,10 +348,7 @@ int HopfArgs::run()
     bounds.max_nt_adapt = (size_t)max_nt;
     bounds.allow_mesh_adaptation = !no_adapt;
 
-    hopf_continuation_work_loop(solver, bounds, name, parameter_set, param_name, tag, prefix, verbose, max_steps, target_h5_path, branch_name, source_idx, skip_initial_serialize);
-    if (lib) {
-        dlclose(lib);
-    }
+    TWIST::Modulating::hopf_continuation_work_loop(solver, bounds, name, parameter_set, param_name, tag, prefix, verbose, max_steps, target_h5_path, branch_name, source_idx, skip_initial_serialize);
     return 0;
 }
 

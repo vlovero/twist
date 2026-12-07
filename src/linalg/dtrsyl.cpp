@@ -29,17 +29,17 @@ void set_crossover(int value)
 void RELAPACK_dtrsyl(const char *tranA, const char *tranB, const int *isgn, const int *m, const int *n, const double *A, const int *ldA, const double *B, const int *ldB, double *C, const int *ldC, double *scale, int *info)
 {
     // Check arguments
-    const int notransA = *tranA == 'N';
-    const int transA = *tranA == 'T';
-    const int ctransA = *tranA == 'C';
-    const int notransB = *tranB == 'N';
-    const int transB = *tranB == 'T';
-    const int ctransB = *tranB == 'C';
+    const int notrans_a = *tranA == 'N';
+    const int trans_a = *tranA == 'T';
+    const int ctrans_a = *tranA == 'C';
+    const int notrans_b = *tranB == 'N';
+    const int trans_b = *tranB == 'T';
+    const int ctrans_b = *tranB == 'C';
     *info = 0;
-    if (!transA && !ctransA && !notransA) {
+    if (!trans_a && !ctrans_a && !notrans_a) {
         *info = -1;
     }
-    else if (!transB && !ctransB && !notransB) {
+    else if (!trans_b && !ctrans_b && !notrans_b) {
         *info = -2;
     }
     else if (*isgn != 1 && *isgn != -1) {
@@ -72,8 +72,8 @@ void RELAPACK_dtrsyl(const char *tranA, const char *tranB, const int *isgn, cons
     }
 
     // Clean char * arguments
-    const char cleantranA = notransA ? 'N' : (transA ? 'T' : 'C');
-    const char cleantranB = notransB ? 'N' : (transB ? 'T' : 'C');
+    const char cleantranA = notrans_a ? 'N' : (trans_a ? 'T' : 'C');
+    const char cleantranB = notrans_b ? 'N' : (trans_b ? 'T' : 'C');
 
     // Recursive kernel
     RELAPACK_dtrsyl_rec(&cleantranA, &cleantranB, isgn, m, n, A, ldA, B, ldB, C, ldC, scale, info);

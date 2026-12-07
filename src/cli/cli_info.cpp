@@ -451,8 +451,7 @@ int InfoArgs::run()
             }
 #endif
             else if (loc == params.end()) {
-                fmt::println("'{}' is not a valid parameter name", parameter);
-                exit(1);
+                throw std::runtime_error(fmt::format("'{}' is not a valid parameter name", parameter));
             }
             else {
                 parnum = 1 + (loc - params.begin());

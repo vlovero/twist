@@ -1,5 +1,4 @@
-#ifndef TWIST_CLI_SETUP_H
-#define TWIST_CLI_SETUP_H
+#pragma once
 
 #include "argparse/argparse.hpp"
 
@@ -62,6 +61,3 @@ struct TWISTArgs : public argparse::Args
         fmt::println("TWIST: A tool for the computation and analysis of dispersion curves in reaction-diffusion systems");
     }
 };
-
-
-#endif // TWIST_CLI_SETUP_H

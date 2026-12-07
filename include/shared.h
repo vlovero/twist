@@ -1,5 +1,4 @@
-#ifndef TWIST_SHARED_H
-#define TWIST_SHARED_H
+#pragma once
 
 #include "fmt/core.h"
 
@@ -20,27 +19,12 @@
 
 #define RP(T) T *__restrict
 
-#define ENABLE_MAKE_EQUISPACED 0
-#define ENABLE_DUMP_COL_MAT 0
-#define ENABLE_DUMP_PENCIL 0
-#define ENABLE_SHOW_MONITOR_FUNCTION 0
-
 
 template <class T, class... Ts>
 std::array<T, sizeof...(Ts)> cast_array(Ts &&...ts)
 {
-    return { { static_cast<T>(ts)... } };
+    return { { (T)(ts)... } };
 }
-
-
-// #define TIME_CODE(what_it_is, code)                                                        \
-//     {                                                                                      \
-//         auto start_time = std::chrono::high_resolution_clock::now();                       \
-//         code;                                                                              \
-//         auto stop_time = std::chrono::high_resolution_clock::now();                        \
-//         double total_time = std::chrono::duration<double>(stop_time - start_time).count(); \
-//         fmt::println("{} took {:.3e} seconds", what_it_is, total_time);                    \
-//     }
 
 typedef std::vector<std::pair<int, double>> diffusion_t;
 
@@ -113,15 +97,15 @@ namespace TWIST
 
     inline int read_positive_int_env(const char *env_name, int fallback)
     {
-        if (const char *env = std::getenv(env_name)) {
+        if (const char *env = getenv(env_name)) {
             char *end = nullptr;
-            const long val = std::strtol(env, &end, 10);
+            const long val = strtol(env, &end, 10);
             if (end != env && val > 0) {
                 while (*end == ' ' || *end == '\t') {
                     ++end;
                 }
                 if (*end == '\0') {
-                    return (val > std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(val);
+                    return (val > std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : (int)val;
                 }
             }
         }
@@ -130,43 +114,43 @@ namespace TWIST
 } // namespace TWIST
 
 template <typename T>
-struct is_complex_t : public std::false_type
+struct IsComplex : public std::false_type
 {
 };
 
 
 template <typename T>
-struct is_complex_t<std::complex<T>> : public std::true_type
+struct IsComplex<std::complex<T>> : public std::true_type
 {
 };
 
 template <typename T>
 constexpr bool is_complex()
 {
-    return is_complex_t<T>::value;
+    return IsComplex<T>::value;
 }
 
 template <typename T>
-struct type_of_data
+struct TypeOfData
 {
     using type = T;
 };
 
 template <typename T>
-struct type_of_data<std::complex<T>>
+struct TypeOfData<std::complex<T>>
 {
     using type = T;
 };
 
 template <typename T>
-typename type_of_data<T>::type norm2(const T *x, size_t n)
+typename TypeOfData<T>::type norm2(const T *x, size_t n)
 {
     size_t i;
-    std::remove_const_t<typename type_of_data<T>::type> acc = 0;
+    std::remove_const_t<typename TypeOfData<T>::type> acc = 0;
 
     for (i = 0; i < n; i++) {
         if constexpr (is_complex<T>()) {
-            typename type_of_data<T>::type tmp = std::abs(x[i]);
+            typename TypeOfData<T>::type tmp = std::abs(x[i]);
             acc += tmp * tmp;
         }
         else {
@@ -178,10 +162,10 @@ typename type_of_data<T>::type norm2(const T *x, size_t n)
 }
 
 template <typename T>
-typename type_of_data<T>::type norminf(const T *x, size_t n)
+typename TypeOfData<T>::type norminf(const T *x, size_t n)
 {
     size_t i;
-    std::remove_const_t<typename type_of_data<T>::type> acc = 0;
+    std::remove_const_t<typename TypeOfData<T>::type> acc = 0;
 
     for (i = 0; i < n; i++) {
         acc = std::max(acc, std::abs(x[i]));
@@ -221,5 +205,3 @@ std::vector<std::string_view> split(const std::string &text, const std::string &
 std::string get_program_argv();
 char **get_program_raw_argv();
 void set_program_args(int argc, char **argv);
-
-#endif // TWIST_SHARED_H

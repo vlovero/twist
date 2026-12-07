@@ -65,7 +65,7 @@ int SolveArgs::run()
     std::vector<double> alphar, alphai, beta;
     std::vector<double> tc, td;
     std::vector<std::string> var_names;
-    void *lib = nullptr;
+    TWIST::LibHandle lib;
 
     if (!std::filesystem::exists(model)) {
         throw std::runtime_error(fmt::format("file {} does not exist", model));
@@ -73,8 +73,7 @@ int SolveArgs::run()
 
     if (from_data.size() != 0) {
         if (from_data.size() != 2) {
-            puts("--from-data keyword must have the form '--from-data <path> <index>'");
-            return 1;
+            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> <index>'");
         }
         verify_hdf5_file(from_data[0]);
         H5::H5File h5data(from_data[0], H5F_ACC_RDONLY);
@@ -82,41 +81,15 @@ int SolveArgs::run()
         int nsolutions = get_number_of_solutions(h5data);
         solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
         collocator = load_collocator_from_h5data_and_index(h5data, solution_index, ncol, &lib);
-        collocator.setLibHandle(lib);
         h5data.close();
     }
     else {
         collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib);
-        collocator.setLibHandle(lib);
     }
     node = collocator.getNode();
 
     if (solve_init) {
         const bool failed = collocator.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !solve_quietly);
-
-#if ENABLE_MAKE_EQUISPACED
-        if (const char *env = std::getenv("MAKE_EQUISPACED"); env && (*env != '0')) {
-            TWIST::Collocator backup(collocator);
-            const size_t n = collocator.getNNodes();
-            double *t = collocator.t();
-            double *h = collocator.h();
-            double *y = collocator.y();
-            double *yprev = collocator.yprev();
-            double *yp = collocator.yp();
-            for (size_t i = 0; i < n; i++) {
-                t[i] = ((double)i) / (n - 1);
-                if (i < (n - 1)) {
-                    h[i] = 1.0 / (n - 1);
-                }
-            }
-            auto tmp = collocator.plottablePoints();
-            backup.denseOutput(tmp.data(), tmp.size(), y);
-            backup.denseOutput(tmp.data(), tmp.size(), yprev);
-            backup.denseDerivativeOutput(tmp.data(), tmp.size(), yp);
-
-            collocator.solveWithAdaptation(0, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !solve_quietly);
-        }
-#endif
 
         if (replace_existing_initial_guess && (!failed)) {
             if (from_data.size()) {
@@ -128,42 +101,11 @@ int SolveArgs::run()
 
         if (add_bumps > 0) {
             collocator.copyCollocatorDataIntoSelf(extend_to_multiwave_solution(collocator, add_bumps));
-            collocator.setLibHandle(lib);
             collocator.solveWithAdaptation(solve_nadapt, solve_geps, (add_bumps + 1) * solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !solve_quietly);
         }
         if (!solve_quietly) {
             fmt::println(COLOR_CYAN "Finished with {} unknowns" COLOR_RESET, ((collocator.getNNodes() - 1) * (collocator.getNStages() + 1) + 1) * node);
         }
-#if ENABLE_DUMP_COL_MAT
-        if (const char *env = std::getenv("DUMP_COL_MAT"); env && (*env != '0')) {
-            sparse::COOMatrix &coo_tmp{ collocator.getBaseJacobianCOO() };
-            FILE *file = fopen(".dev/coo_tmp.dat", "w");
-            for (int64_t i = 0; i < coo_tmp.nnz; i++) {
-                fmt::println(file, "{:15d},{:15d},{: .15e}", coo_tmp.irow[i], coo_tmp.icol[i], coo_tmp.data[i]);
-            }
-            fclose(file);
-        }
-#endif
-#if ENABLE_DUMP_PENCIL
-        if (const char *env = std::getenv("DUMP_PENCIL"); env && (*env != '0')) {
-            sparse::RealCSCMatrix A, B;
-            H5::H5File file(".dev/csc_tmp.h5", H5F_ACC_TRUNC);
-            H5::Group group = file.createGroup("A");
-
-            collocator.setupSparseABPencilForSpectrum(A, B, 0.0);
-
-            serialize<int64_t, 1>(group, "Ap", A.Ap, { (hsize_t)(A.ncols + 1) });
-            serialize<int64_t, 1>(group, "Ai", A.Ai, { (hsize_t)(A.nnz()) });
-            serialize<double, 1>(group, "Ax", A.Ax, { (hsize_t)(A.nnz()) });
-
-            group = file.createGroup("B");
-            serialize<int64_t, 1>(group, "Ap", B.Ap, { (hsize_t)(B.ncols + 1) });
-            serialize<int64_t, 1>(group, "Ai", B.Ai, { (hsize_t)(B.nnz()) });
-            serialize<double, 1>(group, "Ax", B.Ax, { (hsize_t)(B.nnz()) });
-            group.close();
-            file.close();
-        }
-#endif
     }
     nt = collocator.getNNodes();
     node = collocator.getNode();
@@ -255,12 +197,11 @@ int SolveArgs::run()
 
     if (simulate) {
         if (simulate_nloops < 0.0) {
-            puts("--simulate-nloops keyword must be non-negative");
-            return 1;
+            throw std::runtime_error("--simulate-nloops keyword must be non-negative");
         }
         ptrdiff_t i, j, k;
-        func_t func_ode = (func_t)dlsym(lib, "func_ode");
-        func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+        func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
+        func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
         const double wave_speed = collocator.waveSpeed();
         const double L = collocator.spatialPeriod();
         const double *p = collocator.p();
@@ -293,16 +234,16 @@ int SolveArgs::run()
         std::tuple<double *, double *, long, double> sim_result;
         switch (simulation_method) {
         case SimulationMethods::DIRK5:
-            sim_result = rxdiff_simulate<Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
             break;
         case SimulationMethods::DIRK865:
-            sim_result = rxdiff_simulate<Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
             break;
         case SimulationMethods::DIRK965:
-            sim_result = rxdiff_simulate<Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
             break;
         case SimulationMethods::DIRK1175:
-            sim_result = rxdiff_simulate<Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
+            sim_result = rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], simulate_xeps, 1e-6, 2e-3, false, simulate_adaptive_mesh, nt, t.data(), nx, x.data(), yeval, simulate_animate);
             break;
         case SimulationMethods::IIF2:
             sim_result = rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, nx, x.data(), node - diffusion.size(), ynov, p, t[nt - 1], -1, 1e-6, 2e-4, false, nt, t.data(), nx, x.data(), yeval, simulate_animate);
@@ -322,7 +263,7 @@ int SolveArgs::run()
             if (simulate_save_path) {
                 cmd.emplace_back(file_path);
             }
-            code = run_python_script(python::interim::get_script(), cmd);
+            code = run_python_script(TWIST::Python::interim::get_script(), cmd);
             if (code) {
                 return 0;
             }

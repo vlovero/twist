@@ -32,13 +32,12 @@ int PreprocessArgs::run()
     auto name = get_json_entry(doc, "name", false, is_missing);
     std::string lib_path = fmt::format(".cache/models/lib/{}{}", std::string_view{ name.get_c_str() }, TWIST_LIB_EXT);
     if (!std::filesystem::exists(lib_path)) {
-        fmt::println("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", std::string_view{ name.get_c_str() });
-        exit(1);
+        throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", std::string_view{ name.get_c_str() }));
     }
 
-    void *lib = dlopen(lib_path.c_str(), RTLD_LAZY);
-    func_t func_ode = (func_t)dlsym(lib, "func_ode");
-    func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+    TWIST::LibHandle lib = TWIST::open_shared_library(lib_path);
+    func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
+    func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
 
     std::vector<double> p = { 0.0 };
     auto diffusion = load_diffusion(doc);
@@ -102,9 +101,9 @@ int PreprocessArgs::run()
     }
 
     if (is_radau) {
-        func_t func = (func_t)dlsym(lib, "func");
-        func_t fjac = (func_t)dlsym(lib, "fjac");
-        pjac_t pjac = (pjac_t)dlsym(lib, "pjac");
+        func_t func = TWIST::load_symbol<func_t>(lib, "func");
+        func_t fjac = TWIST::load_symbol<func_t>(lib, "fjac");
+        pjac_t pjac = TWIST::load_symbol<pjac_t>(lib, "pjac");
         const size_t st = (method == PreprocessingMethods::RADAU_DG1) ? 2 : ((method == PreprocessingMethods::RADAU_DG3) ? 4 : 3);
         const double use_max_time = (max_time > 0.0) ? max_time : (tf_pde.has_value() ? tf_pde.value() : 0.0);
         OpenBLASThreadContext __openblas_context(1);
@@ -113,7 +112,6 @@ int PreprocessArgs::run()
     else {
         generate_initial_guess(func_ode, fjac_ode, name.get_c_str(), parameter_set.c_str(), L, p.data(), Nx, node, rest_state.data(), tf_ode, tf_pde.value(), { stim_time, stim_dur, stim_amp }, diffusion, method, display_start_and_end, refine_rest_state, stop_at_ode);
     }
-    dlclose(lib);
     return 0;
 }
 

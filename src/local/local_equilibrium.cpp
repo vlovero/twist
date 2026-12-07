@@ -595,8 +595,8 @@ namespace TWIST::Local
         double *rhs1 = Mnewton + naug * naug;
         double *rhs2 = rhs1 + naug;
         double *rhs = rhs2 + naug;
-        int *ipivT = m_ipiv + naug;
-        int *ipivN = ipivT + naug;
+        int *ipiv_t = m_ipiv + naug;
+        int *ipiv_n = ipiv_t + naug;
 
         for (int i = 0; i < m; i++) {
             v0[i] = m_vr[min_idx * m + i];
@@ -640,11 +640,11 @@ namespace TWIST::Local
 
             memset(rhs2, 0, (size_t)naug * sizeof(double));
             rhs2[m] = 1.0;
-            dgetrf(naug, naug, MaugT, naug, ipivT, &info);
+            dgetrf(naug, naug, MaugT, naug, ipiv_t, &info);
             if (info != 0) {
                 break;
             }
-            dgetrs("N", naug, 1, MaugT, naug, ipivT, rhs2, naug, &info);
+            dgetrs("N", naug, 1, MaugT, naug, ipiv_t, rhs2, naug, &info);
             memcpy(w1, rhs2, (size_t)m * sizeof(double));
 
             // Central FD for d/dy (w1^T J v1)
@@ -701,11 +701,11 @@ namespace TWIST::Local
             }
             rhs[m] = -g;
 
-            dgetrf(naug, naug, Mnewton, naug, ipivN, &info);
+            dgetrf(naug, naug, Mnewton, naug, ipiv_n, &info);
             if (info != 0) {
                 break;
             }
-            dgetrs("N", naug, 1, Mnewton, naug, ipivN, rhs, naug, &info);
+            dgetrs("N", naug, 1, Mnewton, naug, ipiv_n, rhs, naug, &info);
 
             double norm_step = 0.0;
             for (int i = 0; i < m; i++) {
@@ -1599,11 +1599,6 @@ namespace TWIST::Local
             memcpy(vl_saved, m_vl, (size_t)(m * m) * sizeof(double));
             memcpy(vr_saved, m_vr, (size_t)(m * m) * sizeof(double));
 
-            struct BifCandidate
-            {
-                double s_dist;
-                EquilibriumPoint pt;
-            };
             std::vector<BifCandidate> detected;
 
             if (lp_cross) {

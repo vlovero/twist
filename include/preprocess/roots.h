@@ -1,5 +1,4 @@
-#ifndef TWIST_PREPROCESS_ROOTS_H
-#define TWIST_PREPROCESS_ROOTS_H
+#pragma once
 
 #include "fmt/core.h"
 #include "shared.h"
@@ -214,5 +213,3 @@ def dnewton(f, x0, args=(), fjac=None, xtol=pow(0.5, 26), ftol=0.0, maxiter=1000
     return xn
 
 */
-
-#endif // TWIST_PREPROCESS_ROOTS_H

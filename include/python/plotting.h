@@ -1,5 +1,4 @@
-#ifndef TWIST_PYTHON_PLOTTING_H
-#define TWIST_PYTHON_PLOTTING_H
+#pragma once
 
 // #include "Python.h"
 #include "shared.h"
@@ -12,40 +11,38 @@ void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int 
 // NEW
 int run_python_script(const std::string_view &script, const std::vector<std::string> &args, const bool escape = true);
 
-namespace python::plot
+namespace TWIST::Python::plot
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::plot
+} // namespace TWIST::Python::plot
 
-namespace python::interim
+namespace TWIST::Python::interim
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::interim
+} // namespace TWIST::Python::interim
 
-namespace python::animate
+namespace TWIST::Python::animate
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::animate
+} // namespace TWIST::Python::animate
 
-namespace python::visualize
+namespace TWIST::Python::visualize
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::visualize
+} // namespace TWIST::Python::visualize
 
-namespace python::simviz
+namespace TWIST::Python::simviz
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::simviz
+} // namespace TWIST::Python::simviz
 
-namespace python::local_visualize
+namespace TWIST::Python::local_visualize
 {
     void set_script(const std::string &script_path);
     const std::string_view get_script();
-} // namespace python::local_visualize
-
-#endif // TWIST_PYTHON_PLOTTING_H
+} // namespace TWIST::Python::local_visualize

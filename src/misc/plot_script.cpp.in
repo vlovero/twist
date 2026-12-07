@@ -8,7 +8,7 @@ static const std::string_view default_script = R"TWIST(
 
 static std::string plot_script;
 
-namespace python::plot
+namespace TWIST::Python::plot
 {
     void set_script(const std::string &script_path)
     {
@@ -20,4 +20,4 @@ namespace python::plot
     {
         return plot_script.empty() ? default_script : plot_script;
     }
-} // namespace python::plot
+} // namespace TWIST::Python::plot

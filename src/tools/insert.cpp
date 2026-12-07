@@ -131,7 +131,7 @@ void insert_data(H5::H5File &main_file, H5::H5File &other_file)
             herr_t status = H5Ocopy(other_file.getId(), name1.c_str(), main_file.getId(), name2.c_str(), object_copy_prop.getId(), link_creation_prop.getId());
             if (status < 0) {
                 fmt::println("{} -> {}", index, i);
-                throw H5::Exception("twist tools append", "H5Ocopy failed to copy the group.");
+                throw std::runtime_error("twist tools append: H5Ocopy failed to copy the group.");
             }
         }
     }

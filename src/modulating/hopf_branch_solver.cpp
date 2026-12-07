@@ -18,7 +18,7 @@
 #include <omp.h>
 #include <stdexcept>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     int hopf_outer_gmres_subspace_dim = read_positive_int_env("TWIST_HOPF_OUTER_GMRES_DIM", 100);
 
@@ -153,7 +153,6 @@ namespace TWIST
         freeBuffers();
 
         m_handle = other.m_handle;
-        m_owns_handle = false;
         m_func = other.m_func;
         m_fjac = other.m_fjac;
         m_pjac = other.m_pjac;
@@ -212,11 +211,7 @@ namespace TWIST
 
     void HopfBranchSolver::freeBuffers()
     {
-        if (m_owns_handle && m_handle) {
-            dlclose(m_handle);
-        }
-        m_handle = nullptr;
-        m_owns_handle = false;
+        m_handle.reset();
 
         if (m_tau) {
             free(m_tau);
@@ -588,7 +583,6 @@ namespace TWIST
         freeBuffers();
 
         m_handle = hopf_col.getLibHandle();
-        m_owns_handle = false;
         m_func = hopf_col.func();
         m_fjac = hopf_col.fjac();
         m_pjac = hopf_col.pjac();
@@ -715,7 +709,7 @@ namespace TWIST
     void HopfBranchSolver::predict(double ds)
     {
         m_condensed_fresh = false;
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const double *tang_Y = m_tangent;
 
         // Predict parameters from accepted step
@@ -759,7 +753,7 @@ namespace TWIST
         const double t0 = omp_get_wtime();
         omp_set_max_active_levels(1);
         OpenBLASThreadContext __openblas_context(1);
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         // Temporarily set parameters on m_p (caller restores if needed, or already set)
         m_p[0] = c;
         m_p[m_pmask[1]] = alpha;
@@ -866,7 +860,7 @@ namespace TWIST
     void HopfBranchSolver::assembleCondensedSystem(const double *G, bool update_precond)
     {
         TWIST_MARK_BEGIN("hopf_assemble");
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const int alpha_idx = m_pmask[1];
         const bool alpha_is_sps = (alpha_idx == (int)(m_np - 1));
         const double sps = m_p[m_np - 1];
@@ -1052,7 +1046,7 @@ namespace TWIST
                     const bool need_refresh = !m_direct_precond.isReady() || (m_direct_precond.nt() != m_nt) || (m_direct_precond.numWindows() != M) || (m_direct_lag_count >= m_direct_lag_max);
                     if (need_refresh) {
                         bool direct_fast = true;
-                        if (const char *ev = std::getenv("TWIST_HOPF_DIRECT_FAST")) {
+                        if (const char *ev = getenv("TWIST_HOPF_DIRECT_FAST")) {
                             direct_fast = (ev[0] != '\0' && ev[0] != '0');
                         }
                         m_direct_precond.update(m_nt, M, ws_arr, we_arr, m_slices, m_condensers, m_transfers, direct_fast);
@@ -1098,7 +1092,7 @@ namespace TWIST
         if (m_nt <= 4) {
             return m_nt;
         }
-        if (const char *env_m = std::getenv("TWIST_WIN_M")) {
+        if (const char *env_m = getenv("TWIST_WIN_M")) {
             const long val = std::atol(env_m);
             if (val > 0) {
                 return std::clamp<size_t>((size_t)val, 1, m_nt);
@@ -1122,8 +1116,8 @@ namespace TWIST
     int HopfBranchSolver::ensureGmresWorkspace(size_t sys_dim, int requested_subspace_dim)
     {
         const size_t clamped_dim = std::min<size_t>((size_t)std::max(1, requested_subspace_dim), std::max<size_t>(1, sys_dim));
-        const int eff_restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(clamped_dim);
-        const size_t needed_gmres = (m_outer_krylov_method == Krylov::KrylovMethod::GMRES) ? Krylov::gmres_lwork(sys_dim, eff_restart) : Krylov::fgmres_lwork(sys_dim, eff_restart, m_outer_recycle_k);
+        const int eff_restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : (int)clamped_dim;
+        const size_t needed_gmres = (m_outer_krylov_method == TWIST::Krylov::KrylovMethod::GMRES) ? TWIST::Krylov::gmres_lwork(sys_dim, eff_restart) : TWIST::Krylov::fgmres_lwork(sys_dim, eff_restart, m_outer_recycle_k);
         if (m_gmres_work_cap < needed_gmres) {
             m_gmres_work = (double *)realloc(m_gmres_work, needed_gmres * sizeof(double));
             m_gmres_work_cap = needed_gmres;
@@ -1173,10 +1167,10 @@ namespace TWIST
 
         const bool verify_res = (rtol < 1e-8);
         double amp_cap = 1e5;
-        if (const char *ev = std::getenv("TWIST_HOPF_WIN_AMP_CAP")) {
+        if (const char *ev = getenv("TWIST_HOPF_WIN_AMP_CAP")) {
             if (ev[0] != '\0') {
                 char *end = nullptr;
-                const double v = std::strtod(ev, &end);
+                const double v = strtod(ev, &end);
                 if (end != ev && v > 1.0 && std::isfinite(v)) {
                     amp_cap = v;
                 }
@@ -1572,7 +1566,7 @@ namespace TWIST
                     }
                     else if (m_precond_mode == PrecondMode::DirectLagged) {
                         bool direct_fast = true;
-                        if (const char *ev = std::getenv("TWIST_HOPF_DIRECT_FAST")) {
+                        if (const char *ev = getenv("TWIST_HOPF_DIRECT_FAST")) {
                             direct_fast = (ev[0] != '\0' && ev[0] != '0');
                         }
                         m_direct_precond.update(m_nt, M, w_start, w_end, m_slices, m_condensers, m_transfers, direct_fast);
@@ -1752,7 +1746,7 @@ namespace TWIST
             const int try_max = (M == 1 && W_end <= 1024) ? std::min(maxiter, 60) : maxiter;
             const int restart = ensureGmresWorkspace(W_tot, hopf_outer_gmres_subspace_dim);
             const bool need_rec_recompute = m_rec_c_stale || (m_last_rec_row3 != row3_Y);
-            const int status = Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
+            const int status = TWIST::Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
             m_rec_c_stale = false;
             m_last_rec_row3 = row3_Y;
             m_timing.n_gmres_iters += (size_t)niters;
@@ -1923,7 +1917,7 @@ namespace TWIST
 
         int niters = 0;
         const int restart = ensureGmresWorkspace(N_tot, hopf_outer_gmres_subspace_dim);
-        const int status = Krylov::gmres(A_op, M_op, N_tot, m_bord_sol, m_bord_rhs, m_weights_bord, m_gmres_work, restart, maxiter, rtol, 1e-13, &niters, verbose, verify_res);
+        const int status = TWIST::Krylov::gmres(A_op, M_op, N_tot, m_bord_sol, m_bord_rhs, m_weights_bord, m_gmres_work, restart, maxiter, rtol, 1e-13, &niters, verbose, verify_res);
         m_timing.n_gmres_iters += (size_t)niters;
 
         memcpy(sol_Y, m_bord_sol, N_end * sizeof(double));
@@ -2187,7 +2181,7 @@ namespace TWIST
         }
 
         // g_time = y_tau at tau_end, orthogonalized against g_space (if amplitude is non-negligible)
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const double *d_row = &rm.D_tau[(m_st - 1) * (m_st + 1)];
         double *y_in_tmp = m_stage_scratch;
         double *gt_cand = (double *)malloc(m_total_end * sizeof(double));
@@ -2252,7 +2246,7 @@ namespace TWIST
         }
         TWIST_MARK_BEGIN("hopf_adapt");
         const double t0 = omp_get_wtime();
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
 
         // 1. Temporal mesh error estimation & adaptation
         std::vector<double> v_tau(m_nt, 0.0), F_tau(m_nt + 1, 0.0);
@@ -2370,10 +2364,10 @@ namespace TWIST
                 double *t_opt = sl.equidistributeMesh(F_cum.data(), v_max.data(), theta, err_exp, bounds.geps, bounds.min_nodes_adapt, bounds.max_nodes_adapt, n_opt, small_change);
 
                 double adapt_dt_tol = 0.05;
-                if (const char *ev = std::getenv("TWIST_HOPF_ADAPT_DT_TOL")) {
+                if (const char *ev = getenv("TWIST_HOPF_ADAPT_DT_TOL")) {
                     if (ev[0] != '\0') {
                         char *end = nullptr;
-                        const double v = std::strtod(ev, &end);
+                        const double v = strtod(ev, &end);
                         if (end != ev && v >= 0.0 && std::isfinite(v)) {
                             adapt_dt_tol = v;
                         }
@@ -2479,7 +2473,7 @@ namespace TWIST
                     const size_t src_el = find_interval(old_tau.data(), m_nt, t_q);
                     const double dt_old = old_tau[src_el + 1] - old_tau[src_el];
                     const double theta = std::clamp((t_q - old_tau[src_el]) / dt_old, 0.0, 1.0);
-                    radauDenseWeights(m_st, theta, w_rad);
+                    radau_dense_weights(m_st, theta, w_rad);
 
                     const size_t src_ns = old_slices[src_el].n_space;
                     const size_t src_prev = (src_el == 0) ? (m_nt - 1) : (src_el - 1);
@@ -2568,10 +2562,10 @@ namespace TWIST
                 double *t_opt = sl.equidistributeMesh(F_cum.data(), v_max.data(), theta, err_exp, bounds.geps, bounds.min_nodes_adapt, bounds.max_nodes_adapt, n_opt, small_change);
 
                 double adapt_dt_tol = 0.05;
-                if (const char *ev = std::getenv("TWIST_HOPF_ADAPT_DT_TOL")) {
+                if (const char *ev = getenv("TWIST_HOPF_ADAPT_DT_TOL")) {
                     if (ev[0] != '\0') {
                         char *end = nullptr;
-                        const double v = std::strtod(ev, &end);
+                        const double v = strtod(ev, &end);
                         if (end != ev && v >= 0.0 && std::isfinite(v)) {
                             adapt_dt_tol = v;
                         }
@@ -2973,11 +2967,10 @@ namespace TWIST
         if (!std::filesystem::exists(lib_path)) {
             throw std::runtime_error(fmt::format("{} model does not have a compiled library at {}", model_name, lib_path));
         }
-        m_handle = dlopen(lib_path.c_str(), RTLD_LAZY);
-        m_owns_handle = (m_handle != nullptr);
-        m_func = (func_t)dlsym(m_handle, "func");
-        m_fjac = (func_t)dlsym(m_handle, "fjac");
-        m_pjac = (pjac_t)dlsym(m_handle, "pjac");
+        m_handle = open_shared_library(lib_path);
+        m_func = load_symbol<func_t>(m_handle, "func");
+        m_fjac = load_symbol<func_t>(m_handle, "fjac");
+        m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
         m_diffusion.clear();
         for (int i = 0; i < ndiff; i++) {
             m_diffusion.emplace_back(diffusion_indices[i], diffusion_coeffs[i]);
@@ -3037,4 +3030,4 @@ namespace TWIST
         m_condensed_fresh = false;
         m_last_delta_norm = 1.0;
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

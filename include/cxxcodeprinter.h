@@ -1,5 +1,4 @@
-#ifndef CXXCODEPRINTER_H
-#define CXXCODEPRINTER_H
+#pragma once
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -101,11 +100,9 @@ namespace SymEngine
 } // namespace SymEngine
 
 template <typename X, typename... Ts>
-bool itemNotInSet(const X &x, const Ts &...rest)
+bool item_not_in_set(const X &x, const Ts &...rest)
 {
     return ((x != rest) && ...);
 }
 
-std::string applyImplicitMultiplication(const std::string_view &expr);
-
-#endif // CXXCODEPRINTER_H
+std::string apply_implicit_multiplication(const std::string_view &expr);

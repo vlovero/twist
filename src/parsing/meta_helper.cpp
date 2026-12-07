@@ -36,13 +36,13 @@ static herr_t count_numeric_cb(hid_t, const char *name, const H5L_info_t *, void
     if (name && name[0] != '\0') {
         bool all_digits = true;
         for (const char *p = name; *p != '\0'; ++p) {
-            if (!std::isdigit(static_cast<unsigned char>(*p))) {
+            if (!isdigit((unsigned char)*p)) {
                 all_digits = false;
                 break;
             }
         }
         if (all_digits) {
-            (*static_cast<int *>(op_data))++;
+            (*((int *)op_data))++;
         }
     }
     return 0;
@@ -51,7 +51,7 @@ static herr_t count_numeric_cb(hid_t, const char *name, const H5L_info_t *, void
 static herr_t collect_names_cb(hid_t, const char *name, const H5L_info_t *, void *op_data)
 {
     if (name && name[0] != '\0') {
-        static_cast<std::vector<std::string> *>(op_data)->emplace_back(name);
+        ((std::vector<std::string> *)op_data)->emplace_back(name);
     }
     return 0;
 }

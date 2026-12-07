@@ -29,22 +29,23 @@ namespace TWIST::Local
 
     namespace
     {
-        // Active instance pointer for the thin C function-pointer trampolines required by DEV::Matrix.
+        // Active instance pointer for the thin C function-pointer trampolines required by TWIST::ColMat::Matrix.
         const LimitCycleContinuer *g_active_lc_solver = nullptr;
+    } // namespace
 
-        struct ScopedActiveLC
-        {
-            const LimitCycleContinuer *prev = nullptr;
-            explicit ScopedActiveLC(const LimitCycleContinuer *cur)
-            {
-                prev = g_active_lc_solver;
-                g_active_lc_solver = cur;
-            }
-            ~ScopedActiveLC()
-            {
-                g_active_lc_solver = prev;
-            }
-        };
+    ScopedActiveLC::ScopedActiveLC(const LimitCycleContinuer *cur)
+    {
+        m_prev = g_active_lc_solver;
+        g_active_lc_solver = cur;
+    }
+
+    ScopedActiveLC::~ScopedActiveLC()
+    {
+        g_active_lc_solver = m_prev;
+    }
+
+    namespace
+    {
 
         // Computes df/du scaled by period T = p_ext[np].
         void lc_fjac_trampoline(const RP(double) y, const RP(double) p_ext, RP(double) out_rowmajor)
@@ -607,8 +608,8 @@ namespace TWIST::Local
                 z[j] = acc;
             }
             memcpy(&out[i * m_nsys], &Y[stride], (size_t)m_nsys * sizeof(double));
-            DEV::linalg::gemv<double>("T", (int)nstages, (int)nstages, 1.0, P_rk, (int)nstages, z, 1, 0.0, q, 1);
-            DEV::linalg::gemv<double>("N", (int)m_nsys, (int)nstages, hi, K, (int)m_nsys, q, 1, 1.0, &out[i * m_nsys], 1);
+            TWIST::ColMat::linalg::gemv<double>("T", (int)nstages, (int)nstages, 1.0, P_rk, (int)nstages, z, 1, 0.0, q, 1);
+            TWIST::ColMat::linalg::gemv<double>("N", (int)m_nsys, (int)nstages, hi, K, (int)m_nsys, q, 1, 1.0, &out[i * m_nsys], 1);
         }
     }
 
@@ -885,7 +886,7 @@ namespace TWIST::Local
         double *tmp = (double *)alloca((size_t)m_nsys * sizeof(double));
         for (ptrdiff_t k = 0; k < m_nblocks; k++) {
             const double *Sk = &m_yp_work[m_nsys * (m_nstages + 1) * k + m_nsys];
-            DEV::linalg::gemv<double>("N", (int)m_nsys, (int)m_nstages, 1.0, Sk, (int)m_nsys, &P_rk[m_nstages - 1], (int)m_nstages, 0.0, tmp, 1);
+            TWIST::ColMat::linalg::gemv<double>("N", (int)m_nsys, (int)m_nstages, 1.0, Sk, (int)m_nsys, &P_rk[m_nstages - 1], (int)m_nstages, 0.0, tmp, 1);
             const double dnorm = ::norm2(tmp, (size_t)m_nsys);
             double vk = m_h[k] * fac * dnorm;
             vk = std::pow(std::max(vk, 1e-30), err_exp);
@@ -1117,7 +1118,7 @@ namespace TWIST::Local
             }
         }
 
-        Krylov::periodic_real_schur((size_t)p, (size_t)m, m_floq_M_ptrs, m_floq_Z_ptrs, m_mu_real, m_mu_imag, m_floq_schur_work);
+        TWIST::Krylov::periodic_real_schur((size_t)p, (size_t)m, m_floq_M_ptrs, m_floq_Z_ptrs, m_mu_real, m_mu_imag, m_floq_schur_work);
 
         // Identify the single trivial Floquet multiplier closest to +1 + 0i
         ptrdiff_t triv_idx = 0;
@@ -1242,7 +1243,7 @@ namespace TWIST::Local
 
         memset(m_floq_select, 0, (size_t)m_nsys * sizeof(int));
         m_floq_select[pd_idx] = 1;
-        const size_t k_sel = Krylov::periodic_schur_reorder((size_t)m_nblocks, (size_t)m_nsys, m_floq_M_ptrs, m_floq_Z_ptrs, m_floq_select, m_mu_real, m_mu_imag, m_floq_schur_work);
+        const size_t k_sel = TWIST::Krylov::periodic_schur_reorder((size_t)m_nblocks, (size_t)m_nsys, m_floq_M_ptrs, m_floq_Z_ptrs, m_floq_select, m_mu_real, m_mu_imag, m_floq_schur_work);
         if (k_sel == 0) {
             return false;
         }

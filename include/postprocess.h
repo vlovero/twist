@@ -1,5 +1,4 @@
-#ifndef TWIST_POSTPROCESS_H
-#define TWIST_POSTPROCESS_H
+#pragma once
 
 #include "H5Cpp.h"
 #include "collocator.h"
@@ -52,5 +51,3 @@ void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std:
 void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::string> &files);
 void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets);
 void locate_all_floquet_bifurcations_inplace(const std::string &file, const std::string &branch_group_path = "");
-
-#endif // TWIST_POSTPROCESS_H

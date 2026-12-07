@@ -5,7 +5,7 @@
 #include <random>
 #include <vector>
 
-void gemv_1(const sparse::RealCSCMatrix &A, const double beta, double *y, const double alpha, const double *x)
+void gemv_1(const TWIST::Sparse::RealCSCMatrix &A, const double beta, double *y, const double alpha, const double *x)
 {
     const ptrdiff_t ncols = A.ncols;
     const int64_t *Ap = A.Ap;
@@ -24,7 +24,7 @@ void gemv_1(const sparse::RealCSCMatrix &A, const double beta, double *y, const 
     }
 }
 
-void gemv_2(const sparse::RealCSCMatrix &A, const double beta, double *y, const double alpha, const double *x)
+void gemv_2(const TWIST::Sparse::RealCSCMatrix &A, const double beta, double *y, const double alpha, const double *x)
 {
     const ptrdiff_t ncols = A.ncols;
     const int64_t *Ap = A.Ap;

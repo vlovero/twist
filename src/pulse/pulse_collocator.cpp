@@ -23,7 +23,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace TWIST
+namespace TWIST::Pulse
 {
     namespace
     {
@@ -35,28 +35,7 @@ namespace TWIST
         }
 
         template <typename EvalFn>
-        PulseCollocator build_pulse_from_dae_radau(
-            size_t ncol,
-            func_t func,
-            func_t fjac,
-            pjac_t pjac,
-            fpjac_t fpjac,
-            fhess_vec_t fhess_vec,
-            size_t node_twave,
-            size_t nn_init,
-            const double *t_init,
-            EvalFn &&eval_at_colloc_pts,
-            double c_init,
-            const std::vector<std::pair<int, double>> &diffusion,
-            double L,
-            size_t np,
-            const double *p_in,
-            const RadauIVPConfig &radau_cfg,
-            const double *yhat_init,
-            bool free_length,
-            double eps0,
-            double eps1,
-            bool center_tail)
+        PulseCollocator build_pulse_from_dae_radau(size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, size_t node_twave, size_t nn_init, const double *t_init, EvalFn &&eval_at_colloc_pts, double c_init, const std::vector<std::pair<int, double>> &diffusion, double L, size_t np, const double *p_in, const RadauIVPConfig &radau_cfg, const double *yhat_init, bool free_length, double eps0, double eps1, bool center_tail)
         {
             if (nn_init < 2) {
                 throw std::runtime_error("[PulseCollocator] DAE initial profile requires at least 2 grid nodes");
@@ -77,7 +56,7 @@ namespace TWIST
                 t_radau = t_radau_storage.data();
             }
 
-            SpatialSlice tmp_sl;
+            Modulating::SpatialSlice tmp_sl;
             tmp_sl.init(radau_cfg.ncol, node_twave, nn_radau, t_radau, func, fjac, pjac, diffusion, L);
             const size_t npts = tmp_sl.nPoints();
             std::vector<double> xi_pts(npts);
@@ -109,11 +88,7 @@ namespace TWIST
                 res = init.run();
             }
 
-            return PulseCollocator::initFromRadauResult(
-                init, res, ncol, func, fjac, pjac, fpjac, fhess_vec,
-                node_twave, np, p_use.data(), diffusion, L,
-                radau_cfg.steady_tol, radau_cfg.quiet,
-                yhat_init, free_length, eps0, eps1, center_tail);
+            return PulseCollocator::initFromRadauResult(init, res, ncol, func, fjac, pjac, fpjac, fhess_vec, node_twave, np, p_use.data(), diffusion, L, radau_cfg.steady_tol, radau_cfg.quiet, yhat_init, free_length, eps0, eps1, center_tail);
         }
     } // namespace
 
@@ -270,31 +245,7 @@ namespace TWIST
         return *this;
     }
 
-    PulseCollocator::PulseCollocator(
-        const size_t ncol,
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        size_t node,
-        size_t nnodes,
-        const T *t,
-        const T *y0,
-        size_t np,
-        const T *p,
-        const std::vector<std::pair<int, T>> &diffusion,
-        const T spatial_period,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1)
-        : Collocator(ncol, func, fjac, pjac, node, nnodes, t, y0, np, p, diffusion, spatial_period),
-          m_fpjac(fpjac),
-          m_fhess_vec(fhess_vec),
-          m_free_length(free_length),
-          m_eps0(eps0),
-          m_eps1(eps1)
+    PulseCollocator::PulseCollocator(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period, const T *yhat_init, const bool free_length, const T eps0, const T eps1) : Collocator(ncol, func, fjac, pjac, node, nnodes, t, y0, np, p, diffusion, spatial_period), m_fpjac(fpjac), m_fhess_vec(fhess_vec), m_free_length(free_length), m_eps0(eps0), m_eps1(eps1)
     {
         if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
             throw std::runtime_error("[PulseCollocator] fpjac and fhess_vec must be non-null");
@@ -338,29 +289,15 @@ namespace TWIST
         m_proj_ws.commitReferenceBases();
     }
 
-    PulseCollocator::PulseCollocator(
-        const Collocator &periodic,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1,
-        const bool center_tail)
-        : Collocator(periodic),
-          m_fpjac(fpjac),
-          m_fhess_vec(fhess_vec),
-          m_free_length(free_length),
-          m_eps0(eps0),
-          m_eps1(eps1)
+    PulseCollocator::PulseCollocator(const Collocator &periodic, fpjac_t fpjac, fhess_vec_t fhess_vec, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail) : Collocator(periodic), m_fpjac(fpjac), m_fhess_vec(fhess_vec), m_free_length(free_length), m_eps0(eps0), m_eps1(eps1)
     {
-        if ((m_fpjac == nullptr || m_fhess_vec == nullptr) && (periodic.getLibHandle() != nullptr)) {
-            void *lib = periodic.getLibHandle();
+        if ((m_fpjac == nullptr || m_fhess_vec == nullptr) && periodic.getLibHandle()) {
+            const LibHandle &lib = periodic.getLibHandle();
             if (m_fpjac == nullptr) {
-                m_fpjac = (fpjac_t)dlsym(lib, "fpjac");
+                m_fpjac = load_symbol<fpjac_t>(lib, "fpjac", false);
             }
             if (m_fhess_vec == nullptr) {
-                m_fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+                m_fhess_vec = load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
             }
         }
         if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
@@ -469,16 +406,16 @@ namespace TWIST
             if (!std::filesystem::exists(lib_path)) {
                 throw std::runtime_error(fmt::format("{} model does not have a compiled library. Run `twist build <path to model spec>`", model_name));
             }
-            m_handle = dlopen(lib_path.c_str(), RTLD_LAZY);
+            m_handle = open_shared_library(lib_path);
             m_diffusion.clear();
             for (int i = 0; i < ndiff; i++) {
                 m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
             }
-            m_func = (func_t)dlsym(m_handle, "func");
-            m_fjac = (func_t)dlsym(m_handle, "fjac");
-            m_pjac = (pjac_t)dlsym(m_handle, "pjac");
-            m_fpjac = (fpjac_t)dlsym(m_handle, "fpjac");
-            m_fhess_vec = (fhess_vec_t)dlsym(m_handle, "fhess_vec");
+            m_func = load_symbol<func_t>(m_handle, "func");
+            m_fjac = load_symbol<func_t>(m_handle, "fjac");
+            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+            m_fpjac = load_symbol<fpjac_t>(m_handle, "fpjac", false);
+            m_fhess_vec = load_symbol<fhess_vec_t>(m_handle, "fhess_vec", false);
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
@@ -515,8 +452,7 @@ namespace TWIST
         m_proj_ws.commitReferenceBases();
     }
 
-    PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index)
-        : Collocator()
+    PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index) : Collocator()
     {
         const size_t nstages = extract_nstages(h5data_path);
         *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
@@ -529,8 +465,7 @@ namespace TWIST
         loadPulseFile(file, solution_index);
     }
 
-    PulseCollocator::PulseCollocator(const H5::H5File &file, const int solution_index)
-        : Collocator()
+    PulseCollocator::PulseCollocator(const H5::H5File &file, const int solution_index) : Collocator()
     {
         const size_t nstages = extract_nstages(file);
         *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
@@ -696,10 +631,7 @@ namespace TWIST
         T *BCp_buf = m_bc_buf;
         T *dyhat_buf = m_bc_buf + m * (size_t)pulse_max_nparam;
 
-        m_proj_ws.computeLinearizationBCp(
-            m_fjac, m_pjac, m_fpjac, m_fhess_vec,
-            y0, yn, m_yhat, p, m_pmask, m_nparam, m_sps_idx,
-            BCp_buf, dyhat_buf);
+        m_proj_ws.computeLinearizationBCp(m_fjac, m_pjac, m_fpjac, m_fhess_vec, y0, yn, m_yhat, p, m_pmask, m_nparam, m_sps_idx, BCp_buf, dyhat_buf);
 
         m_bc.makeProjection((ptrdiff_t)m, (ptrdiff_t)m_nparam, (ptrdiff_t)m_proj_ws.m_ns, m_proj_ws.m_Qs, m_proj_ws.m_Qu, BCp_buf);
 
@@ -956,21 +888,7 @@ namespace TWIST
         m_pmask[contNParam() - 1] = parnum;
     }
 
-    bool PulseCollocator::continueSpsToCriteria(
-        T &eps0_target,
-        T &eps1_target,
-        const T eps_floor,
-        const T lin_tol,
-        const T speed_tol,
-        const bool allow_lin_tighten,
-        const T tol,
-        const T solve_geps,
-        const int solve_min_nodes,
-        const int solve_max_nodes,
-        const T min_damp,
-        const int max_iter,
-        const bool verbose,
-        const int max_sps_steps)
+    bool PulseCollocator::continueSpsToCriteria(T &eps0_target, T &eps1_target, const T eps_floor, const T lin_tol, const T speed_tol, const bool allow_lin_tighten, const T tol, const T solve_geps, const int solve_min_nodes, const int solve_max_nodes, const T min_damp, const int max_iter, const bool verbose, const int max_sps_steps)
     {
         if ((eps0_target <= 0.0) && (eps1_target <= 0.0) && (lin_tol <= 0.0) && (speed_tol <= 0.0)) {
             return true;
@@ -1015,17 +933,7 @@ namespace TWIST
         }
 
         const double sps0 = m_p[m_sps_idx];
-        ContinuationBounds bounds{
-            std::max(0.1 * sps0, 0.05),
-            1e-6,
-            std::max(0.35 * sps0, 0.5),
-            0.5 * sps0,
-            std::max(200.0 * sps0, sps0 + 500.0),
-            geps_use,
-            solve_min_nodes,
-            solve_max_nodes,
-            1
-        };
+        ContinuationBounds bounds{ std::max(0.1 * sps0, 0.05), 1e-6, std::max(0.35 * sps0, 0.5), 0.5 * sps0, std::max(200.0 * sps0, sps0 + 500.0), geps_use, solve_min_nodes, solve_max_nodes, 1 };
 
         double min_d0 = m_init.d0;
         double min_d1 = m_init.d1;
@@ -1116,18 +1024,7 @@ namespace TWIST
             const bool speed_ok = (speed_tol <= 0.0) || (speed_rel_change <= speed_tol);
 
             if (verbose) {
-                fmt::println(
-                    "  [sps-cont] step={:3d} sps={:.6e} L={:.6e} c={:.10f} dc/c={:.2e} eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) nodes={}",
-                    step + 1,
-                    sps_new,
-                    spatialPeriod(),
-                    c_new,
-                    speed_rel_change,
-                    m_curr.d0,
-                    m_curr.d1,
-                    m_curr.lin_defect0,
-                    m_curr.lin_defect1,
-                    m_nnodes);
+                fmt::println("  [sps-cont] step={:3d} sps={:.6e} L={:.6e} c={:.10f} dc/c={:.2e} eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) nodes={}", step + 1, sps_new, spatialPeriod(), c_new, speed_rel_change, m_curr.d0, m_curr.d1, m_curr.lin_defect0, m_curr.lin_defect1, m_nnodes);
             }
 
             if (tail0_dist_ok && tail1_dist_ok && tail0_lin_ok && tail1_lin_ok && speed_ok) {
@@ -1141,35 +1038,14 @@ namespace TWIST
         return false;
     }
 
-    bool PulseCollocator::continueSpsUntilEndpoints(
-        const T eps0_target,
-        const T eps1_target,
-        const T tol,
-        const T solve_geps,
-        const int solve_min_nodes,
-        const int solve_max_nodes,
-        const T min_damp,
-        const int max_iter,
-        const bool verbose,
-        const int max_sps_steps)
+    bool PulseCollocator::continueSpsUntilEndpoints(const T eps0_target, const T eps1_target, const T tol, const T solve_geps, const int solve_min_nodes, const int solve_max_nodes, const T min_damp, const int max_iter, const bool verbose, const int max_sps_steps)
     {
         T t0 = eps0_target;
         T t1 = eps1_target;
-        return continueSpsToCriteria(
-            t0, t1, 0.0, 0.0, 0.0, false,
-            tol, solve_geps, solve_min_nodes, solve_max_nodes,
-            min_damp, max_iter, verbose, max_sps_steps);
+        return continueSpsToCriteria(t0, t1, 0.0, 0.0, 0.0, false, tol, solve_geps, solve_min_nodes, solve_max_nodes, min_damp, max_iter, verbose, max_sps_steps);
     }
 
-    bool PulseCollocator::prepareFreeLengthTarget(
-        const T eps0_target,
-        const T eps1_target,
-        const T tol,
-        const T min_damp,
-        const int max_iter,
-        const bool verbose,
-        const bool allow_target_adjust,
-        const T min_transversality)
+    bool PulseCollocator::prepareFreeLengthTarget(const T eps0_target, const T eps1_target, const T tol, const T min_damp, const int max_iter, const bool verbose, const bool allow_target_adjust, const T min_transversality)
     {
         if ((eps0_target <= 0.0) || (eps1_target <= 0.0)) {
             return true;
@@ -1591,10 +1467,7 @@ namespace TWIST
         double t0 = std::clamp(cfg.eps_rel * A, eps_floor, eps_ceil);
         double t1 = t0;
 
-        if (!continueSpsToCriteria(
-                t0, t1, eps_floor, cfg.lin_tol, cfg.speed_tol, true,
-                solve_tol, geps, cfg.solve_min_nodes, cfg.solve_max_nodes,
-                cfg.min_damp, cfg.max_iter, cfg.verbose, cfg.max_sps_steps)) {
+        if (!continueSpsToCriteria(t0, t1, eps_floor, cfg.lin_tol, cfg.speed_tol, true, solve_tol, geps, cfg.solve_min_nodes, cfg.solve_max_nodes, cfg.min_damp, cfg.max_iter, cfg.verbose, cfg.max_sps_steps)) {
             return false;
         }
 
@@ -1603,9 +1476,7 @@ namespace TWIST
             if (parnum > 0) {
                 setContinuationParameter(parnum);
             }
-            return prepareFreeLengthTarget(
-                t0, t1, solve_tol, cfg.min_damp, cfg.max_iter,
-                cfg.verbose, true, cfg.min_transversality);
+            return prepareFreeLengthTarget(t0, t1, solve_tol, cfg.min_damp, cfg.max_iter, cfg.verbose, true, cfg.min_transversality);
         }
 
         T d0 = 0.0, d1 = 0.0;
@@ -1880,13 +1751,7 @@ namespace TWIST
         ::serialize<double>(group, "domain_length", spatialPeriod());
     }
 
-    void PulseCollocator::serializePulse(
-        const std::string &name,
-        const std::string &parameter_set,
-        const std::string &parameter,
-        const std::string &tag,
-        const std::string &prefix,
-        const SolutionTypes solution_type)
+    void PulseCollocator::serializePulse(const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const SolutionTypes solution_type)
     {
         if (m_serialization_index == -1) {
             m_serialization_index = 0;
@@ -1904,10 +1769,7 @@ namespace TWIST
         m_serialization_index++;
     }
 
-    void PulseCollocator::serializePulseToFile(
-        const std::string &file_path,
-        const std::string &name,
-        const SolutionTypes solution_type) const
+    void PulseCollocator::serializePulseToFile(const std::string &file_path, const std::string &name, const SolutionTypes solution_type) const
     {
         const std::filesystem::path out_path(file_path);
         if (out_path.has_parent_path()) {
@@ -1918,27 +1780,7 @@ namespace TWIST
         writePulseSolutionGroup(file, 0, solution_type);
     }
 
-    PulseCollocator PulseCollocator::initFromRadauResult(
-        const RadauIVPInitializer &init,
-        const RadauIVPResult &res,
-        const size_t ncol,
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const size_t node_twave,
-        const size_t np,
-        const T *p_in,
-        const std::vector<std::pair<int, T>> &diffusion,
-        const T spatial_period_unscaled,
-        const T steady_tol,
-        const bool quiet,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1,
-        const bool center_tail)
+    PulseCollocator PulseCollocator::initFromRadauResult(const RadauIVPInitializer &init, const RadauIVPResult &res, const size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const size_t node_twave, const size_t np, const T *p_in, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period_unscaled, const T steady_tol, const bool quiet, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail)
     {
         if (!report_radau_ivp_result(res, steady_tol, quiet)) {
             throw std::runtime_error("[PulseCollocator] Radau IVP wave collapsed to a spatially uniform state");
@@ -1975,31 +1817,7 @@ namespace TWIST
         return PulseCollocator(col, fpjac, fhess_vec, use_yhat, free_length, eps0, eps1, center_tail);
     }
 
-    PulseCollocator PulseCollocator::initFromODEWithRadau(
-        const size_t ncol,
-        func_t func_ode,
-        func_t fjac_ode,
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const size_t node_ode,
-        const size_t Nx_ode,
-        const RP(T) rest_state_ode,
-        const T tf_ode,
-        const std::tuple<double, double, double> &stim,
-        const std::vector<std::pair<int, T>> &diffusion,
-        const T L,
-        const size_t np,
-        const T *p_in,
-        const RadauIVPConfig &radau_cfg,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1,
-        const bool center_tail,
-        const bool refine_rest_state)
+    PulseCollocator PulseCollocator::initFromODEWithRadau(const size_t ncol, func_t func_ode, func_t fjac_ode, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const size_t node_ode, const size_t Nx_ode, const RP(T) rest_state_ode, const T tf_ode, const std::tuple<double, double, double> &stim, const std::vector<std::pair<int, T>> &diffusion, const T L, const size_t np, const T *p_in, const RadauIVPConfig &radau_cfg, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail, const bool refine_rest_state)
     {
         if (func_ode == nullptr || fjac_ode == nullptr) {
             throw std::runtime_error("[PulseCollocator] model library is missing func_ode or fjac_ode");
@@ -2028,58 +1846,15 @@ namespace TWIST
             res = init.run();
         }
 
-        return initFromRadauResult(
-            init, res, ncol, func, fjac, pjac, fpjac, fhess_vec,
-            node_twave, np, p_init.data(), diffusion, L,
-            radau_cfg.steady_tol, radau_cfg.quiet,
-            yhat_init, free_length, eps0, eps1, center_tail);
+        return initFromRadauResult(init, res, ncol, func, fjac, pjac, fpjac, fhess_vec, node_twave, np, p_init.data(), diffusion, L, radau_cfg.steady_tol, radau_cfg.quiet, yhat_init, free_length, eps0, eps1, center_tail);
     }
 
-    PulseCollocator PulseCollocator::initFromNodalDAEWithRadau(
-        const size_t ncol,
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const size_t node_twave,
-        const size_t nn_init,
-        const T *t_init,
-        const T *y_nodal,
-        const T c_init,
-        const std::vector<std::pair<int, T>> &diffusion,
-        const T L,
-        const size_t np,
-        const T *p_in,
-        const RadauIVPConfig &radau_cfg,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1,
-        const bool center_tail)
+    PulseCollocator PulseCollocator::initFromNodalDAEWithRadau(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const size_t node_twave, const size_t nn_init, const T *t_init, const T *y_nodal, const T c_init, const std::vector<std::pair<int, T>> &diffusion, const T L, const size_t np, const T *p_in, const RadauIVPConfig &radau_cfg, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail)
     {
-        return build_pulse_from_dae_radau(
-            ncol, func, fjac, pjac, fpjac, fhess_vec,
-            node_twave, nn_init, t_init,
-            [&](size_t npts, const double *xi, double *y_out) {
-                interp(y_out, npts, xi, t_init, y_nodal, (ptrdiff_t)nn_init, (ptrdiff_t)node_twave);
-            },
-            c_init, diffusion, L, np, p_in, radau_cfg,
-            yhat_init, free_length, eps0, eps1, center_tail);
+        return build_pulse_from_dae_radau(ncol, func, fjac, pjac, fpjac, fhess_vec, node_twave, nn_init, t_init, [&](size_t npts, const double *xi, double *y_out) { interp(y_out, npts, xi, t_init, y_nodal, (ptrdiff_t)nn_init, (ptrdiff_t)node_twave); }, c_init, diffusion, L, np, p_in, radau_cfg, yhat_init, free_length, eps0, eps1, center_tail);
     }
 
-    PulseCollocator PulseCollocator::initFromCollocatorWithRadau(
-        const size_t ncol,
-        const Collocator &src_col,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const T L_override,
-        const RadauIVPConfig &radau_cfg,
-        const T *yhat_init,
-        const bool free_length,
-        const T eps0,
-        const T eps1,
-        const bool center_tail)
+    PulseCollocator PulseCollocator::initFromCollocatorWithRadau(const size_t ncol, const Collocator &src_col, fpjac_t fpjac, fhess_vec_t fhess_vec, const T L_override, const RadauIVPConfig &radau_cfg, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail)
     {
         Collocator &col_mut = const_cast<Collocator &>(src_col);
         const size_t np = src_col.getNParam();
@@ -2095,28 +1870,10 @@ namespace TWIST
             p_use[sps_idx] = 1.0;
         }
 
-        return build_pulse_from_dae_radau(
-            ncol, src_col.func(), src_col.fjac(), src_col.pjac(), fpjac, fhess_vec,
-            src_col.getNode(), src_col.getNNodes(), col_mut.t(),
-            [&](size_t npts, const double *xi, double *y_out) {
-                src_col.denseOutput(xi, npts, y_out);
-            },
-            src_col.waveSpeed(), src_col.getDiffusion(), L_use, np, p_use.data(), radau_cfg,
-            yhat_init, free_length, eps0, eps1, center_tail);
+        return build_pulse_from_dae_radau(ncol, src_col.func(), src_col.fjac(), src_col.pjac(), fpjac, fhess_vec, src_col.getNode(), src_col.getNNodes(), col_mut.t(), [&](size_t npts, const double *xi, double *y_out) { src_col.denseOutput(xi, npts, y_out); }, src_col.waveSpeed(), src_col.getDiffusion(), L_use, np, p_use.data(), radau_cfg, yhat_init, free_length, eps0, eps1, center_tail);
     }
 
-    void pulse_continuation_work_loop(
-        PulseCollocator &collocator,
-        const int parnum,
-        ContinuationBounds &bounds,
-        const int max_steps,
-        const std::string &name,
-        const std::string &parameter_set,
-        const std::string &parameter,
-        const std::string &tag,
-        const std::string &prefix,
-        const bool get_nullspace,
-        const bool verbose)
+    void pulse_continuation_work_loop(PulseCollocator &collocator, const int parnum, ContinuationBounds &bounds, const int max_steps, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace, const bool verbose)
     {
         bool need_to_break = false;
         bool failed_to_converge = false;
@@ -2162,8 +1919,7 @@ namespace TWIST
                     free(yp_buf);
                     double d0_f = 0.0, d1_f = 0.0;
                     collocator.endpointDistances(d0_f, d1_f);
-                    fmt::println("\n[pulse-cont] step failed (||F||={:.3e}, L={:.3e}, eps=({:.2e}, {:.2e}), ds={:.3e}); retrying with dsmin",
-                        rnorm, collocator.spatialPeriod(), d0_f, d1_f, bounds.ds);
+                    fmt::println("\n[pulse-cont] step failed (||F||={:.3e}, L={:.3e}, eps=({:.2e}, {:.2e}), ds={:.3e}); retrying with dsmin", rnorm, collocator.spatialPeriod(), d0_f, d1_f, bounds.ds);
                 }
                 else {
                     puts("\nfailed");
@@ -2191,17 +1947,7 @@ namespace TWIST
 
             double d0 = 0.0, d1 = 0.0;
             collocator.endpointDistances(d0, d1);
-            pbar.update(
-                alpha,
-                fmt::format(
-                    " | {: .6e} | c={: .4e} | L={:.3e} | eps=({:.2e},{:.2e}) | {:4d} | {:.3e} |",
-                    alpha,
-                    collocator.waveSpeed(),
-                    collocator.spatialPeriod(),
-                    d0,
-                    d1,
-                    nnodes,
-                    std::abs(bounds.ds)));
+            pbar.update(alpha, fmt::format(" | {: .6e} | c={: .4e} | L={:.3e} | eps=({:.2e},{:.2e}) | {:4d} | {:.3e} |", alpha, collocator.waveSpeed(), collocator.spatialPeriod(), d0, d1, nnodes, std::abs(bounds.ds)));
 
             const bool ds_too_small = std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon());
             const bool alpha_change_too_small = std::abs(delta_alpha) < (1e3 * std::numeric_limits<double>::epsilon() * std::max(std::abs(alpha), std::abs(alpha_prev)));
@@ -2226,6 +1972,6 @@ namespace TWIST
         pulse_sigint_received = 0;
         signal(SIGINT, SIG_DFL);
     }
-} // namespace TWIST
+} // namespace TWIST::Pulse
 
 #endif

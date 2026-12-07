@@ -1,5 +1,4 @@
-#ifndef TWIST_LINALG_H
-#define TWIST_LINALG_H
+#pragma once
 
 #include <complex>
 
@@ -147,5 +146,3 @@ void zlacpy(const char *uplo, const int m, const int n, const std::complex<doubl
 
 void zlatrn(const ptrdiff_t n, std::complex<double> *A, const ptrdiff_t ldA);
 void zggev4(const char *jobvl, const char *jobvr, const int n, std::complex<double> *A, const int ldA, std::complex<double> *B, const int ldB, std::complex<double> *alpha, std::complex<double> *beta, std::complex<double> *vl, const int ldvl, std::complex<double> *vr, const int ldvr, std::complex<double> *work, const int lwork, double *rwork, int *jpvt, int *info);
-
-#endif // TWIST_LINALG_H

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libloader.h"
 #include "shared.h"
 #include <cstddef>
 #include <string>
@@ -112,7 +113,7 @@ namespace TWIST::Local
         func_t m_func = nullptr;
         func_t m_fjac = nullptr;
         pjac_t m_pjac = nullptr;
-        void *m_lib = nullptr;
+        LibHandle m_lib;
 
         LocalMode m_mode = LocalMode::ode;
         ptrdiff_t m_nsys = 0;
@@ -161,5 +162,15 @@ namespace TWIST::Local
         {
             m_pjac(y, p, pmask, nparam, Jp_rowmajor);
         }
+    };
+
+    /// @brief Queued branch-switching task for automated local continuation traversal.
+    struct BranchTask
+    {
+        int depth = 0;
+        bool is_lc = false;
+        std::string src_branch_name;
+        int src_pt_idx = -1;
+        LocalBifType bif_type = LocalBifType::regular;
     };
 } // namespace TWIST::Local

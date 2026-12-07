@@ -2,7 +2,7 @@
 #include "bif_points/hopf_point.h"
 #include "libloader.h"
 
-namespace BranchPoint
+namespace TWIST::Bifurcation
 {
     void shift_to_origin(RP(double) alphar, RP(double) alphai, RP(double) beta, const ptrdiff_t N)
     {
@@ -56,7 +56,7 @@ namespace BranchPoint
         }
     }
 
-    void set_BBlock_as_partition(const ptrdiff_t node, const ptrdiff_t nstages, double *block, const ptrdiff_t ldblock, const double mu, const double *M, const double *A, const double *b)
+    void set_b_block_as_partition(const ptrdiff_t node, const ptrdiff_t nstages, double *block, const ptrdiff_t ldblock, const double mu, const double *M, const double *A, const double *b)
     {
         ptrdiff_t i, j, k, l;
 
@@ -81,24 +81,23 @@ namespace BranchPoint
         }
     }
 
-    void generate_matrices(const double k, TWIST::Collocator *collocator, DEV::Matrix &A, DEV::Matrix &B, DEV::BoundaryConditions *bc, DEV::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
+    void generate_matrices(const double k, TWIST::Collocator *collocator, TWIST::ColMat::Matrix &A, TWIST::ColMat::Matrix &B, TWIST::ColMat::BoundaryConditions *bc, TWIST::ColMat::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
     {
         double mu;
         ptrdiff_t i, node, nstages;
         func_t fjac;
         pjac_t pjac;
         int pmask[2];
-        void *handle;
         const double *h = collocator->h();
 
-        handle = collocator->getLibHandle();
-        fjac = (func_t)dlsym(handle, "fjac");
-        pjac = (pjac_t)dlsym(handle, "pjac");
+        const TWIST::LibHandle &handle = collocator->getLibHandle();
+        fjac = TWIST::load_symbol<func_t>(handle, "fjac");
+        pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
 
         node = collocator->getNode();
         nstages = collocator->getNStages();
 
-        // setup_M_and_D(node, M, D, , diffusion, L, speed)
+        // setup_m_and_d(node, M, D, , diffusion, L, speed)
         if (!essential) {
             bc->makePeriodic(collocator->getNode(), 0);
             zbc->makeZero(collocator->getNode(), 0);
@@ -108,16 +107,16 @@ namespace BranchPoint
 
         for (i = 0; i < A.m_nblocks; i++) {
             mu = h[i] * k;
-            Hopf::add_BBlock_to_partition(node, nstages, (A.m_partitions + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
-            Hopf::add_BBlock_to_partition(node, nstages, (A.m_partitions_mm + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
+            TWIST::Bifurcation::add_b_block_to_partition(node, nstages, (A.m_partitions + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
+            TWIST::Bifurcation::add_b_block_to_partition(node, nstages, (A.m_partitions_mm + i)->A, A.m_partitions->ldA(), mu, M, A_rk, b_rk);
 
-            set_BBlock_as_partition(node, nstages, (B.m_partitions + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
-            set_BBlock_as_partition(node, nstages, (B.m_partitions_mm + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
+            set_b_block_as_partition(node, nstages, (B.m_partitions + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
+            set_b_block_as_partition(node, nstages, (B.m_partitions_mm + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
         }
     }
 
 
-    void get_initial_eigenvector(const double k, std::valarray<double> &v, TWIST::Collocator *collocator, DEV::Matrix &A, DEV::Matrix &B, DEV::BoundaryConditions *bc, DEV::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk)
+    void get_initial_eigenvector(const double k, std::valarray<double> &v, TWIST::Collocator *collocator, TWIST::ColMat::Matrix &A, TWIST::ColMat::Matrix &B, TWIST::ColMat::BoundaryConditions *bc, TWIST::ColMat::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk)
     {
         ptrdiff_t i;
         std::valarray<double> x, y;
@@ -147,7 +146,7 @@ namespace BranchPoint
         mu += k;
     }
 
-    void refine_eigenpair(double &k, std::valarray<double> &z, TWIST::Collocator *collocator, DEV::Matrix &A, DEV::Matrix &B, DEV::BoundaryConditions *bc, DEV::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
+    void refine_eigenpair(double &k, std::valarray<double> &z, TWIST::Collocator *collocator, TWIST::ColMat::Matrix &A, TWIST::ColMat::Matrix &B, TWIST::ColMat::BoundaryConditions *bc, TWIST::ColMat::BoundaryConditions *zbc, const double *M, const double *A_rk, const double *b_rk, const bool essential)
     {
         ptrdiff_t i;
         double norm;
@@ -174,4 +173,4 @@ namespace BranchPoint
             }
         }
     }
-} // namespace BranchPoint
+} // namespace TWIST::Bifurcation

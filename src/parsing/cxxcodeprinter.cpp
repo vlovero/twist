@@ -385,7 +385,6 @@ namespace SymEngine
         std::ostringstream s;
         s << "Not supported: ";
         s << __PRETTY_FUNCTION__;
-        std::cerr << x << '\n';
         throw SymEngineException(s.str());
     }
 
@@ -591,7 +590,7 @@ namespace SymEngine
 } // namespace SymEngine
 
 
-std::string applyImplicitMultiplication(const std::string_view &exprOrig)
+std::string apply_implicit_multiplication(const std::string_view &exprOrig)
 {
     // trim white space from string_view
     // routine copied from https://terrislinenbach.medium.com/trimming-whitespace-from-a-string-view-6795e18b108f
@@ -628,10 +627,10 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
     while (i < expr.size()) {
         c = expr[i];
 
-        if (std::isalpha(c)) {
+        if (isalpha(c)) {
             j = i + 1;
             // non whitespace
-            while ((j < expr.size()) && itemNotInSet(expr[j], ' ', '+', '-', '*', '/', '^', '(', ')')) {
+            while ((j < expr.size()) && item_not_in_set(expr[j], ' ', '+', '-', '*', '/', '^', '(', ')')) {
                 j++;
             }
             // trailing whitespace
@@ -651,16 +650,16 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
                     }
                 }
                 // if next non-whitespace is not in set, apply imp mul
-                else if (itemNotInSet(expr[j], '+', '-', '*', '/', '^', '(', ')')) {
+                else if (item_not_in_set(expr[j], '+', '-', '*', '/', '^', '(', ')')) {
                     idx[nidx++] = j;
                 }
             }
             i = j - 1;
         }
-        else if (std::isdigit(c)) {
+        else if (isdigit(c)) {
             j = i + 1;
             // goto end if numeric val
-            while ((j < expr.size()) && (std::isdigit(expr[j]) || expr[j] == '.')) {
+            while ((j < expr.size()) && (isdigit(expr[j]) || expr[j] == '.')) {
                 j++;
             }
             // if whitespace, go to end of it
@@ -669,7 +668,7 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
             }
 
             // if next non whitespace char not in set, assume imp mul
-            if ((j < expr.size()) && itemNotInSet(expr[j], '+', '-', '*', '/', '^', ')')) {
+            if ((j < expr.size()) && item_not_in_set(expr[j], '+', '-', '*', '/', '^', ')')) {
                 idx[nidx++] = j;
             }
             i = j - 1;
@@ -683,7 +682,7 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
                 j++;
             }
             if ((j < expr.size())) {
-                if (std::isalpha(expr[j]) || std::isdigit(expr[j]) || (expr[j] == '(')) {
+                if (isalpha(expr[j]) || isdigit(expr[j]) || (expr[j] == '(')) {
                     idx[nidx++] = j;
                 }
             }
@@ -699,12 +698,12 @@ std::string applyImplicitMultiplication(const std::string_view &exprOrig)
 
     for (size_t jj = 0; jj < nidx; jj++) {
         j = idx[jj];
-        std::memcpy(&res[i + k], &expr[i], j - i);
+        memcpy(&res[i + k], &expr[i], j - i);
         *(&res[j + k]) = '*';
         k++;
         i = j;
     }
     j = expr.size();
-    std::memcpy(&res[i + k], &expr[i], j - i);
+    memcpy(&res[i + k], &expr[i], j - i);
     return res;
 }

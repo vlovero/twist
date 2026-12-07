@@ -19,20 +19,7 @@ namespace TWIST::Pulse
             return (*re) < 0.0;
         }
 
-        void compute_procrustes_alignment(
-            const int m,
-            const int k,
-            const RP(double) U0,
-            const RP(double) Qref,
-            RP(double) Q_out,
-            RP(double) R_out,
-            RP(double) W2T_out,
-            RP(double) sigma_out,
-            RP(double) M_buf,
-            RP(double) W1_buf,
-            RP(double) work,
-            const int lwork,
-            int *iwork)
+        void compute_procrustes_alignment(const int m, const int k, const RP(double) U0, const RP(double) Qref, RP(double) Q_out, RP(double) R_out, RP(double) W2T_out, RP(double) sigma_out, RP(double) M_buf, RP(double) W1_buf, RP(double) work, const int lwork, int *iwork)
         {
             // M = U0^T * Qref (k x k col-major)
             dgemm("T", "N", k, k, m, 1.0, U0, m, Qref, m, 0.0, M_buf, k);
@@ -49,30 +36,7 @@ namespace TWIST::Pulse
             dgemm("N", "N", m, k, k, 1.0, U0, m, R_out, k, 0.0, Q_out, m);
         }
 
-        void compute_subspace_derivative_block(
-            const int m,
-            const int k,
-            const int m_comp,
-            const RP(double) S00,
-            const RP(double) Sperp,
-            const RP(double) U0,
-            const RP(double) Uperp,
-            const RP(double) Q,
-            const RP(double) Qref,
-            const RP(double) R,
-            const RP(double) W2T,
-            const RP(double) sigma,
-            const RP(double) dB_col,
-            const RP(double) delta_y,
-            const RP(double) dyhat_q,
-            RP(double) C_syl,
-            RP(double) Y_tilde,
-            RP(double) UtQref,
-            RP(double) K_gauge,
-            RP(double) Omega_hat,
-            RP(double) Omega,
-            RP(double) dQ,
-            RP(double) out_block)
+        void compute_subspace_derivative_block(const int m, const int k, const int m_comp, const RP(double) S00, const RP(double) Sperp, const RP(double) U0, const RP(double) Uperp, const RP(double) Q, const RP(double) Qref, const RP(double) R, const RP(double) W2T, const RP(double) sigma, const RP(double) dB_col, const RP(double) delta_y, const RP(double) dyhat_q, RP(double) C_syl, RP(double) Y_tilde, RP(double) UtQref, RP(double) K_gauge, RP(double) Omega_hat, RP(double) Omega, RP(double) dQ, RP(double) out_block)
         {
             // C_syl = -Uperp^T * dB * U0  (m_comp x k)
             // First store dB * U0 (m x k) in dQ temporarily
@@ -260,12 +224,8 @@ namespace TWIST::Pulse
         const int m = (int)node;
         const size_t m2 = node * node;
 
-        auto alloc_d = [](size_t n) -> double * {
-            return (double *)calloc(n > 0 ? n : 1, sizeof(double));
-        };
-        auto alloc_i = [](size_t n) -> int * {
-            return (int *)calloc(n > 0 ? n : 1, sizeof(int));
-        };
+        auto alloc_d = [](size_t n) -> double * { return (double *)calloc(n > 0 ? n : 1, sizeof(double)); };
+        auto alloc_i = [](size_t n) -> int * { return (int *)calloc(n > 0 ? n : 1, sizeof(int)); };
 
         m_A_col = alloc_d(m2);
         m_S = alloc_d(m2);
@@ -532,20 +492,7 @@ namespace TWIST::Pulse
         dgemv("T", m, nu, 1.0, m_Qu, m, m_diff, 1, 0.0, &out[ns], 1);
     }
 
-    void ProjectionBCWorkspace::computeLinearizationBCp(
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        const RP(double) y0,
-        const RP(double) yn,
-        const RP(double) yhat,
-        const RP(double) p,
-        const int *pmask,
-        const int nparam,
-        const int sps_idx,
-        RP(double) BCp_out,
-        RP(double) dyhat_out)
+    void ProjectionBCWorkspace::computeLinearizationBCp(func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const RP(double) y0, const RP(double) yn, const RP(double) yhat, const RP(double) p, const int *pmask, const int nparam, const int sps_idx, RP(double) BCp_out, RP(double) dyhat_out)
     {
         if (nparam <= 0) {
             return;
@@ -614,24 +561,10 @@ namespace TWIST::Pulse
             double *BCp_q = &BCp_out[(size_t)q * m_node];
 
             // Top ns rows: dQs^T * (y0 - yhat) - Qs^T * dyhat_q
-            compute_subspace_derivative_block(
-                m, ns, nu,
-                m_S, &m_S[(size_t)ns * m_node + ns],
-                m_U, &m_U[(size_t)ns * m_node],
-                m_Qs, m_Qs_ref, m_Rs, m_W2Ts, m_sigmas,
-                m_dB, delta_y0, has_dyhat ? dyhat_q : nullptr,
-                m_C_syl, m_Y_tilde, m_UtQref, m_K_gauge, m_Omega_hat, m_Omega, m_dQ,
-                BCp_q);
+            compute_subspace_derivative_block(m, ns, nu, m_S, &m_S[(size_t)ns * m_node + ns], m_U, &m_U[(size_t)ns * m_node], m_Qs, m_Qs_ref, m_Rs, m_W2Ts, m_sigmas, m_dB, delta_y0, has_dyhat ? dyhat_q : nullptr, m_C_syl, m_Y_tilde, m_UtQref, m_K_gauge, m_Omega_hat, m_Omega, m_dQ, BCp_q);
 
             // Bottom nu rows: dQu^T * (yn - yhat) - Qu^T * dyhat_q
-            compute_subspace_derivative_block(
-                m, nu, ns,
-                m_S_u, &m_S_u[(size_t)nu * m_node + nu],
-                m_U_u, &m_U_u[(size_t)nu * m_node],
-                m_Qu, m_Qu_ref, m_Ru, m_W2Tu, m_sigmau,
-                m_dB, delta_yn, has_dyhat ? dyhat_q : nullptr,
-                m_C_syl, m_Y_tilde, m_UtQref, m_K_gauge, m_Omega_hat, m_Omega, m_dQ,
-                &BCp_q[ns]);
+            compute_subspace_derivative_block(m, nu, ns, m_S_u, &m_S_u[(size_t)nu * m_node + nu], m_U_u, &m_U_u[(size_t)nu * m_node], m_Qu, m_Qu_ref, m_Ru, m_W2Tu, m_sigmau, m_dB, delta_yn, has_dyhat ? dyhat_q : nullptr, m_C_syl, m_Y_tilde, m_UtQref, m_K_gauge, m_Omega_hat, m_Omega, m_dQ, &BCp_q[ns]);
         }
     }
 } // namespace TWIST::Pulse

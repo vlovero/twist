@@ -191,7 +191,7 @@ std::tuple<ptrdiff_t, double *, double *> load_profiles_from_delimited(const std
 auto load_needed_data(const std::string &spec_path, const std::string &parameter_set, const double wave_speed)
 {
     bool is_missing;
-    void *lib;
+    TWIST::LibHandle lib;
     std::string lib_path;
     func_t func_ode;
     diffusion_t diffusion;
@@ -222,8 +222,8 @@ auto load_needed_data(const std::string &spec_path, const std::string &parameter
     }
 
     // load ode rhs (needed if estimating wave speed)
-    lib = dlopen(lib_path.c_str(), RTLD_LAZY);
-    func_ode = (func_t)dlsym(lib, "func_ode");
+    lib = TWIST::open_shared_library(lib_path);
+    func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
 
     // load misc things
     diffusion = load_diffusion(doc);
@@ -261,7 +261,7 @@ auto load_needed_data(const std::string &spec_path, const std::string &parameter
 #endif
     }
 
-    return std::make_tuple(std::string{ name.get_c_str() }, node, diffusion, L, func_ode, p);
+    return std::make_tuple(std::string{ name.get_c_str() }, node, diffusion, L, func_ode, p, lib);
 }
 
 void store_initial_wave(const std::string &name, const std::string &parameter_set, const double *t, const double *u, const size_t node, const size_t Nx, const double wave_speed, const diffusion_t &diffusion)
@@ -343,7 +343,7 @@ int ImportArgs::run()
     std::tuple<long, double *, double *> res;
 
     // get needed info from spec file (name, diffusion, num states)
-    auto [name, node, diffusion, L, func_ode, p] = load_needed_data(spec_path, parameter_set, wave_speed);
+    auto [name, node, diffusion, L, func_ode, p, lib_handle] = load_needed_data(spec_path, parameter_set, wave_speed);
     if (derivatives_included) {
         node += diffusion.size();
     }
@@ -369,8 +369,7 @@ int ImportArgs::run()
         res = load_profiles_from_hdf5(data_path, node);
         break;
     default:
-        return 1;
-        break;
+        throw std::runtime_error("Unsupported import file type");
     }
 
     nx = std::get<0>(res);

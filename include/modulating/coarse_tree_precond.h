@@ -7,7 +7,7 @@
 #include "shared.h"
 #include <cstddef>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     // Parallel O(log M) cyclic binary-tree direct solver for M coupled window transfer blocks:
     //   u_w - B_w * u_{prev(w)} = f_w,   w = 0..M-1, prev(0) = M-1.
@@ -146,10 +146,10 @@ namespace TWIST
         const SpatialSlice **m_win_fine_ptrs = nullptr;
         size_t m_win_cap = 0;
 
-        DEV::BoundaryConditions m_real_bc;
-        DEV::ComplexBoundaryConditions m_complex_bc;
-        DEV::Matrix *m_c_mats = nullptr;         // nt banded coarse matrices (st_c = 1)
-        DEV::ComplexMatrix *m_c_cmats = nullptr; // nt banded coarse complex matrices (st_c = 2)
+        TWIST::ColMat::BoundaryConditions m_real_bc;
+        TWIST::ColMat::ComplexBoundaryConditions m_complex_bc;
+        TWIST::ColMat::Matrix *m_c_mats = nullptr;         // nt banded coarse matrices (st_c = 1)
+        TWIST::ColMat::ComplexMatrix *m_c_cmats = nullptr; // nt banded coarse complex matrices (st_c = 2)
         size_t m_c_mats_cap = 0;
 
         double *m_fjac_buf = nullptr;
@@ -223,4 +223,4 @@ namespace TWIST
 
         CyclicWindowTree m_tree;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

@@ -60,7 +60,7 @@ template <typename T>
 inline void verify_same(const std::string &name, const T a, const T b)
 {
     if (a != b) {
-        throw name;
+        throw std::runtime_error(name);
     }
 }
 

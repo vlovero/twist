@@ -11,7 +11,7 @@
 
 extern "C" void zgesdd_(const char *jobz, const int *m, const int *n, std::complex<double> *A, const int *lda, double *S, std::complex<double> *U, const int *ldu, std::complex<double> *VT, const int *ldvt, std::complex<double> *work, const int *lwork, double *rwork, int *iwork, int *info);
 
-namespace Krylov
+namespace TWIST::Krylov
 {
     namespace internal
     {
@@ -28,9 +28,9 @@ namespace Krylov
 
 
         template <typename data_t>
-        void gesdd(const char *jobz, const int m, const int n, data_t *A, const int lda, typename type_of_data<data_t>::type *S, data_t *U, const int ldu, data_t *VT, const int ldvt, data_t *work, int lwork, int *iwork, int *info)
+        void gesdd(const char *jobz, const int m, const int n, data_t *A, const int lda, typename TypeOfData<data_t>::type *S, data_t *U, const int ldu, data_t *VT, const int ldvt, data_t *work, int lwork, int *iwork, int *info)
         {
-            using real_t = typename type_of_data<data_t>::type;
+            using real_t = typename TypeOfData<data_t>::type;
             int mn, mx, lrwork;
             real_t *rwork = (real_t *)work;
 
@@ -57,7 +57,7 @@ namespace Krylov
     } // namespace internal
 
     template <typename A_Op_t, typename M_Op_t, typename data_t>
-    int bicgstab(A_Op_t &A, M_Op_t &M, size_t n, RP(data_t) x, const RP(data_t) b, RP(data_t) work, int maxiter, typename type_of_data<data_t>::type atol, typename type_of_data<data_t>::type rhotol, typename type_of_data<data_t>::type omegatol, int *niters, const bool verbose = false)
+    int bicgstab(A_Op_t &A, M_Op_t &M, size_t n, RP(data_t) x, const RP(data_t) b, RP(data_t) work, int maxiter, typename TypeOfData<data_t>::type atol, typename TypeOfData<data_t>::type rhotol, typename TypeOfData<data_t>::type omegatol, int *niters, const bool verbose = false)
     {
         data_t *r, *p, *v, *s, *t, *rtilde, *phat, *shat;
         data_t rho, rho_prev, omega, alpha, beta, rv;
@@ -205,10 +205,10 @@ namespace Krylov
     }
 
     template <typename A_Op_t, typename M_Op_t, typename data_t>
-    int block_bicgstab(A_Op_t A, M_Op_t M, int n, int nrhs, data_t *__restrict X, const data_t *__restrict B, data_t *__restrict work, int &lwork, int maxiter, typename type_of_data<data_t>::type atol, typename type_of_data<data_t>::type rhotol, int *niters, const bool verbose)
+    int block_bicgstab(A_Op_t A, M_Op_t M, int n, int nrhs, data_t *__restrict X, const data_t *__restrict B, data_t *__restrict work, int &lwork, int maxiter, typename TypeOfData<data_t>::type atol, typename TypeOfData<data_t>::type rhotol, int *niters, const bool verbose)
     {
         // constexpr bool use_complex = is_complex<data_t>();
-        using real_t = typename type_of_data<data_t>::type;
+        using real_t = typename TypeOfData<data_t>::type;
         const int n_nrhs = n * nrhs;
         const int nrhs2 = nrhs * nrhs;
         // const bool work_query = lwork == -1;
@@ -428,4 +428,4 @@ namespace Krylov
         }
         return maxiter;
     }
-} // namespace Krylov
+} // namespace TWIST::Krylov

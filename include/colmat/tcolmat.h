@@ -19,7 +19,7 @@ extern "C" {
     void zger_(const int *m, const int *n, const std::complex<double> *alpha, const std::complex<double> *x, const int *incx, const std::complex<double> *y, const int *incy, std::complex<double> *a, const int *lda);
 }
 
-namespace DEV
+namespace TWIST::ColMat
 {
     namespace linalg
     {
@@ -258,7 +258,7 @@ namespace DEV
         }
 
         template <typename data_t>
-        inline typename type_of_data<data_t>::type pivot_mag(const data_t &x)
+        inline typename TypeOfData<data_t>::type pivot_mag(const data_t &x)
         {
             if constexpr (is_complex<data_t>()) {
                 return std::abs(x.real()) + std::abs(x.imag());
@@ -272,7 +272,7 @@ namespace DEV
         void lacomp(const ptrdiff_t n, const ptrdiff_t m, const RP(data_t) A, const ptrdiff_t ldA, ptrdiff_t *ipiv, ptrdiff_t *jpiv)
         {
             ptrdiff_t i, j, imax, jmax;
-            typename type_of_data<data_t>::type dmax, tmp;
+            typename TypeOfData<data_t>::type dmax, tmp;
 
             imax = 0;
             jmax = 0;
@@ -295,7 +295,7 @@ namespace DEV
         void larook(const ptrdiff_t n, const ptrdiff_t m, const RP(data_t) A, const ptrdiff_t ldA, ptrdiff_t *ipiv, ptrdiff_t *jpiv)
         {
             bool col;
-            typename type_of_data<data_t>::type dmax, tmp, refmax;
+            typename TypeOfData<data_t>::type dmax, tmp, refmax;
             ptrdiff_t j, imax, jmax, itmp;
 
             imax = 0;
@@ -573,7 +573,7 @@ namespace DEV
 
     namespace internal
     {
-        using namespace DEV::linalg;
+        using namespace TWIST::ColMat::linalg;
 
         template <typename data_t>
         ptrdiff_t memory_chunk_size(const ptrdiff_t bsize, const ptrdiff_t node, const ptrdiff_t nparam)
@@ -1224,22 +1224,22 @@ namespace DEV
                 const ptrdiff_t len = bsize - node;
 
                 data_t *R = &y[partition_num * bsize];
-                data_t *xL = &x[partition_num * bsize];
-                data_t *xC = xL + node;
-                data_t *xR = xL + bsize;
+                data_t *x_l = &x[partition_num * bsize];
+                data_t *x_c = x_l + node;
+                data_t *x_r = x_l + bsize;
                 data_t *K = &x[nx - nparam];
 
-                gemv<data_t>("N", len, node, -1.0, A, bsize, xL, 1, 1.0, R, 1);
-                gemv<data_t>("N", len, node, -1.0, &A[bsize * bsize], bsize, xR, 1, 1.0, R, 1);
+                gemv<data_t>("N", len, node, -1.0, A, bsize, x_l, 1, 1.0, R, 1);
+                gemv<data_t>("N", len, node, -1.0, &A[bsize * bsize], bsize, x_r, 1, 1.0, R, 1);
                 if (nparam > 0) {
                     gemv<data_t>("N", len, nparam, -1.0, C, bsize, K, 1, 1.0, R, 1);
                 }
-                memcpy(xC, R, len * sizeof(data_t));
-                trsm<data_t>("L", "U", "N", "N", len, 1, 1.0, LU, bsize, xC, nx);
+                memcpy(x_c, R, len * sizeof(data_t));
+                trsm<data_t>("L", "U", "N", "N", len, 1, 1.0, LU, bsize, x_c, nx);
 
                 for (i = len - 1; i >= 0; i--) {
                     if (jpiv[i] != i) {
-                        std::swap(xC[i], xC[jpiv[i]]);
+                        std::swap(x_c[i], x_c[jpiv[i]]);
                     }
                 }
             }
@@ -1251,24 +1251,24 @@ namespace DEV
                 const ptrdiff_t len = bsize - node;
 
                 data_t *R = &y[partition_num * bsize];
-                data_t *xL = &x[partition_num * bsize];
-                data_t *xC = xL + node;
-                data_t *xR = xL + bsize;
+                data_t *x_l = &x[partition_num * bsize];
+                data_t *x_c = x_l + node;
+                data_t *x_r = x_l + bsize;
                 data_t *K = &x[nx - nparam];
 
-                DEV::linalg::gemm<data_t>("N", "N", len, nrhs, node, -1.0, A, bsize, xL, nx, 1.0, R, nx);
-                DEV::linalg::gemm<data_t>("N", "N", len, nrhs, node, -1.0, &A[bsize * bsize], bsize, xR, nx, 1.0, R, nx);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", len, nrhs, node, -1.0, A, bsize, x_l, nx, 1.0, R, nx);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", len, nrhs, node, -1.0, &A[bsize * bsize], bsize, x_r, nx, 1.0, R, nx);
                 if (nparam > 0) {
-                    DEV::linalg::gemm<data_t>("N", "N", len, nrhs, nparam, -1.0, C, bsize, K, nx, 1.0, R, nx);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", len, nrhs, nparam, -1.0, C, bsize, K, nx, 1.0, R, nx);
                 }
-                lacpy("A", len, nrhs, R, nx, xC, nx);
-                trsm<data_t>("L", "U", "N", "N", len, nrhs, 1.0, LU, bsize, xC, nx);
+                lacpy("A", len, nrhs, R, nx, x_c, nx);
+                trsm<data_t>("L", "U", "N", "N", len, nrhs, 1.0, LU, bsize, x_c, nx);
 
                 for (j = 0; j < nrhs; j++) {
-                    data_t *xCj = &xC[j * nx];
+                    data_t *x_cj = &x_c[j * nx];
                     for (i = len - 1; i >= 0; i--) {
                         if (jpiv[i] != i) {
-                            std::swap(xCj[i], xCj[jpiv[i]]);
+                            std::swap(x_cj[i], x_cj[jpiv[i]]);
                         }
                     }
                 }
@@ -2367,9 +2367,7 @@ namespace DEV
                 const ptrdiff_t bc_row = N - node - nparam;
                 const ptrdiff_t p_col = N - nparam;
                 data_t *M = (data_t *)calloc((size_t)(N * N), sizeof(data_t));
-                auto set_entry = [&](const ptrdiff_t r, const ptrdiff_t c, const data_t &val) {
-                    M[forder ? (c * N + r) : (r * N + c)] = val;
-                };
+                auto set_entry = [&](const ptrdiff_t r, const ptrdiff_t c, const data_t &val) { M[forder ? (c * N + r) : (r * N + c)] = val; };
 
                 for (ptrdiff_t i = 0; i < m_nblocks; i++) {
                     const Partition<data_t> &partition = (m_partitions_mm != nullptr) ? m_partitions_mm[i] : m_partitions[i];
@@ -2471,7 +2469,7 @@ namespace DEV
 
                 // Iterative refinement is only needed when nparam > 0 (nparam == 0 cyclic reduction is exact)
                 if (nparam > 0) {
-                    using real_t = typename type_of_data<data_t>::type;
+                    using real_t = typename TypeOfData<data_t>::type;
                     const real_t vnorm = norm2(v, Ns);
                     if (vnorm > (real_t)0) {
                         const real_t eps = std::pow((real_t)0.5, 52);
@@ -2486,7 +2484,7 @@ namespace DEV
                             m_S->solve(in, out);
                             return 0;
                         };
-                        Krylov::bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, w, v, &m_work[3 * N], 10, atol, rhotol, omegatol, &niters, false);
+                        TWIST::Krylov::bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, w, v, &m_work[3 * N], 10, atol, rhotol, omegatol, &niters, false);
                     }
                 }
 
@@ -2515,7 +2513,7 @@ namespace DEV
                 if (nrhs > 1 && nparam > 0) {
                     using fake_t = int (*)(const data_t *, data_t *, size_t, size_t);
                     int lwork = -1;
-                    Krylov::block_bicgstab<fake_t, fake_t, data_t>(NULL, NULL, size(), nrhs, NULL, NULL, NULL, lwork, 0, 0.0, 0.0, NULL, false);
+                    TWIST::Krylov::block_bicgstab<fake_t, fake_t, data_t>(NULL, NULL, size(), nrhs, NULL, NULL, NULL, lwork, 0, 0.0, 0.0, NULL, false);
                     return nrhs * (10 * N + 3 * M) + lwork;
                 }
                 return nrhs * (10 * N + 3 * M);
@@ -2580,7 +2578,7 @@ namespace DEV
                 m_S->solve(v, w, nrhs);
 
                 if (nparam > 0) {
-                    using real_t = typename type_of_data<data_t>::type;
+                    using real_t = typename TypeOfData<data_t>::type;
                     const real_t eps = std::pow((real_t)0.5, 52);
                     int lwork = (int)(getLWork(nrhs) - 3 * N * nrhs);
                     auto A_Op = [this](const data_t *in, data_t *out, size_t, size_t nrhs) {
@@ -2595,7 +2593,7 @@ namespace DEV
                         const int blk = std::min<int>(32, (int)(nrhs - i));
                         const real_t vnorm = norm2(&v[i * Ns], (size_t)blk * (size_t)Ns);
                         if (vnorm > (real_t)0) {
-                            Krylov::block_bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, blk, &w[i * Ns], &v[i * Ns], &m_work[3 * N * nrhs], lwork, 10, (real_t)Ns * eps * vnorm, eps * eps * vnorm * vnorm, &niters, false);
+                            TWIST::Krylov::block_bicgstab<decltype(A_Op), decltype(M_Op), data_t>(A_Op, M_Op, Ns, blk, &w[i * Ns], &v[i * Ns], &m_work[3 * N * nrhs], lwork, 10, (real_t)Ns * eps * vnorm, eps * eps * vnorm * vnorm, &niters, false);
                         }
                     }
                 }
@@ -2632,20 +2630,20 @@ namespace DEV
                 // main blocks
                 for (i = 0; i < m_nblocks; i++) {
                     partition = &m_partitions_mm[i];
-                    DEV::linalg::gemv<data_t>("N", nrowA, ncolA, alpha, partition->A, nrowA, &x[i * nrowA], 1, beta, &y[i * nrowA], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", nrowA, ncolA, alpha, partition->A, nrowA, &x[i * nrowA], 1, beta, &y[i * nrowA], 1);
                     if (ncolC > 0) {
-                        DEV::linalg::gemv<data_t>("N", nrowA, ncolC, alpha, partition->C, nrowA, &x[N - ncolC], 1, 1.0, &y[i * nrowA], 1);
+                        TWIST::ColMat::linalg::gemv<data_t>("N", nrowA, ncolC, alpha, partition->C, nrowA, &x[N - ncolC], 1, 1.0, &y[i * nrowA], 1);
                     }
                 }
 
                 // boundary conditions
-                DEV::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC0, node, x, 1, beta, &y[N - node - ncolC], 1);
-                DEV::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC1, node, &x[N - node - ncolC], 1, 1.0, &y[N - node - ncolC], 1);
+                TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC0, node, x, 1, beta, &y[N - node - ncolC], 1);
+                TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC1, node, &x[N - node - ncolC], 1, 1.0, &y[N - node - ncolC], 1);
                 if (ncolC > 0) {
-                    DEV::linalg::gemv<data_t>("N", node, ncolC, alpha, m_bc->BCp, node, &x[N - ncolC], 1, 1.0, &y[N - node - ncolC], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", node, ncolC, alpha, m_bc->BCp, node, &x[N - ncolC], 1, 1.0, &y[N - node - ncolC], 1);
 
                     // last rows
-                    DEV::linalg::gemv<data_t>("N", ncolC, N, alpha, m_V_mm, ncolC, x, 1, beta, &y[N - ncolC], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", ncolC, N, alpha, m_V_mm, ncolC, x, 1, beta, &y[N - ncolC], 1);
                 }
             }
 
@@ -2666,20 +2664,20 @@ namespace DEV
                 // main blocks
                 for (i = 0; i < m_nblocks; i++) {
                     partition = &m_partitions_mm[i];
-                    DEV::linalg::gemm<data_t>("N", "N", nrowA, nrhs, ncolA, alpha, partition->A, nrowA, &x[i * nrowA], N, beta, &y[i * nrowA], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", nrowA, nrhs, ncolA, alpha, partition->A, nrowA, &x[i * nrowA], N, beta, &y[i * nrowA], N);
                     if (ncolC > 0) {
-                        DEV::linalg::gemm<data_t>("N", "N", nrowA, nrhs, ncolC, alpha, partition->C, nrowA, &x[N - ncolC], N, 1.0, &y[i * nrowA], N);
+                        TWIST::ColMat::linalg::gemm<data_t>("N", "N", nrowA, nrhs, ncolC, alpha, partition->C, nrowA, &x[N - ncolC], N, 1.0, &y[i * nrowA], N);
                     }
                 }
 
                 // boundary conditions
-                DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC0, node, x, N, beta, &y[bc_idx], N);
-                DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC1, node, &x[bc_idx], N, 1.0, &y[bc_idx], N);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC0, node, x, N, beta, &y[bc_idx], N);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC1, node, &x[bc_idx], N, 1.0, &y[bc_idx], N);
                 if (ncolC > 0) {
-                    DEV::linalg::gemm<data_t>("N", "N", node, nrhs, ncolC, alpha, m_bc->BCp, node, &x[N - ncolC], N, 1.0, &y[bc_idx], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, ncolC, alpha, m_bc->BCp, node, &x[N - ncolC], N, 1.0, &y[bc_idx], N);
 
                     // last rows
-                    DEV::linalg::gemm<data_t>("N", "N", ncolC, nrhs, N, alpha, m_V_mm, ncolC, x, N, beta, &y[N - ncolC], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", ncolC, nrhs, N, alpha, m_V_mm, ncolC, x, N, beta, &y[N - ncolC], N);
                 }
             }
 
@@ -2703,27 +2701,27 @@ namespace DEV
                     x0 = &x[(i + 0) * node];
                     x1 = &x[(i + 1) * node];
 
-                    DEV::linalg::gemv<data_t>("N", node, node, alpha, partition->ALs(), ldX, x0, 1, beta, &y[i * node], 1);
-                    DEV::linalg::gemv<data_t>("N", node, node, alpha, partition->ARs(), ldX, x1, 1, 1.0, &y[i * node], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, partition->ALs(), ldX, x0, 1, beta, &y[i * node], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, partition->ARs(), ldX, x1, 1, 1.0, &y[i * node], 1);
                     if (nparam > 0) {
-                        DEV::linalg::gemv<data_t>("N", node, nparam, alpha, partition->Cs(), ldX, xp, 1, 1.0, &y[i * node], 1);
+                        TWIST::ColMat::linalg::gemv<data_t>("N", node, nparam, alpha, partition->Cs(), ldX, xp, 1, 1.0, &y[i * node], 1);
                     }
                 }
 
                 // boundary conditions
-                DEV::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC0, node, x, 1, beta, &y[N - node - nparam], 1);
-                DEV::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC1, node, &x[N - node - nparam], 1, 1.0, &y[N - node - nparam], 1);
+                TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC0, node, x, 1, beta, &y[N - node - nparam], 1);
+                TWIST::ColMat::linalg::gemv<data_t>("N", node, node, alpha, m_bc->BC1, node, &x[N - node - nparam], 1, 1.0, &y[N - node - nparam], 1);
                 if (nparam > 0) {
-                    DEV::linalg::gemv<data_t>("N", node, nparam, alpha, m_bc->BCp, node, &x[N - nparam], 1, 1.0, &y[N - node - nparam], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", node, nparam, alpha, m_bc->BCp, node, &x[N - nparam], 1, 1.0, &y[N - node - nparam], 1);
 
                     // last rows
                     for (i = 0; i < nparam; i++) {
                         y[N - nparam + i] *= beta;
                     }
                     for (i = 0; i < (m_nblocks + 1); i++) {
-                        DEV::linalg::gemv<data_t>("N", nparam, node, alpha, &m_prows[i * ldX * nparam], nparam, &x[i * node], 1, 1.0, &y[N - nparam], 1);
+                        TWIST::ColMat::linalg::gemv<data_t>("N", nparam, node, alpha, &m_prows[i * ldX * nparam], nparam, &x[i * node], 1, 1.0, &y[N - nparam], 1);
                     }
-                    DEV::linalg::gemv<data_t>("N", nparam, nparam, alpha, m_D, nparam, &x[N - nparam], 1, 1.0, &y[N - nparam], 1);
+                    TWIST::ColMat::linalg::gemv<data_t>("N", nparam, nparam, alpha, m_D, nparam, &x[N - nparam], 1, 1.0, &y[N - nparam], 1);
                 }
             }
 
@@ -2747,25 +2745,25 @@ namespace DEV
                     x0 = &x[(i + 0) * node];
                     x1 = &x[(i + 1) * node];
 
-                    DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, partition->ALs(), ldX, x0, N, beta, &y[i * node], N);
-                    DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, partition->ARs(), ldX, x1, N, 1.0, &y[i * node], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, partition->ALs(), ldX, x0, N, beta, &y[i * node], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, partition->ARs(), ldX, x1, N, 1.0, &y[i * node], N);
                     if (nparam > 0) {
-                        DEV::linalg::gemm<data_t>("N", "N", node, nrhs, nparam, alpha, partition->Cs(), ldX, xp, N, 1.0, &y[i * node], N);
+                        TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, nparam, alpha, partition->Cs(), ldX, xp, N, 1.0, &y[i * node], N);
                     }
                 }
 
                 // boundary conditions
-                DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC0, node, x, N, beta, &y[N - node - nparam], N);
-                DEV::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC1, node, &x[N - node - nparam], N, 1.0, &y[N - node - nparam], N);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC0, node, x, N, beta, &y[N - node - nparam], N);
+                TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, node, alpha, m_bc->BC1, node, &x[N - node - nparam], N, 1.0, &y[N - node - nparam], N);
                 if (nparam > 0) {
-                    DEV::linalg::gemm<data_t>("N", "N", node, nrhs, nparam, alpha, m_bc->BCp, node, &x[N - nparam], N, 1.0, &y[N - node - nparam], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", node, nrhs, nparam, alpha, m_bc->BCp, node, &x[N - nparam], N, 1.0, &y[N - node - nparam], N);
 
                     // last rows
                     for (i = 0; i < (m_nblocks + 1); i++) {
                         data_t current_beta = (i == 0) ? beta : 1.0;
-                        DEV::linalg::gemm<data_t>("N", "N", nparam, nrhs, node, alpha, &m_prows[i * ldX * nparam], nparam, &x[i * node], N, current_beta, &y[N - nparam], N);
+                        TWIST::ColMat::linalg::gemm<data_t>("N", "N", nparam, nrhs, node, alpha, &m_prows[i * ldX * nparam], nparam, &x[i * node], N, current_beta, &y[N - nparam], N);
                     }
-                    DEV::linalg::gemm<data_t>("N", "N", nparam, nrhs, nparam, alpha, m_D, nparam, &x[N - nparam], N, 1.0, &y[N - nparam], N);
+                    TWIST::ColMat::linalg::gemm<data_t>("N", "N", nparam, nrhs, nparam, alpha, m_D, nparam, &x[N - nparam], N, 1.0, &y[N - nparam], N);
                 }
             }
         };
@@ -2776,4 +2774,4 @@ namespace DEV
 
     typedef BoundaryConditionsBlocks<double> BoundaryConditions;
     typedef BoundaryConditionsBlocks<std::complex<double>> ComplexBoundaryConditions;
-} // namespace DEV
+} // namespace TWIST::ColMat

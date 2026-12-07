@@ -1,6 +1,4 @@
-
-#ifndef COLLOCATION_GL10_H
-#define COLLOCATION_GL10_H
+#pragma once
 
 #include <array>
 
@@ -23,4 +21,3 @@ namespace TWIST
     } // namespace GL10
 } // namespace TWIST
 
-#endif // COLLOCATION_GL10_H

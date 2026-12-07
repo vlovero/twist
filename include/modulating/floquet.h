@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     struct FloquetSpectrum
     {
@@ -19,6 +19,21 @@ namespace TWIST
         double trivial_err = 0.0;
         int trivial_idx[2] = { -1, -1 };
         double max_nontrivial_mag = 0.0;
+    };
+
+    /// @brief Per-element complex spatial condenser workspace used in Bloch-Floquet evaluation.
+    struct ComplexCondenser
+    {
+        using complex_t = std::complex<double>;
+        const SpatialSlice *slice = nullptr;
+        size_t st = 0;
+        size_t n_space = 0;
+        double dtau_T = 1.0;
+        TWIST::ColMat::ComplexBoundaryConditions bc;
+        TWIST::ColMat::ComplexMatrix mats[4]; // one per eigenvalue lambda_k of (A^R)^(-1)
+        complex_t Vc[16];
+        complex_t Vc_inv[16];
+        complex_t lam[4];
     };
 
     class FloquetAnalyzer
@@ -39,6 +54,6 @@ namespace TWIST
         void computeBloch(size_t nt, size_t st, const SpatialSlice *slices, const SparseDenseOutputOp *transfers, const double *y_stages, const double *dtau, double T, const double *p, double gamma, std::vector<double> &out_mu_real, std::vector<double> &out_mu_imag, size_t neig = 8, size_t nsub = 20, double tol = 1e-9);
 
     private:
-        Krylov::PeriodicKSResult m_ks_result;
+        TWIST::Krylov::PeriodicKSResult m_ks_result;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

@@ -66,10 +66,10 @@ struct TestDGGEV4Args : public argparse::Args
 
         fmt::println("generating synthetic system");
         // generate test data Q and Z
-        Krylov::better::generate_random_matrix(Q, n * n, seed + 0);
-        Krylov::better::generate_random_matrix(Z, n * n, seed + 1);
-        Krylov::better::generate_random_matrix(alphar_ans, n, seed + 2);
-        Krylov::better::generate_random_matrix(beta_ans, n, seed + 3);
+        TWIST::Krylov::generate_random_matrix(Q, n * n, seed + 0);
+        TWIST::Krylov::generate_random_matrix(Z, n * n, seed + 1);
+        TWIST::Krylov::generate_random_matrix(alphar_ans, n, seed + 2);
+        TWIST::Krylov::generate_random_matrix(beta_ans, n, seed + 3);
         dgeqrf(n, n, Q, n, tau, work, lwork, info);
         dorgqr(n, n, n, Q, n, tau, work, lwork, info);
         dgeqrf(n, n, Z, n, tau, work, lwork, info);

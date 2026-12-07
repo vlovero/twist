@@ -75,7 +75,7 @@ ptrdiff_t adapt(const double eps, const ptrdiff_t Nx, const double *x, const ptr
     return N_opt;
 }
 
-void solve_vanderT(const ptrdiff_t n, const double *alpha, const double *b, double *x)
+void solve_vander_t(const ptrdiff_t n, const double *alpha, const double *b, double *x)
 {
     ptrdiff_t k, j;
     for (k = 0; k < n; k++) {
@@ -96,7 +96,7 @@ void solve_vanderT(const ptrdiff_t n, const double *alpha, const double *b, doub
     }
 }
 
-void kron(const sparse::COOMatrix &A, const sparse::COOMatrix &B, sparse::COOMatrix &C)
+void kron(const TWIST::Sparse::COOMatrix &A, const TWIST::Sparse::COOMatrix &B, TWIST::Sparse::COOMatrix &C)
 {
     const int64_t Annz = A.nnz;
     const int64_t Bnnz = B.nnz;
@@ -123,7 +123,7 @@ void kron(const sparse::COOMatrix &A, const sparse::COOMatrix &B, sparse::COOMat
     }
 }
 
-void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &L2, const diffusion_t &diffusion, sparse::COOMatrix &tmp)
+void construct_l2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &L2, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp)
 {
     ptrdiff_t i, j;
     double alpha[3] = { 0, 0, 0 };
@@ -132,7 +132,7 @@ void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     double *data;
     int64_t *irow;
     int64_t *icol;
-    sparse::COOMatrix D;
+    TWIST::Sparse::COOMatrix D;
 
     D.setNNZ(diffusion.size());
     D.reshape(node, node);
@@ -148,7 +148,7 @@ void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
         j = (Nx - 1 + i) % Nx;
         alpha[0] = i ? x[j] - x[j + 1] : x[j - 1] - x[j];
         alpha[2] = (i != (Nx - 1)) ? (x[(j + 2) % Nx] - x[(j + 1) % Nx]) : (x[1] - x[0]);
-        solve_vanderT(3, alpha, rhs, coeffs);
+        solve_vander_t(3, alpha, rhs, coeffs);
         for (j = 0; j < 3; j++) {
             *data++ = coeffs[j];
             *irow++ = i;
@@ -165,7 +165,7 @@ void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     kron(tmp, D, L2);
 }
 
-void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &DL, const diffusion_t &diffusion, sparse::COOMatrix &tmp)
+void construct_dl_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &DL, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp)
 {
     ptrdiff_t i, j;
     double alpha[3] = { 0, 0, 0 };
@@ -174,7 +174,7 @@ void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     double *data;
     int64_t *irow;
     int64_t *icol;
-    sparse::COOMatrix D;
+    TWIST::Sparse::COOMatrix D;
 
     D.setNNZ(diffusion.size());
     D.reshape(node, node);
@@ -201,7 +201,7 @@ void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
             alpha[1] = -(x[i] - x[i - 1]);
             break;
         }
-        solve_vanderT(3, alpha, rhs, coeffs);
+        solve_vander_t(3, alpha, rhs, coeffs);
         for (j = 0; j < 3; j++) {
             *data++ = coeffs[j];
             *irow++ = i;
@@ -218,7 +218,7 @@ void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     kron(tmp, D, DL);
 }
 
-void construct_DC_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &DC, const diffusion_t &diffusion, sparse::COOMatrix &tmp)
+void construct_dc_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &DC, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp)
 {
     ptrdiff_t i, j;
     double alpha[3] = { 0, 0, 0 };
@@ -227,7 +227,7 @@ void construct_DC_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     double *data;
     int64_t *irow;
     int64_t *icol;
-    sparse::COOMatrix D;
+    TWIST::Sparse::COOMatrix D;
 
     D.setNNZ(diffusion.size());
     D.reshape(node, node);
@@ -243,7 +243,7 @@ void construct_DC_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
         j = (Nx - 1 + i) % Nx;
         alpha[0] = i ? x[j] - x[j + 1] : x[j - 1] - x[j];
         alpha[2] = (i != (Nx - 1)) ? (x[(j + 2) % Nx] - x[(j + 1) % Nx]) : (x[1] - x[0]);
-        solve_vanderT(3, alpha, rhs, coeffs);
+        solve_vander_t(3, alpha, rhs, coeffs);
         for (j = 0; j < 3; j++) {
             *data++ = coeffs[j];
             *irow++ = i;
@@ -260,9 +260,9 @@ void construct_DC_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const doub
     kron(tmp, D, DC);
 }
 
-namespace frozen
+namespace TWIST::Simulation::Frozen
 {
-    void kron(const sparse::COOMatrix &A, const sparse::COOMatrix &B, sparse::COOMatrix &C)
+    void kron(const TWIST::Sparse::COOMatrix &A, const TWIST::Sparse::COOMatrix &B, TWIST::Sparse::COOMatrix &C)
     {
         const int64_t Annz = A.nnz;
         const int64_t Bnnz = B.nnz;
@@ -289,7 +289,7 @@ namespace frozen
         }
     }
 
-    void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &L2, const diffusion_t &diffusion, sparse::COOMatrix &tmp)
+    void construct_l2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &L2, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp)
     {
         ptrdiff_t i, j;
         double alpha[3] = { 0, 0, 0 };
@@ -298,7 +298,7 @@ namespace frozen
         double *data;
         int64_t *irow;
         int64_t *icol;
-        sparse::COOMatrix D;
+        TWIST::Sparse::COOMatrix D;
 
         D.setNNZ(diffusion.size());
         D.reshape(node, node);
@@ -314,7 +314,7 @@ namespace frozen
             j = (Nx - 1 + i) % Nx;
             alpha[0] = i ? x[j] - x[j + 1] : x[j - 1] - x[j];
             alpha[2] = (i != (Nx - 1)) ? (x[(j + 2) % Nx] - x[(j + 1) % Nx]) : (x[1] - x[0]);
-            solve_vanderT(3, alpha, rhs, coeffs);
+            solve_vander_t(3, alpha, rhs, coeffs);
             for (j = 0; j < 3; j++) {
                 *data++ = coeffs[j];
                 *irow++ = i;
@@ -331,7 +331,7 @@ namespace frozen
         kron(tmp, D, L2);
     }
 
-    void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &DL, const diffusion_t &diffusion, sparse::COOMatrix &tmp)
+    void construct_dl_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &DL, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp)
     {
         ptrdiff_t i, j;
         double alpha[3] = { 0, 0, 0 };
@@ -340,7 +340,7 @@ namespace frozen
         double *data;
         int64_t *irow;
         int64_t *icol;
-        sparse::COOMatrix D;
+        TWIST::Sparse::COOMatrix D;
 
         D.setNNZ(diffusion.size());
         D.reshape(node, node);
@@ -367,7 +367,7 @@ namespace frozen
                 alpha[1] = -(x[i] - x[i - 1]);
                 break;
             }
-            solve_vanderT(3, alpha, rhs, coeffs);
+            solve_vander_t(3, alpha, rhs, coeffs);
             for (j = 0; j < 3; j++) {
                 *data++ = coeffs[j];
                 *irow++ = i;
@@ -385,7 +385,7 @@ namespace frozen
     }
 
     template <typename SDIRK_T, typename fpde_t>
-    inline bool quasi_newton_sdirk(RP(double) Z, RP(double) F, sparse::RealCSCMatrix &jac, RP(double) tmp, const double tn, const size_t Nx, const size_t node, RP(double) rn, RP(double) dz, fpde_t fpde, const double h, const double *yn, const double rtol)
+    inline bool quasi_newton_sdirk(RP(double) Z, RP(double) F, TWIST::Sparse::RealCSCMatrix &jac, RP(double) tmp, const double tn, const size_t Nx, const size_t node, RP(double) rn, RP(double) dz, fpde_t fpde, const double h, const double *yn, const double rtol)
     {
         const double tol = std::max(10 * std::numeric_limits<double>::epsilon() / rtol, std::min(0.03, std::sqrt(rtol)));
         constexpr int MAX_ITER = 100;
@@ -470,4 +470,4 @@ namespace frozen
         return converged;
     }
 
-} // namespace frozen
+} // namespace TWIST::Simulation::Frozen

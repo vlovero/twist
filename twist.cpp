@@ -1,7 +1,9 @@
+#include "H5Cpp.h"
 #include "argparse/argparse.hpp"
 #include "cli/cli.h"
+#include "cli/colors.h"
 #include "fmt/base.h"
-#include <stdexcept>
+#include <exception>
 
 int main(int argc, char **argv)
 {
@@ -17,8 +19,16 @@ int main(int argc, char **argv)
         }
         return args.run_subcommands();
     }
-    catch (const std::runtime_error &e) {
-        fmt::println(stderr, "{}", e.what());
+    catch (const H5::Exception &e) {
+        fmt::println(stderr, COLOR_RED "HDF5 Error ({}): {}" COLOR_RESET, e.getFuncName(), e.getDetailMsg());
+        return 1;
+    }
+    catch (const std::exception &e) {
+        fmt::println(stderr, COLOR_RED "Error: {}" COLOR_RESET, e.what());
+        return 1;
+    }
+    catch (...) {
+        fmt::println(stderr, COLOR_RED "Error: unknown exception occurred" COLOR_RESET);
         return 1;
     }
 }

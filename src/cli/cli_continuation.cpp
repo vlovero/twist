@@ -18,7 +18,7 @@ int ContinuationArgs::run()
     int parnum;
     std::string name;
     TWIST::Collocator collocator;
-    void *lib;
+    TWIST::LibHandle lib;
 
     if (!std::filesystem::exists(model)) {
         throw std::runtime_error(fmt::format("file {} does not exist", model));
@@ -26,8 +26,7 @@ int ContinuationArgs::run()
 
     if (from_data.size() != 0) {
         if (from_data.size() != 2) {
-            puts("--from-data keyword must have the form '--from-data <path> <index>'");
-            return 1;
+            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> <index>'");
         }
         verify_hdf5_file(from_data[0]);
 
@@ -36,12 +35,10 @@ int ContinuationArgs::run()
         int nsolutions = get_number_of_solutions(h5data);
         solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
         collocator = load_collocator_from_h5data_and_index(h5data, solution_index, ncol, &lib);
-        collocator.setLibHandle(lib);
         h5data.close();
     }
     else {
         collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib);
-        collocator.setLibHandle(lib);
     }
 
     {
@@ -60,8 +57,7 @@ int ContinuationArgs::run()
         }
 #endif
         else if (loc == params.end()) {
-            fmt::println("'{}' is not a valid parameter name", parameter);
-            exit(1);
+            throw std::runtime_error(fmt::format("'{}' is not a valid parameter name", parameter));
         }
         else {
             parnum = 1 + (loc - params.begin());
@@ -71,7 +67,6 @@ int ContinuationArgs::run()
     collocator.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet);
     if (add_bumps > 0) {
         collocator.copyCollocatorDataIntoSelf(extend_to_multiwave_solution(collocator, add_bumps));
-        collocator.setLibHandle(lib);
         collocator.solveWithAdaptation(solve_nadapt, solve_geps, (add_bumps + 1) * solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet);
     }
     puts("");

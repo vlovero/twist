@@ -172,7 +172,7 @@ void dgeluf(const ptrdiff_t n, const ptrdiff_t m, RP(double) A, const ptrdiff_t 
     }
 }
 
-namespace sparse
+namespace TWIST::Sparse
 {
     ColMatPartition &ColMatPartition::operator=(ColMatPartition &&other)
     {
@@ -195,12 +195,12 @@ namespace sparse
         return *this;
     }
 
-    ColMatPartition::ColMatPartition(const sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
+    ColMatPartition::ColMatPartition(const TWIST::Sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
     {
         update(mat, partition_num, ncol, node, nparam);
     }
 
-    void ColMatPartition::update(const sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
+    void ColMatPartition::update(const TWIST::Sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
     {
         ptrdiff_t i, j, k, col_start, col_stop, row_stop, start, stop, ldA;
 
@@ -257,7 +257,7 @@ namespace sparse
         }
     }
 
-    void ColMatPartition::update(const sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num)
+    void ColMatPartition::update(const TWIST::Sparse::RealCSCMatrix *mat, const ptrdiff_t partition_num)
     {
         ptrdiff_t i, j, k, col_start, col_stop, row_stop, start, stop, ldA;
 
@@ -420,7 +420,7 @@ namespace sparse
         memset(jpiv, 0, bsize * sizeof(int));
     }
 
-    void ColMatPartition::addPartitionToCOO(sparse::COOMatrix &mat, const ptrdiff_t partition_num) const
+    void ColMatPartition::addPartitionToCOO(TWIST::Sparse::COOMatrix &mat, const ptrdiff_t partition_num) const
     {
         double *data;
         int64_t *irow, *icol;
@@ -561,16 +561,16 @@ namespace sparse
         int colperm[bsize - node];
 
         double *R = &y[partition_num * bsize];
-        double *xL = &x[partition_num * bsize];
-        double *xC = xL + node;
-        double *xR = xL + bsize;
+        double *x_l = &x[partition_num * bsize];
+        double *x_c = x_l + node;
+        double *x_r = x_l + bsize;
         double *K = &x[nx - nparam];
 
-        dgemv("N", bsize - node, node, -1.0, A, bsize, xL, 1, 1.0, R, 1);
-        dgemv("N", bsize - node, node, -1.0, &A[bsize * bsize], bsize, xR, 1, 1.0, R, 1);
+        dgemv("N", bsize - node, node, -1.0, A, bsize, x_l, 1, 1.0, R, 1);
+        dgemv("N", bsize - node, node, -1.0, &A[bsize * bsize], bsize, x_r, 1, 1.0, R, 1);
         dgemv("N", bsize - node, nparam, -1.0, C, bsize, K, 1, 1.0, R, 1);
-        memcpy(xC, R, (bsize - node) * 1 * sizeof(double));
-        dtrsm("L", "U", "N", "N", bsize - node, 1, 1.0, LU, bsize, xC, nx);
+        memcpy(x_c, R, (bsize - node) * 1 * sizeof(double));
+        dtrsm("L", "U", "N", "N", bsize - node, 1, 1.0, LU, bsize, x_c, nx);
 
         for (i = 0; i < (bsize - node); i++) {
             colperm[i] = i;
@@ -579,14 +579,14 @@ namespace sparse
             std::swap(colperm[i], colperm[jpiv[i]]);
         }
         for (i = 0; i < (bsize - node); i++) {
-            R[colperm[i]] = xC[i];
+            R[colperm[i]] = x_c[i];
         }
         for (i = 0; i < (bsize - node); i++) {
-            xC[i] = R[i];
+            x_c[i] = R[i];
         }
     }
 
-    CollocationMatrix::CollocationMatrix(const sparse::RealCSCMatrix *mat, const ptrdiff_t ngrid, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam) : m_mat(mat), m_nblocks(ngrid - 1), m_cap(ngrid - 1), factored(false)
+    CollocationMatrix::CollocationMatrix(const TWIST::Sparse::RealCSCMatrix *mat, const ptrdiff_t ngrid, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam) : m_mat(mat), m_nblocks(ngrid - 1), m_cap(ngrid - 1), factored(false)
     {
         ptrdiff_t i, N;
 
@@ -615,7 +615,7 @@ namespace sparse
         extractD();
     }
 
-    void CollocationMatrix::update(const sparse::RealCSCMatrix *mat, const ptrdiff_t ngrid, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
+    void CollocationMatrix::update(const TWIST::Sparse::RealCSCMatrix *mat, const ptrdiff_t ngrid, const ptrdiff_t ncol, const ptrdiff_t node, const ptrdiff_t nparam)
     {
         ptrdiff_t i, N, new_cap;
 
@@ -914,4 +914,4 @@ namespace sparse
             }
         }
     }
-} // namespace sparse
+} // namespace TWIST::Sparse

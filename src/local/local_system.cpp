@@ -25,12 +25,11 @@ namespace TWIST::Local
         return to_insert;
     }
 
-    LocalODESystem::LocalODESystem(LocalODESystem &&other) noexcept : m_func(other.m_func), m_fjac(other.m_fjac), m_pjac(other.m_pjac), m_lib(other.m_lib), m_mode(other.m_mode), m_nsys(other.m_nsys), m_np(other.m_np), m_pindex(other.m_pindex), m_wave_speed(other.m_wave_speed), m_y_init(other.m_y_init), m_p_init(other.m_p_init), m_name(std::move(other.m_name)), m_parameter_set(std::move(other.m_parameter_set)), m_parameter_name(std::move(other.m_parameter_name)), m_spec_path(std::move(other.m_spec_path)), m_state_names(std::move(other.m_state_names)), m_param_names(std::move(other.m_param_names)), m_transforms(std::move(other.m_transforms))
+    LocalODESystem::LocalODESystem(LocalODESystem &&other) noexcept : m_func(other.m_func), m_fjac(other.m_fjac), m_pjac(other.m_pjac), m_lib(std::move(other.m_lib)), m_mode(other.m_mode), m_nsys(other.m_nsys), m_np(other.m_np), m_pindex(other.m_pindex), m_wave_speed(other.m_wave_speed), m_y_init(other.m_y_init), m_p_init(other.m_p_init), m_name(std::move(other.m_name)), m_parameter_set(std::move(other.m_parameter_set)), m_parameter_name(std::move(other.m_parameter_name)), m_spec_path(std::move(other.m_spec_path)), m_state_names(std::move(other.m_state_names)), m_param_names(std::move(other.m_param_names)), m_transforms(std::move(other.m_transforms))
     {
         other.m_func = nullptr;
         other.m_fjac = nullptr;
         other.m_pjac = nullptr;
-        other.m_lib = nullptr;
         other.m_y_init = nullptr;
         other.m_p_init = nullptr;
         other.m_nsys = 0;
@@ -44,7 +43,7 @@ namespace TWIST::Local
             m_func = other.m_func;
             m_fjac = other.m_fjac;
             m_pjac = other.m_pjac;
-            m_lib = other.m_lib;
+            m_lib = std::move(other.m_lib);
             m_mode = other.m_mode;
             m_nsys = other.m_nsys;
             m_np = other.m_np;
@@ -63,7 +62,6 @@ namespace TWIST::Local
             other.m_func = nullptr;
             other.m_fjac = nullptr;
             other.m_pjac = nullptr;
-            other.m_lib = nullptr;
             other.m_y_init = nullptr;
             other.m_p_init = nullptr;
             other.m_nsys = 0;
@@ -87,10 +85,7 @@ namespace TWIST::Local
             free(m_p_init);
             m_p_init = nullptr;
         }
-        if (m_lib) {
-            dlclose(m_lib);
-            m_lib = nullptr;
-        }
+        m_lib.reset();
         m_func = nullptr;
         m_fjac = nullptr;
         m_pjac = nullptr;
@@ -124,19 +119,15 @@ namespace TWIST::Local
             throw std::runtime_error(fmt::format("{} model does not have a compiled library at '{}'. Run `twist build {}` first.", m_name, lib_path, spec_path));
         }
 
-        m_lib = dlopen(lib_path.c_str(), RTLD_LAZY);
-        if (!m_lib) {
-            const char *err = dlerror();
-            throw std::runtime_error(fmt::format("Failed to load compiled library '{}': {}", lib_path, err ? err : "unknown error"));
-        }
+        m_lib = open_shared_library(lib_path);
 
         const char *sym_func = (mode == LocalMode::ode) ? "func_ode" : "func";
         const char *sym_fjac = (mode == LocalMode::ode) ? "fjac_ode" : "fjac";
         const char *sym_pjac = (mode == LocalMode::ode) ? "pjac_ode" : "pjac";
 
-        m_func = (func_t)dlsym(m_lib, sym_func);
-        m_fjac = (func_t)dlsym(m_lib, sym_fjac);
-        m_pjac = (pjac_t)dlsym(m_lib, sym_pjac);
+        m_func = load_symbol<func_t>(m_lib, sym_func, false);
+        m_fjac = load_symbol<func_t>(m_lib, sym_fjac, false);
+        m_pjac = load_symbol<pjac_t>(m_lib, sym_pjac, false);
 
         if (!m_func || !m_fjac || !m_pjac) {
             std::string missing;

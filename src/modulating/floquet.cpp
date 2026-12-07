@@ -7,7 +7,7 @@
 #include <cstring>
 #include <omp.h>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     namespace
     {
@@ -114,7 +114,7 @@ namespace TWIST
 
         auto apply_op = [condensers, transfers](size_t n, const double *v_in, double *v_out) { condensers[n].applyCondensedC(v_in, transfers[n], v_out, true); };
 
-        Krylov::periodic_krylov_schur(apply_op, nt, dims, weights, neig, nsub, m_ks_result, tol, verbose);
+        TWIST::Krylov::periodic_krylov_schur(apply_op, nt, dims, weights, neig, nsub, m_ks_result, tol, verbose);
 
         const size_t k_out = std::min(neig, m_ks_result.nconverged > 0 ? m_ks_result.nconverged : neig);
         spec.mu_real.resize(k_out);
@@ -149,7 +149,7 @@ namespace TWIST
         const double *y_prev_end = &y_stages[prev_stage_off + (st - 1) * slices[prev_of_last].n_space];
         transfers[last_idx].apply(y_prev_end, y_prev_trans);
 
-        const RadauDGMethod &rm = getRadauDG(st);
+        const RadauDGMethod &rm = get_radau_dg(st);
         const double inv_dtau_last = 1.0 / dtau[last_idx];
         const double *d_row = &rm.D_tau[(st - 1) * (st + 1)];
         for (size_t i = 0; i < d0; i++) {
@@ -162,17 +162,17 @@ namespace TWIST
 
         // Orthonormalize span(v_xi, v_tau) in weights[0] inner product
         const double *w0 = weights[0];
-        const double nrm_xi = Krylov::internal::weighted_norm(d0, w0, v_xi);
+        const double nrm_xi = TWIST::Krylov::internal::weighted_norm(d0, w0, v_xi);
         if (nrm_xi > 1e-14) {
             for (size_t i = 0; i < d0; i++) {
                 v_xi[i] /= nrm_xi;
             }
         }
-        const double proj_xt = Krylov::internal::weighted_dot(d0, w0, v_xi, v_tau);
+        const double proj_xt = TWIST::Krylov::internal::weighted_dot(d0, w0, v_xi, v_tau);
         for (size_t i = 0; i < d0; i++) {
             v_tau[i] -= proj_xt * v_xi[i];
         }
-        const double nrm_tau = Krylov::internal::weighted_norm(d0, w0, v_tau);
+        const double nrm_tau = TWIST::Krylov::internal::weighted_norm(d0, w0, v_tau);
         const bool has_tau = (nrm_tau > 1e-12);
         if (has_tau) {
             for (size_t i = 0; i < d0; i++) {
@@ -288,9 +288,9 @@ namespace TWIST
         }
 
         // Twisted spatial BC e^{i*gamma} y(0) = y(1) formulated as real 2*n_space system (Re, Im):
-        // Uses DEV::ComplexMatrix with ComplexBoundaryConditions::makePhaseShift(gamma, node, 0, nullptr)!
+        // Uses TWIST::ColMat::ComplexMatrix with ComplexBoundaryConditions::makePhaseShift(gamma, node, 0, nullptr)!
         using complex_t = std::complex<double>;
-        const RadauDGMethod &rm = getRadauDG(st);
+        const RadauDGMethod &rm = get_radau_dg(st);
 
         // Build per-element complex matrices for the complex-shift Hairer-Wanner solves:
         // Since A_inv has complex eigenvalues alpha +/- i*beta and spatial BC is complex e^{i*gamma},
@@ -307,19 +307,6 @@ namespace TWIST
         // Pre-compute complex eigenvalues/vectors of A_inv via the real blocks T_s and (alpha, +/- beta):
         // Note: each complex pair column (v_R, v_I) in T_s corresponds to v_R + i v_I with eigenvalue alpha + i beta
         // and v_R - i v_I with eigenvalue alpha - i beta!
-        struct ComplexCondenser
-        {
-            const SpatialSlice *slice = nullptr;
-            size_t st = 0;
-            size_t n_space = 0;
-            double dtau_T = 1.0;
-            DEV::ComplexBoundaryConditions bc;
-            DEV::ComplexMatrix mats[4]; // one per eigenvalue lambda_k of (A^R)^(-1)
-            complex_t Vc[16];
-            complex_t Vc_inv[16];
-            complex_t lam[4];
-        };
-
         std::vector<ComplexCondenser> cconds(nt);
         std::vector<SparseDenseOutputOp> local_trans;
         if (transfers == nullptr) {
@@ -407,8 +394,8 @@ namespace TWIST
                 }
             }
 
-            DEV::Matrix base_real;
-            DEV::BoundaryConditions real_bc;
+            TWIST::ColMat::Matrix base_real;
+            TWIST::ColMat::BoundaryConditions real_bc;
             real_bc.makePeriodic((ptrdiff_t)slices[n].node, 0);
             int pmask_dummy[2] = { 0, 0 };
             base_real.update(slices[n].fjac, slices[n].pjac, (ptrdiff_t)slices[n].nnodes, (ptrdiff_t)slices[n].node, (ptrdiff_t)slices[n].nstages, 0, slices[n].unscaled_spatial_period, slices[n].h, y_avg.data(), p, pmask_dummy, nullptr, &real_bc);
@@ -470,8 +457,8 @@ namespace TWIST
             }
         };
 
-        Krylov::PeriodicKSResult res;
-        Krylov::periodic_krylov_schur(apply_bloch, nt, dims.data(), weights.data(), 2 * neig, std::max<size_t>(2 * nsub, 2 * neig + 4), res, tol, false);
+        TWIST::Krylov::PeriodicKSResult res;
+        TWIST::Krylov::periodic_krylov_schur(apply_bloch, nt, dims.data(), weights.data(), 2 * neig, std::max<size_t>(2 * nsub, 2 * neig + 4), res, tol, false);
 
         const size_t k_out = std::min(2 * neig, res.nconverged > 0 ? res.nconverged : 2 * neig);
         out_mu_real.assign(res.wr, res.wr + k_out);
@@ -481,4 +468,4 @@ namespace TWIST
             free(weights[n]);
         }
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

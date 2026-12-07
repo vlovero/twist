@@ -6,6 +6,7 @@
 #include "H5Cpp.h"
 #include "collocation_matrix.h"
 #include "colmat/tcolmat.h"
+#include "libloader.h"
 #include "shared.h"
 #include "sparse_matrix.h"
 
@@ -55,14 +56,14 @@ namespace TWIST
 
         // misc
         T *m_work = nullptr;
-        sparse::RealCSCMatrix m_jac_csc;
-        sparse::COOMatrix m_jac_coo;
+        TWIST::Sparse::RealCSCMatrix m_jac_csc;
+        TWIST::Sparse::COOMatrix m_jac_coo;
         int m_serialization_index = -1;
         H5::H5File m_serialization_file;
-        void *m_handle = nullptr;
-        sparse::CollocationMatrix m_collocation_matrix;
-        DEV::Matrix m_colmat;
-        DEV::BoundaryConditions m_bc;
+        LibHandle m_handle;
+        TWIST::Sparse::CollocationMatrix m_collocation_matrix;
+        TWIST::ColMat::Matrix m_colmat;
+        TWIST::ColMat::BoundaryConditions m_bc;
 
     public:
         Collocator() = default;
@@ -121,9 +122,9 @@ namespace TWIST
 
     public:
         std::vector<int> indicesToDelete() const;
-        void setupSparseABPencilForSpectrum(sparse::RealCSCMatrix &A, sparse::RealCSCMatrix &B, const T sigma);
+        void setupSparseABPencilForSpectrum(TWIST::Sparse::RealCSCMatrix &A, TWIST::Sparse::RealCSCMatrix &B, const T sigma);
         virtual int setupABPencilForSpectrum(T **A, T **B, const bool include_c = false);
-        std::tuple<sparse::RealCSCMatrix, sparse::RealCSCMatrix, std::vector<T>, double *, ptrdiff_t> setupForSubspace(const ptrdiff_t k, const T sigma);
+        std::tuple<TWIST::Sparse::RealCSCMatrix, TWIST::Sparse::RealCSCMatrix, std::vector<T>, double *, ptrdiff_t> setupForSubspace(const ptrdiff_t k, const T sigma);
         void generateSubspace(const ptrdiff_t k, std::vector<T> &wr, std::vector<T> &wi, const T sigma);
         void copyCollocatorDataIntoSelf(const Collocator &other);
         Collocator doubleMesh() const;
@@ -167,26 +168,25 @@ namespace TWIST
         double solutionNorm(const bool include_velocities) const;
         double spatialPeriod() const;
         double unscaledSpatialPeriod() const;
-        void *getLibHandle() const;
-        void clearLibHandle();
-        void setLibHandle(void *handle);
+        const LibHandle &getLibHandle() const;
+        void setLibHandle(LibHandle handle);
         std::pair<double, double> getJacobianDet();
         ptrdiff_t getContinuationParameterIndex() const;
-        sparse::RealCSCMatrix getBaseJacobian();
-        sparse::RealCSCMatrix getContinuationJacobian(const T *v = nullptr);
-        sparse::COOMatrix &getBaseJacobianCOO();
+        TWIST::Sparse::RealCSCMatrix getBaseJacobian();
+        TWIST::Sparse::RealCSCMatrix getContinuationJacobian(const T *v = nullptr);
+        TWIST::Sparse::COOMatrix &getBaseJacobianCOO();
         void getParameterColumn(std::vector<T> &col);
         void getParameterColumn(double *col);
         void residualForBifurcation(double *r);
         T *nullspace();
         void dumpEig(const std::string &path);
-        void setupSparsePencilB(sparse::COOMatrix &B);
+        void setupSparsePencilB(TWIST::Sparse::COOMatrix &B);
         void setSerializationFileAndIndex(H5::H5File &file, const int index);
 
         bool locateSaddleNode();
         bool locateTorusPoint(ContinuationBounds &bounds, std::vector<std::complex<double>> &unstable_modes, const ptrdiff_t index, double *out_omega = nullptr, std::complex<double> *out_psi = nullptr, size_t *out_psi_len = nullptr);
         bool locateBranchPoint(double &k);
-        void generateJacobianColmat(DEV::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v);
+        void generateJacobianColmat(TWIST::ColMat::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v);
         void generateEssentialSpectrumBranch(const std::complex<double> lambda0, std::vector<std::complex<double>> &results);
     };
 } // namespace TWIST

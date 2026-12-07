@@ -12,7 +12,7 @@
 #include "sparse_matrix.h"
 
 
-namespace Tables
+namespace TWIST::Simulation::Tables
 {
     // Q matrices are used for 3rd order predictors
     // when computing the stages
@@ -62,16 +62,16 @@ namespace Tables
         static constexpr std::array<double, (nstages - 2) * nstages> Q = { 6.8284271247461925, -5.8284271247461925, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.4316616208603135, -3.3279299749595173, 2.7921731652231387, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.11202557831032876, 0.0994659724655204, 0.18522832569233366, -0.08623453015106688, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.21483772161377457, 0.16282953730768754, 0.5179636337321731, 0.3819462182921097, 0.10326790224940695, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.31819746277085575, 0.28149433890545866, 0.5321189454708477, -0.22477376604936922, 0.18159212439084274, 0.3227158212945191, 0.0, 0.0, 0.0, 0.0, 0.0, 0.14289972708141974, 0.11656463671480713, 0.29639188210682815, 0.09217472908989044, 0.07455416712919126, 0.24610547555425036, 0.3082404709601835, 0.0, 0.0, 0.0, 0.0, 0.10752671501547338, 0.10074393341412603, 0.14705966328199507, -0.186121296421769, 0.06535603349509692, 0.05133729526634966, 0.2110974908878318, 0.13611607265498904,
             0.0, 0.0, 0.0, -0.08577346898736071, -0.11241026655730268, 0.0694771644856625, 0.7766578224665154, -0.07489540250224308, 0.2881627833276264, -0.11714366802205348, 0.0960468798047597, -0.15663944300849694, 0.0, 0.0, -0.031246351709363185, -0.04687351932844594, 0.05983545592465053, 0.3990432986102437, -0.0314908008508404, 0.1658083915975086, -0.03320151566065356, 0.0728120932706327, -0.06419693428075542, 0.3931032875176652, 0.0 };
     };
-} // namespace Tables
+} // namespace TWIST::Simulation::Tables
 
 ptrdiff_t adapt(const double eps, const ptrdiff_t Nx, const double *x, const ptrdiff_t node, const RP(double) z, const RP(double) y, RP(double) F, double **x_opt, double **y_new);
-void solve_vanderT(const ptrdiff_t n, const double *alpha, const double *b, double *x);
-void construct_L2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &L2, const diffusion_t &diffusion, sparse::COOMatrix &tmp);
-void construct_DL_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &DL, const diffusion_t &diffusion, sparse::COOMatrix &tmp);
-void construct_DC_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, sparse::COOMatrix &DC, const diffusion_t &diffusion, sparse::COOMatrix &tmp);
+void solve_vander_t(const ptrdiff_t n, const double *alpha, const double *b, double *x);
+void construct_l2_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &L2, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp);
+void construct_dl_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &DL, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp);
+void construct_dc_from_mesh(const ptrdiff_t node, const ptrdiff_t Nx, const double *x, TWIST::Sparse::COOMatrix &DC, const diffusion_t &diffusion, TWIST::Sparse::COOMatrix &tmp);
 
 template <typename SDIRK_T, typename fpde_t>
-inline bool quasi_newton_sdirk(RP(double) Z, RP(double) F, sparse::RealCSCMatrix &jac, RP(double) tmp, const double tn, const size_t Nx, const size_t node, RP(double) rn, RP(double) dz, fpde_t fpde, const double h, const double *yn, const double rtol)
+inline bool quasi_newton_sdirk(RP(double) Z, RP(double) F, TWIST::Sparse::RealCSCMatrix &jac, RP(double) tmp, const double tn, const size_t Nx, const size_t node, RP(double) rn, RP(double) dz, fpde_t fpde, const double h, const double *yn, const double rtol)
 {
     const double tol = std::max(10 * std::numeric_limits<double>::epsilon() / rtol, std::min(0.03, std::sqrt(rtol)));
     constexpr int MAX_ITER = 100;
@@ -186,8 +186,8 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate(func_t func_od
     double tn = 0.0;
     double h = 1e-2;
 
-    sparse::COOMatrix jacpde_data, tmp_coo;
-    sparse::RealCSCMatrix D2, J0;
+    TWIST::Sparse::COOMatrix jacpde_data, tmp_coo;
+    TWIST::Sparse::RealCSCMatrix D2, J0;
     double factor, tn1;
     double *work = nullptr;
     double *fn = nullptr;
@@ -267,13 +267,13 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate(func_t func_od
         fflush(animation_file);
 
 
-        animation_thread = new std::thread([&] { animation_thread_code = run_python_script(python::animate::get_script(), {}); });
+        animation_thread = new std::thread([&] { animation_thread_code = run_python_script(TWIST::Python::animate::get_script(), {}); });
 
 
         fseek(animation_file, 0, SEEK_SET);
-        double dNx = Nx;
+        double d_nx = Nx;
         double dnode = node;
-        fwrite(&dNx, 1, sizeof(double), animation_file);
+        fwrite(&d_nx, 1, sizeof(double), animation_file);
         fwrite(&dnode, 1, sizeof(double), animation_file);
         fwrite(xn, 1, Nx * sizeof(double), animation_file);
         fwrite(yn, 1, nz * sizeof(double), animation_file);
@@ -319,7 +319,7 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate(func_t func_od
         // construct jacobians
         if ((tn == 0) || (adapt_mesh)) {
             // construct_diff_operator(xn, ...)
-            construct_L2_from_mesh(node, Nx, xn, jacpde_data, diffusion, tmp_coo);
+            construct_l2_from_mesh(node, Nx, xn, jacpde_data, diffusion, tmp_coo);
             D2.updateFromCOO(jacpde_data);
             jacpde_data.setNNZ(nnz); // restore correct nnz for data buffer
             // realloc is called when creating 2nd derivative operator
@@ -432,9 +432,9 @@ std::tuple<double *, double *, ptrdiff_t, double> rxdiff_simulate(func_t func_od
             // animation_file = fopen(".cache/animation.dat", "wb");
             // animation_file = freopen(".cache/animation.dat", "wb", animation_file);
             fseek(animation_file, 0, SEEK_SET);
-            double dNx = Nx;
+            double d_nx = Nx;
             double dnode = node;
-            fwrite(&dNx, 1, sizeof(double), animation_file);
+            fwrite(&d_nx, 1, sizeof(double), animation_file);
             fwrite(&dnode, 1, sizeof(double), animation_file);
             fwrite(xn, 1, Nx * sizeof(double), animation_file);
             fwrite(yn, 1, Nx * node * sizeof(double), animation_file);

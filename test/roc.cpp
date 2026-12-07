@@ -55,7 +55,7 @@ void check_size(const int N)
 }
 
 extern "C" int32_t LAPACKE_dgeev(int matrix_layout, char jobvl, char jobvr, int32_t n, double *a, int32_t lda, double *wr, double *wi, double *vl, int32_t ldvl, double *vr, int32_t ldvr);
-extern void kron(const sparse::COOMatrix &A, const sparse::COOMatrix &B, sparse::COOMatrix &C);
+extern void kron(const TWIST::Sparse::COOMatrix &A, const TWIST::Sparse::COOMatrix &B, TWIST::Sparse::COOMatrix &C);
 
 namespace Collocation
 {
@@ -67,10 +67,10 @@ namespace Collocation
         std::vector<double> alphar, alphai, beta;
 
         const size_t node = collocator.getNode();
-        void *lib = collocator.getLibHandle();
-        func_t func = (func_t)dlsym(lib, "func");
-        func_t fjac = (func_t)dlsym(lib, "fjac");
-        pjac_t pjac = (pjac_t)dlsym(lib, "pjac");
+        const TWIST::LibHandle &lib = collocator.getLibHandle();
+        func_t func = TWIST::load_symbol<func_t>(lib, "func");
+        func_t fjac = TWIST::load_symbol<func_t>(lib, "fjac");
+        pjac_t pjac = TWIST::load_symbol<pjac_t>(lib, "pjac");
         const size_t np = collocator.getNParam();
         const double *p = collocator.p();
         auto diffusion = collocator.getDiffusion();
@@ -212,8 +212,8 @@ namespace FiniteDifference
         const double fac2 = 1.0 / (h * h);
         auto [coeffs_d1, coeffs_d2] = fdm_methods[(order / 2) - 1];
         const ptrdiff_t node = collocator.getNode() - diffusion.size();
-        void *lib = collocator.getLibHandle();
-        func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+        const TWIST::LibHandle &lib = collocator.getLibHandle();
+        func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
 
         std::vector<double> x{ linspace(0, 1, N) };
         double ywithv[collocator.getNode()];
@@ -230,7 +230,7 @@ namespace FiniteDifference
         double *wi = (double *)malloc(ldA * sizeof(double));
 
         ptrdiff_t i, j, k;
-        sparse::COOMatrix D1, D2, L1, L2, D, C;
+        TWIST::Sparse::COOMatrix D1, D2, L1, L2, D, C;
         int64_t *irow1, *irow2;
         int64_t *icol1, *icol2;
         double *data1, *data2;
@@ -416,8 +416,8 @@ namespace Fourier
         const double *p = collocator.p();
 
         const ptrdiff_t node = collocator.getNode() - diffusion.size();
-        void *lib = collocator.getLibHandle();
-        func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+        const TWIST::LibHandle &lib = collocator.getLibHandle();
+        func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
 
         std::vector<double> x{ linspace(0, 1, N + 1) };
         double ywithv[collocator.getNode()];
@@ -531,9 +531,8 @@ namespace Adaptive
     {
         const std::string path{ fmt::format(".cache/continuation_data/{}-default-sps-latest.h5", model) };
         H5::H5File h5data(path, H5F_ACC_RDONLY);
-        void *lib = nullptr;
         size_t ncol_wanted = 10;
-        TWIST::Collocator collocator{ load_collocator_from_h5data_and_index(h5data, 0, ncol_wanted, &lib) };
+        TWIST::Collocator collocator{ load_collocator_from_h5data_and_index(h5data, 0, ncol_wanted) };
         std::ofstream file;
         std::vector<double> alphar, alphai, beta;
         double smallest, a, b;
@@ -541,7 +540,6 @@ namespace Adaptive
         bool failed;
 
         file.open(fmt::format("test/data/ada_roc_data_{}.csv", model));
-        collocator.setLibHandle(lib);
 
         for (const auto geps : { 1e-12, 1e-11, 1e-10, 1e-09, 1e-08, 1e-07, 1e-06, 1e-05, 1e-4, 1e-3 }) {
             failed = collocator.solveWithAdaptation(100, geps, 2, -1lu, 0.0, pow(0.5, 15), 1000, false, true);

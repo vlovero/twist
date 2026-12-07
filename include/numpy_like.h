@@ -1,5 +1,4 @@
-#ifndef TWIST_NUMPY_LIKE_H
-#define TWIST_NUMPY_LIKE_H
+#pragma once
 
 #include "shared.h"
 
@@ -11,5 +10,3 @@ size_t aargmax(const RP(double) x, const size_t nx, const size_t incx);
 void roll(int shift, double *x, const int nx);
 double std_deviation(const double *x, const size_t nx, const size_t incx);
 double mean(const double *x, const size_t nx, const size_t incx);
-
-#endif // TWIST_NUMPY_LIKE_H

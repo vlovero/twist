@@ -1,5 +1,4 @@
-#ifndef TWIST_CONTINUATION_H
-#define TWIST_CONTINUATION_H
+#pragma once
 
 #include "collocator.h"
 #include "fmt/core.h"
@@ -23,5 +22,3 @@ struct LocationBar
 };
 
 void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace = true);
-
-#endif // TWIST_CONTINUATION_H

@@ -35,8 +35,14 @@ namespace
     // p = [c, mu, gamma, sps], sps_idx = 3, node = 3
     // Equilibrium: yhat(mu) = [r(mu), 0, mu], r(mu) = 0.3*mu + 0.1*mu^2
     // -------------------------------------------------------------------------
-    inline double m1_r(double mu) { return 0.3 * mu + 0.1 * mu * mu; }
-    inline double m1_rp(double mu) { return 0.3 + 0.2 * mu; }
+    inline double m1_r(double mu)
+    {
+        return 0.3 * mu + 0.1 * mu * mu;
+    }
+    inline double m1_rp(double mu)
+    {
+        return 0.3 + 0.2 * mu;
+    }
 
     void m1_func(const double *z, const double *p, double *out)
     {
@@ -306,8 +312,14 @@ namespace
     // yhat(mu) = [r(mu), 0, -mu], r(mu) = mu + 0.2*mu^2
     // Exact pulse: z0 = r(mu) + sech^2(xi/2), z1 = z0', z2 = -mu, c(mu) = 0.7 + 0.15*mu
     // -------------------------------------------------------------------------
-    inline double m5_r(double mu) { return mu + 0.2 * mu * mu; }
-    inline double m5_rp(double mu) { return 1.0 + 0.4 * mu; }
+    inline double m5_r(double mu)
+    {
+        return mu + 0.2 * mu * mu;
+    }
+    inline double m5_rp(double mu)
+    {
+        return 1.0 + 0.4 * mu;
+    }
 
     void m5_func(const double *z, const double *p, double *out)
     {
@@ -577,23 +589,7 @@ namespace
     }
 
     // Build a PulseCollocator initialized on nodal mesh t[i] via eval_xi(L*(tau-0.5), y)
-    TWIST::PulseCollocator build_pulse_collocator(
-        size_t ncol,
-        func_t func,
-        func_t fjac,
-        pjac_t pjac,
-        fpjac_t fpjac,
-        fhess_vec_t fhess_vec,
-        size_t node,
-        size_t nnodes,
-        size_t np,
-        const double *p,
-        double L0,
-        const double *yhat_init,
-        bool free_length,
-        double eps0,
-        double eps1,
-        const std::function<void(double xi, double *y_ptr)> &eval_xi)
+    TWIST::Pulse::PulseCollocator build_pulse_collocator(size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, size_t node, size_t nnodes, size_t np, const double *p, double L0, const double *yhat_init, bool free_length, double eps0, double eps1, const std::function<void(double xi, double *y_ptr)> &eval_xi)
     {
         std::vector<double> t(nnodes);
         std::vector<double> y_nodal(nnodes * node, 0.0);
@@ -602,17 +598,15 @@ namespace
             t[i] = (double)i / (double)(nnodes - 1);
             eval_xi(L * (t[i] - 0.5), &y_nodal[i * node]);
         }
-        return TWIST::PulseCollocator(
-            ncol, func, fjac, pjac, fpjac, fhess_vec,
-            node, nnodes, t.data(), y_nodal.data(), np, p, {}, L0, yhat_init, free_length, eps0, eps1);
+        return TWIST::Pulse::PulseCollocator(ncol, func, fjac, pjac, fpjac, fhess_vec, node, nnodes, t.data(), y_nodal.data(), np, p, {}, L0, yhat_init, free_length, eps0, eps1);
     }
 
     // -------------------------------------------------------------------------
-    // Test 1: Central FD vs Analytical Jacobian (ProjectionBCWorkspace & DEV::Matrix)
+    // Test 1: Central FD vs Analytical Jacobian (ProjectionBCWorkspace & TWIST::ColMat::Matrix)
     // -------------------------------------------------------------------------
     void test_1_analytical_jacobian_vs_fd()
     {
-        fmt::println("[Test 1] Analytical Jacobian (BC0, BC1, BCp, DEV::Matrix::gemv/solve) vs Central FD...");
+        fmt::println("[Test 1] Analytical Jacobian (BC0, BC1, BCp, TWIST::ColMat::Matrix::gemv/solve) vs Central FD...");
         constexpr size_t node = 3;
         constexpr size_t np = 4;
         const double L0 = 5.0;
@@ -664,17 +658,14 @@ namespace
         fmt::println("  isolated ProjectionBC BCp max error vs central FD : {:.3e}", max_bcp_err);
         require(max_bcp_err < 1e-9, fmt::format("ProjectionBC BCp mismatch: {:.3e}", max_bcp_err));
 
-        // 1b. Verify full PulseCollocator DEV::Matrix::gemv (nparam=2 solve mode) vs central FD
+        // 1b. Verify full PulseCollocator TWIST::ColMat::Matrix::gemv (nparam=2 solve mode) vs central FD
         constexpr size_t ncol = 6;
         constexpr size_t nnodes = 12;
-        TWIST::PulseCollocator col = build_pulse_collocator(
-            ncol, m1_func, m1_fjac, m1_pjac, m1_fpjac, m1_fhess_vec,
-            node, nnodes, np, p, L0, yhat, true, 0.0, 0.0,
-            [&](double xi, double *dst) {
-                dst[0] = m1_r(p[1]) + 0.1 * std::exp(-0.2 * xi * xi) + 0.05 * std::sin(0.3 * xi);
-                dst[1] = 0.04 * std::cos(0.4 * xi);
-                dst[2] = p[1] + 0.06 * std::tanh(0.25 * xi);
-            });
+        TWIST::Pulse::PulseCollocator col = build_pulse_collocator(ncol, m1_func, m1_fjac, m1_pjac, m1_fpjac, m1_fhess_vec, node, nnodes, np, p, L0, yhat, true, 0.0, 0.0, [&](double xi, double *dst) {
+            dst[0] = m1_r(p[1]) + 0.1 * std::exp(-0.2 * xi * xi) + 0.05 * std::sin(0.3 * xi);
+            dst[1] = 0.04 * std::cos(0.4 * xi);
+            dst[2] = p[1] + 0.06 * std::tanh(0.25 * xi);
+        });
         col.setContinuationParameter(1);
         col.updatePulseJacobianColmat();
         const size_t N = col.NUnknowns();
@@ -691,7 +682,7 @@ namespace
         double max_gemv_err = 0.0;
         {
             const double h = 1e-6;
-            TWIST::PulseCollocator colp(col), colm(col);
+            TWIST::Pulse::PulseCollocator colp(col), colm(col);
             colp.p()[col.pmask()[0]] += h * x[N];
             colp.p()[col.pmask()[1]] += h * x[N + 1];
             colm.p()[col.pmask()[0]] -= h * x[N];
@@ -709,10 +700,10 @@ namespace
                 max_gemv_err = std::max(max_gemv_err, std::abs(r_mat[i] - fd));
             }
         }
-        fmt::println("  DEV::Matrix::gemv (solve) max error vs FD       : {:.3e}", max_gemv_err);
-        require(max_gemv_err < 1e-8, fmt::format("DEV::Matrix::gemv mismatch: {:.3e}", max_gemv_err));
+        fmt::println("  TWIST::ColMat::Matrix::gemv (solve) max error vs FD       : {:.3e}", max_gemv_err);
+        require(max_gemv_err < 1e-8, fmt::format("TWIST::ColMat::Matrix::gemv mismatch: {:.3e}", max_gemv_err));
 
-        // 1b-solve. Check DEV::Matrix::solve at nparam=2 as well
+        // 1b-solve. Check TWIST::ColMat::Matrix::solve at nparam=2 as well
         {
             std::vector<double> rhs2(nvar), sol2(nvar), res2(nvar);
             for (size_t i = 0; i < nvar; i++) {
@@ -722,7 +713,7 @@ namespace
             memcpy(res2.data(), rhs2.data(), nvar * sizeof(double));
             col.pulseJacobianGemv(1.0, res2.data(), -1.0, sol2.data());
             const double berr2 = norminf(res2.data(), nvar) / (1.0 + norminf(rhs2.data(), nvar));
-            fmt::println("  DEV::Matrix::solve (nparam=2) rel backward err  : {:.3e}", berr2);
+            fmt::println("  TWIST::ColMat::Matrix::solve (nparam=2) rel backward err  : {:.3e}", berr2);
         }
 
         // 1c. Test moving-parameter column (mu) in full continuation matrix (nparam=3)
@@ -737,13 +728,12 @@ namespace
         {
             std::vector<double> ns_chk(nvar3, 0.0);
             col.pulseJacobianGemv(0.0, ns_chk.data(), 1.0, col.nullspace());
-            fmt::println("  nullspace check: ||J*v||_inf (0..nvar3-2) = {:.3e}, last = {:.3e}",
-                norminf(ns_chk.data(), nvar3 - 1), ns_chk[nvar3 - 1]);
+            fmt::println("  nullspace check: ||J*v||_inf (0..nvar3-2) = {:.3e}, last = {:.3e}", norminf(ns_chk.data(), nvar3 - 1), ns_chk[nvar3 - 1]);
         }
         col.pulseJacobianGemv(0.0, mat3.data(), 1.0, x3.data());
         {
             const double h = 1e-6;
-            TWIST::PulseCollocator cp(col), cm(col);
+            TWIST::Pulse::PulseCollocator cp(col), cm(col);
             for (int q = 0; q < 3; q++) {
                 cp.p()[col.pmask()[q]] += h * x3[N + q];
                 cm.p()[col.pmask()[q]] -= h * x3[N + q];
@@ -761,11 +751,11 @@ namespace
                 const double fd = (rp3[i] - rm3[i]) / (2.0 * h);
                 max_cont_err = std::max(max_cont_err, std::abs(mat3[i] - fd));
             }
-            fmt::println("  DEV::Matrix::gemv (cont mu) max error vs FD     : {:.3e}", max_cont_err);
-            require(max_cont_err < 1e-8, fmt::format("cont mu DEV::Matrix mismatch: {:.3e}", max_cont_err));
+            fmt::println("  TWIST::ColMat::Matrix::gemv (cont mu) max error vs FD     : {:.3e}", max_cont_err);
+            require(max_cont_err < 1e-8, fmt::format("cont mu TWIST::ColMat::Matrix mismatch: {:.3e}", max_cont_err));
         }
 
-        // 1d. DEV::Matrix::solve backward error
+        // 1d. TWIST::ColMat::Matrix::solve backward error
         std::vector<double> rhs(nvar3), sol(nvar3), res(nvar3);
         for (size_t i = 0; i < nvar3; i++) {
             rhs[i] = dist(rng);
@@ -774,8 +764,8 @@ namespace
         memcpy(res.data(), rhs.data(), nvar3 * sizeof(double));
         col.pulseJacobianGemv(1.0, res.data(), -1.0, sol.data());
         const double berr = norminf(res.data(), nvar3) / (1.0 + norminf(rhs.data(), nvar3));
-        fmt::println("  DEV::Matrix::solve (nparam=3) rel backward err  : {:.3e}", berr);
-        require(berr < 1e-13, fmt::format("DEV::Matrix::solve backward error too large: {:.3e}", berr));
+        fmt::println("  TWIST::ColMat::Matrix::solve (nparam=3) rel backward err  : {:.3e}", berr);
+        require(berr < 1e-13, fmt::format("TWIST::ColMat::Matrix::solve backward error too large: {:.3e}", berr));
     }
 
     // -------------------------------------------------------------------------
@@ -887,14 +877,11 @@ namespace
         const double yhat_init[node] = { 0.0, 0.0 };
         double p_fixed[np] = { 0.62, 1.0 };
 
-        TWIST::PulseCollocator col = build_pulse_collocator(
-            ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec,
-            node, nnodes, np, p_fixed, L0, yhat_init, false, 0.0, 0.0,
-            [&](double xi, double *dst) {
-                exact_sech2(xi, dst);
-                dst[0] *= 0.90;
-                dst[1] *= 0.90;
-            });
+        TWIST::Pulse::PulseCollocator col = build_pulse_collocator(ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec, node, nnodes, np, p_fixed, L0, yhat_init, false, 0.0, 0.0, [&](double xi, double *dst) {
+            exact_sech2(xi, dst);
+            dst[0] *= 0.90;
+            dst[1] *= 0.90;
+        });
 
         require(!col.solveWithAdaptation(2, 1e-12, 20, 150, 1e-13, std::pow(0.5, 15), 50, false), "Test 3 Fixed-L solve failed");
 
@@ -933,8 +920,7 @@ namespace
             max_prof_err = std::max(max_prof_err, std::abs(yout[i * 2 + 0] - ex[0]));
         }
 
-        fmt::println("  Fixed-L ||F||_2 = {:.3e}, |c - 0.7| = {:.3e}, max |u - sech^2| = {:.3e} (shift={:.3e})",
-            rnorm, c_err, max_prof_err, xi_shift);
+        fmt::println("  Fixed-L ||F||_2 = {:.3e}, |c - 0.7| = {:.3e}, max |u - sech^2| = {:.3e} (shift={:.3e})", rnorm, c_err, max_prof_err, xi_shift);
         require(rnorm < 1e-12, fmt::format("Test 3 residual too large: {:.3e}", rnorm));
         require(c_err < 1e-11, fmt::format("Test 3 wave speed error too large: {:.3e}", c_err));
         require(max_prof_err < 1e-11, fmt::format("Test 3 profile error too large: {:.3e}", max_prof_err));
@@ -946,14 +932,11 @@ namespace
         const double eps0_ex = std::hypot(ex0[0], ex0[1]);
         const double eps1_ex = std::hypot(ex1[0], ex1[1]);
         double p_fl[np] = { 0.65, 1.03 };
-        TWIST::PulseCollocator col_fl = build_pulse_collocator(
-            ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec,
-            node, nnodes, np, p_fl, L0, yhat_init, true, eps0_ex, eps1_ex, exact_sech2);
+        TWIST::Pulse::PulseCollocator col_fl = build_pulse_collocator(ncol, m3_func, m3_fjac, m3_pjac, m3_fpjac, m3_fhess_vec, node, nnodes, np, p_fl, L0, yhat_init, true, eps0_ex, eps1_ex, exact_sech2);
         require(!col_fl.solveWithAdaptation(1, 1e-12, 20, 150, 1e-13, std::pow(0.5, 15), 50, false), "Test 3 Free-L solve failed");
         double d0 = 0.0, d1 = 0.0;
         col_fl.endpointDistances(d0, d1);
-        fmt::println("  Free-L sech^2: |c - 0.7| = {:.3e}, |sps - 1| = {:.3e}, |d0 - eps0| = {:.3e}",
-            std::abs(col_fl.waveSpeed() - c_exact), std::abs(col_fl.p()[1] - 1.0), std::abs(d0 - eps0_ex));
+        fmt::println("  Free-L sech^2: |c - 0.7| = {:.3e}, |sps - 1| = {:.3e}, |d0 - eps0| = {:.3e}", std::abs(col_fl.waveSpeed() - c_exact), std::abs(col_fl.p()[1] - 1.0), std::abs(d0 - eps0_ex));
         require(std::abs(col_fl.waveSpeed() - c_exact) < 1e-11, "Free-L sech^2 speed error");
         require(std::abs(col_fl.p()[1] - 1.0) < 1e-7, "Free-L sech^2 sps recovery error");
 
@@ -966,7 +949,7 @@ namespace
 
             const double fd_h = 1e-6;
             const size_t res_len = N + 2;
-            TWIST::PulseCollocator cp(col_fl), cm(col_fl);
+            TWIST::Pulse::PulseCollocator cp(col_fl), cm(col_fl);
             std::vector<double> rp(res_len, 0.0), rm(res_len, 0.0), yp_tmp(res_len, 0.0);
             double max_A_err = 0.0;
             for (size_t c = 0; c < N; c++) {
@@ -988,8 +971,7 @@ namespace
                     max_B_bc = std::max(max_B_bc, std::abs(B[r * N + c]));
                 }
             }
-            fmt::println("  Free-L sech^2 spectrum pencil: N={}, max |A - FD| = {:.3e}, max |B_bc| = {:.3e}",
-                N_pencil, max_A_err, max_B_bc);
+            fmt::println("  Free-L sech^2 spectrum pencil: N={}, max |A - FD| = {:.3e}, max |B_bc| = {:.3e}", N_pencil, max_A_err, max_B_bc);
             require(max_A_err < 1e-10, fmt::format("sech^2 spectrum pencil A vs FD mismatch: {:.3e}", max_A_err));
             require(max_B_bc == 0.0, fmt::format("sech^2 spectrum pencil B boundary rows non-zero: {:.3e}", max_B_bc));
             free(A);
@@ -1022,16 +1004,14 @@ namespace
         double yhat_init[node] = { 0.0, 0.0, 0.0 };
         double p[np] = { 0.7, mu0, 1.0 };
 
-        TWIST::PulseCollocator col = build_pulse_collocator(
-            ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec,
-            node, nnodes, np, p, L0, yhat_init, true, 1e-4, 1e-4, eval_m5);
+        TWIST::Pulse::PulseCollocator col = build_pulse_collocator(ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec, node, nnodes, np, p, L0, yhat_init, true, 1e-4, 1e-4, eval_m5);
 
         require(!col.solveWithAdaptation(1, 1e-11, 20, 150, 1e-12, std::pow(0.5, 15), 50, false), "Test 5 init solve failed");
 
         TWIST::ContinuationBounds b{ 0.1, 1e-6, 0.25, -0.05, 0.65, 1e-11, 20, 150, true };
         const std::string out_dir = "/tmp/twist_test_pulse_m5";
         std::filesystem::create_directories(out_dir);
-        TWIST::pulse_continuation_work_loop(col, 1, b, 20, "m5", "default", "mu", "test", out_dir, true, false);
+        TWIST::Pulse::pulse_continuation_work_loop(col, 1, b, 20, "m5", "default", "mu", "test", out_dir, true, false);
 
         const std::string out_h5 = out_dir + "/m5-default-mu-test.h5";
         require(std::filesystem::exists(out_h5), "Test 5 output HDF5 missing");
@@ -1067,11 +1047,7 @@ namespace
             for (size_t k = 0; k < nnodes_i; k++) {
                 memcpy(&y_nodal[k * node], &sv[k * (ncol + 1) * node], node * sizeof(double));
             }
-            TWIST::PulseCollocator eval_col(
-                ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec,
-                node, nnodes_i, tv, y_nodal.data(), np, pv,
-                {}, dom_len / (2.0 * pv[2]), yv,
-                true, 1e-4, 1e-4);
+            TWIST::Pulse::PulseCollocator eval_col(ncol, m5_func, m5_fjac, m5_pjac, m5_fpjac, m5_fhess_vec, node, nnodes_i, tv, y_nodal.data(), np, pv, {}, dom_len / (2.0 * pv[2]), yv, true, 1e-4, 1e-4);
             memcpy(eval_col.y(), sv, N_y_i * sizeof(double));
             memcpy(eval_col.yprev(), sv, N_y_i * sizeof(double));
             std::vector<double> r(eval_col.NUnknowns() + 2, 0.0), ypt(eval_col.NUnknowns() + 2, 0.0);
@@ -1083,8 +1059,7 @@ namespace
             free(yv);
             free(tv);
         }
-        fmt::println("  max |yhat - exact| = {:.3e}, max |c - c_exact(mu)| = {:.3e}, max ||F||_2 = {:.3e}",
-            max_yhat_err, max_c_err, max_res);
+        fmt::println("  max |yhat - exact| = {:.3e}, max |c - c_exact(mu)| = {:.3e}, max ||F||_2 = {:.3e}", max_yhat_err, max_c_err, max_res);
         require(max_yhat_err < 1e-12, "Test 5 equilibrium tracking failed");
         require(max_c_err < 1e-9, "Test 5 moving-equilibrium wave speed error");
         require(max_res < 1e-11, "Test 5 residual error after HDF5 reload");
@@ -1105,7 +1080,6 @@ namespace
         }
 
         fmt::println("[Test 4] Compiled FHN solve, Free-L continuation, HDF5 round-trip, and large-L limit...");
-        void *lib = nullptr;
         H5::H5File h5_in(fhn_h5, H5F_ACC_RDONLY);
         size_t np_fhn = 0;
         {
@@ -1114,9 +1088,10 @@ namespace
         }
         const int n_in = get_number_of_solutions(h5_in);
         const size_t ncol_in = extract_nstages(h5_in);
+        TWIST::LibHandle lib;
         TWIST::Collocator periodic = load_collocator_from_h5data_and_index(h5_in, n_in - 1, ncol_in, &lib);
-        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
-        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
         require(fpjac != nullptr && fhess_vec != nullptr, "fhn.so missing fpjac/fhess_vec symbols");
 
         const size_t node = periodic.getNode();
@@ -1128,9 +1103,7 @@ namespace
         const double L_periodic = periodic.spatialPeriod();
 
         const double eps = 1e-5;
-        TWIST::PulseCollocator pulse(periodic, fpjac, fhess_vec, yhat.data(), true, eps, eps, true);
-        pulse.setLibHandle(lib);
-        periodic.clearLibHandle();
+        TWIST::Pulse::PulseCollocator pulse(periodic, fpjac, fhess_vec, yhat.data(), true, eps, eps, true);
 
         require(pulse.prepareFreeLengthTarget(eps, eps, 1e-13, std::pow(0.5, 15), 50, false), "FHN prepareFreeLengthTarget failed");
         require(!pulse.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "FHN pulse solve failed");
@@ -1140,10 +1113,8 @@ namespace
         double d0 = 0.0, d1 = 0.0;
         pulse.endpointDistances(d0, d1);
         const double c_diff = std::abs(pulse.waveSpeed() - c_periodic);
-        fmt::println("  FHN periodic L={:.3f}, c_per={:.12f}; pulse L={:.3f}, c_pulse={:.12f}, |dc|={:.3e}",
-            L_periodic, c_periodic, pulse.spatialPeriod(), pulse.waveSpeed(), c_diff);
-        fmt::println("  FHN ||F||_2 = {:.3e}, |eps0-1e-5| = {:.3e}, |eps1-1e-5| = {:.3e}",
-            rnorm, std::abs(d0 - eps), std::abs(d1 - eps));
+        fmt::println("  FHN periodic L={:.3f}, c_per={:.12f}; pulse L={:.3f}, c_pulse={:.12f}, |dc|={:.3e}", L_periodic, c_periodic, pulse.spatialPeriod(), pulse.waveSpeed(), c_diff);
+        fmt::println("  FHN ||F||_2 = {:.3e}, |eps0-1e-5| = {:.3e}, |eps1-1e-5| = {:.3e}", rnorm, std::abs(d0 - eps), std::abs(d1 - eps));
         require(rnorm < 1e-12, fmt::format("FHN pulse residual too large: {:.3e}", rnorm));
         require(std::abs(d0 - eps) < 1e-12 && std::abs(d1 - eps) < 1e-12, "FHN endpoint distance mismatch");
         require(c_diff < 1e-9, fmt::format("FHN pulse vs large-L periodic wave speed mismatch: {:.3e}", c_diff));
@@ -1170,7 +1141,7 @@ namespace
             }
             {
                 const double fd_h = 1e-6;
-                TWIST::PulseCollocator pp(pulse), pm(pulse);
+                TWIST::Pulse::PulseCollocator pp(pulse), pm(pulse);
                 for (size_t i = 0; i < N_pulse; i++) {
                     pp.y()[i] += fd_h * xv[i];
                     pm.y()[i] -= fd_h * xv[i];
@@ -1234,13 +1205,11 @@ namespace
             }
             fmt::println("  FHN pulse spectrum: N={}, finite={}, min |lambda| = {:.3e}", N_pulse, p_eigs.size(), min_abs_p);
             for (size_t i = 0; i < std::min<size_t>(6, std::min(p_eigs.size(), per_eigs.size())); i++) {
-                fmt::println("    eig[{}]: pulse=({: .6e}, {: .6e}i), periodic=({: .6e}, {: .6e}i)",
-                    i, p_eigs[i].real(), p_eigs[i].imag(), per_eigs[i].real(), per_eigs[i].imag());
+                fmt::println("    eig[{}]: pulse=({: .6e}, {: .6e}i), periodic=({: .6e}, {: .6e}i)", i, p_eigs[i].real(), p_eigs[i].imag(), per_eigs[i].real(), per_eigs[i].imag());
             }
             require(min_abs_p < 1e-4, fmt::format("FHN pulse translation eigenvalue too large: {:.3e}", min_abs_p));
             require(!p_eigs.empty() && !per_eigs.empty(), "FHN spectrum returned no finite eigenvalues");
-            require(std::abs(p_eigs[0].real() - per_eigs[0].real()) < 1e-3,
-                fmt::format("FHN leading eigenvalue mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[0].real(), per_eigs[0].real()));
+            require(std::abs(p_eigs[0].real() - per_eigs[0].real()) < 1e-3, fmt::format("FHN leading eigenvalue mismatch: pulse={:.6e} vs periodic={:.6e}", p_eigs[0].real(), per_eigs[0].real()));
 
             std::vector<double> ess_r, ess_i;
             pulse.essentialSpectrumCurve(ess_r, ess_i, 400, 20.0);
@@ -1250,8 +1219,7 @@ namespace
                 max_ess_re = std::max(max_ess_re, ess_r[i]);
             }
             fmt::println("  FHN slow pulse essential spectrum: max Re(lambda) = {:.8f} ({} points)", max_ess_re, ess_r.size());
-            require(std::abs(max_ess_re - (-0.015)) < 1e-5,
-                fmt::format("FHN slow pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
+            require(std::abs(max_ess_re - (-0.015)) < 1e-5, fmt::format("FHN slow pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
         }
 
         // HDF5 serialize + reload round-trip
@@ -1260,20 +1228,19 @@ namespace
         pulse.serializePulse("fhn", "default", "alpha", "rt", rt_dir);
         const std::string rt_h5 = rt_dir + "/fhn-default-alpha-rt.h5";
         {
-            TWIST::PulseCollocator reloaded(rt_h5, 0);
+            TWIST::Pulse::PulseCollocator reloaded(rt_h5, 0);
             std::vector<double> r2(reloaded.NUnknowns() + 2, 0.0), yp2(reloaded.NUnknowns() + 2, 0.0);
             reloaded.evaluatePulseResidual(r2.data(), yp2.data());
             const double r2n = norm2(r2.data(), reloaded.NUnknowns() + 2);
             require(r2n < 1e-12, fmt::format("FHN reloaded pulse residual mismatch: {:.3e}", r2n));
             require(std::abs(reloaded.waveSpeed() - pulse.waveSpeed()) < 1e-14, "HDF5 speed round-trip mismatch");
-            require(reloaded.stableDim() == pulse.stableDim() && reloaded.unstableDim() == pulse.unstableDim(),
-                "HDF5 stable/unstable dim round-trip mismatch");
+            require(reloaded.stableDim() == pulse.stableDim() && reloaded.unstableDim() == pulse.unstableDim(), "HDF5 stable/unstable dim round-trip mismatch");
         }
 
         // Continue FHN pulse along alpha (parnum = 1) forward toward saddle-node turning point
-        TWIST::PulseCollocator cont_pulse(pulse);
+        TWIST::Pulse::PulseCollocator cont_pulse(pulse);
         TWIST::ContinuationBounds cb{ 0.02, 1e-6, 0.1, 0.01, 0.4, 1e-11, 20, 200, true };
-        TWIST::pulse_continuation_work_loop(cont_pulse, 1, cb, 50, "fhn", "default", "alpha", "cont", rt_dir, true, false);
+        TWIST::Pulse::pulse_continuation_work_loop(cont_pulse, 1, cb, 50, "fhn", "default", "alpha", "cont", rt_dir, true, false);
         const std::string cont_h5 = rt_dir + "/fhn-default-alpha-cont.h5";
         H5::H5File cf(cont_h5, H5F_ACC_RDONLY);
         const int c_nsol = get_number_of_solutions(cf);
@@ -1288,8 +1255,7 @@ namespace
             alpha_last = pv[1];
             free(pv);
         }
-        fmt::println("  FHN alpha continuation: {} steps, alpha_max={:.6f}, alpha_end={:.6f} (traversed fold={})",
-            c_nsol, alpha_max, alpha_last, (alpha_max > 0.27 && alpha_last < alpha_max - 1e-3) ? "yes" : "no");
+        fmt::println("  FHN alpha continuation: {} steps, alpha_max={:.6f}, alpha_end={:.6f} (traversed fold={})", c_nsol, alpha_max, alpha_last, (alpha_max > 0.27 && alpha_last < alpha_max - 1e-3) ? "yes" : "no");
         require(c_nsol >= 10 && alpha_max > 0.27 && alpha_last < alpha_max - 1e-3, "FHN continuation did not traverse saddle-node fold");
         std::filesystem::remove_all(rt_dir);
 
@@ -1304,7 +1270,7 @@ namespace
         double bcp_tmp[3 * 3], dyh_tmp[3 * 3];
 
         TWIST::Collocator cur_per(periodic);
-        TWIST::PulseCollocator cur_pulse(pulse);
+        TWIST::Pulse::PulseCollocator cur_pulse(pulse);
         for (int level = 0; level < 4; level++) {
             const size_t n_grid = cur_pulse.getNNodes();
             const size_t N_u = cur_pulse.NUnknowns();
@@ -1314,7 +1280,7 @@ namespace
 
             const size_t N_per = cur_per.NUnknowns() + 1;
             std::vector<double> rhs_per(N_per, 1.0), sol_per(N_per, 0.0);
-            DEV::Matrix per_mat;
+            TWIST::ColMat::Matrix per_mat;
             std::vector<double> work_per(N_per * 8, 0.0);
             cur_per.generateJacobianColmat(&per_mat, cur_per.y(), cur_per.yprev(), cur_per.yp(), cur_per.p(), work_per.data(), nullptr);
             per_mat.solve(rhs_per.data(), sol_per.data());
@@ -1338,22 +1304,18 @@ namespace
             auto tb0 = std::chrono::steady_clock::now();
             for (int it = 0; it < niters; it++) {
                 ws_bench.evaluateSubspaces(cur_pulse.fjac(), cur_pulse.equilibrium(), cur_pulse.p(), cur_pulse.p()[sps_idx]);
-                ws_bench.computeLinearizationBCp(
-                    cur_pulse.fjac(), cur_pulse.pjac(), fpjac, fhess_vec,
-                    cur_pulse.y(), &cur_pulse.y()[N_u - node], cur_pulse.equilibrium(), cur_pulse.p(), pmask_per, 2, sps_idx, bcp_tmp, dyh_tmp);
+                ws_bench.computeLinearizationBCp(cur_pulse.fjac(), cur_pulse.pjac(), fpjac, fhess_vec, cur_pulse.y(), &cur_pulse.y()[N_u - node], cur_pulse.equilibrium(), cur_pulse.p(), pmask_per, 2, sps_idx, bcp_tmp, dyh_tmp);
             }
             auto tb1 = std::chrono::steady_clock::now();
             const double bc_ms = std::chrono::duration<double, std::milli>(tb1 - tb0).count() / niters;
 
-            fmt::println("  Perf (FHN nnodes={:3d}, node={}): periodic={:.3f} ms, pulse={:.3f} ms, proj-BC+Sylvester={:.3f} ms ({:.2f}%)",
-                n_grid, node, per_ms, pulse_ms, bc_ms, 100.0 * bc_ms / pulse_ms);
+            fmt::println("  Perf (FHN nnodes={:3d}, node={}): periodic={:.3f} ms, pulse={:.3f} ms, proj-BC+Sylvester={:.3f} ms ({:.2f}%)", n_grid, node, per_ms, pulse_ms, bc_ms, 100.0 * bc_ms / pulse_ms);
 
             if (level < 3) {
                 TWIST::Collocator next_per = cur_per.doubleMesh();
                 cur_per = next_per;
                 TWIST::Collocator tmp_p = cur_pulse.doubleMesh();
-                TWIST::PulseCollocator next_pulse(tmp_p, fpjac, fhess_vec, cur_pulse.equilibrium(), true, eps, eps, false);
-                next_pulse.clearLibHandle();
+                TWIST::Pulse::PulseCollocator next_pulse(tmp_p, fpjac, fhess_vec, cur_pulse.equilibrium(), true, eps, eps, false);
                 cur_pulse = next_pulse;
             }
         }
@@ -1375,12 +1337,11 @@ namespace
 
         fmt::println("[Test 6] Traveling pulse Radau DG initialization (ODE stimulus + DAE relaxation)...");
         auto [name, func, fjac, pjac, node, p, diffusion, L, lib] = load_base_twave_data_from_spec(fhn_spec, "default");
-        func_t func_ode = (func_t)dlsym(lib, "func_ode");
-        func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
-        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
-        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
-        require(func_ode != nullptr && fjac_ode != nullptr && fpjac != nullptr && fhess_vec != nullptr,
-            "fhn library missing required symbols for Test 6");
+        func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode", false);
+        func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode", false);
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+        require(func_ode != nullptr && fjac_ode != nullptr && fpjac != nullptr && fhess_vec != nullptr, "fhn library missing required symbols for Test 6");
 
         TWIST::RadauIVPConfig cfg;
         cfg.st = 3; // RADAU_DG2
@@ -1398,10 +1359,7 @@ namespace
         // Input validation checks
         bool caught_bad_tf = false;
         try {
-            TWIST::PulseCollocator::initFromODEWithRadau(
-                10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-                2, 600, rest_ode, 0.0, { 1.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
-                cfg, yhat, true, target_eps, target_eps, true, false);
+            TWIST::Pulse::PulseCollocator::initFromODEWithRadau(10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, 2, 600, rest_ode, 0.0, { 1.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(), cfg, yhat, true, target_eps, target_eps, true, false);
         }
         catch (const std::invalid_argument &) {
             caught_bad_tf = true;
@@ -1409,14 +1367,9 @@ namespace
         require(caught_bad_tf, "initFromODEWithRadau should reject non-positive tf_ode");
 
         // 1. Initialize from scratch using local ODE stimulus + RADAU_DG2
-        TWIST::PulseCollocator pulse_ode = TWIST::PulseCollocator::initFromODEWithRadau(
-            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-            2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
-            cfg, yhat, true, target_eps, target_eps, true, false);
-        require(pulse_ode.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 prepareFreeLengthTarget after ODE Radau failed");
-        require(!pulse_ode.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 ODE Radau PulseCollocator solve failed");
+        TWIST::Pulse::PulseCollocator pulse_ode = TWIST::Pulse::PulseCollocator::initFromODEWithRadau(10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, 2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(), cfg, yhat, true, target_eps, target_eps, true, false);
+        require(pulse_ode.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 prepareFreeLengthTarget after ODE Radau failed");
+        require(!pulse_ode.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 ODE Radau PulseCollocator solve failed");
 
         std::vector<double> r1(pulse_ode.NUnknowns() + 2, 0.0), yp1(pulse_ode.NUnknowns() + 2, 0.0);
         pulse_ode.evaluatePulseResidual(r1.data(), yp1.data());
@@ -1424,8 +1377,7 @@ namespace
         const double c_ref = pulse_ode.waveSpeed();
         double d0_1 = 0.0, d1_1 = 0.0;
         pulse_ode.endpointDistances(d0_1, d1_1);
-        fmt::println("  [ODE->RADAU_DG2->Pulse] c={:.10f}, L={:.3f}, ||F||={:.3e}, eps=({:.3e}, {:.3e})",
-            c_ref, pulse_ode.spatialPeriod(), rnorm1, d0_1, d1_1);
+        fmt::println("  [ODE->RADAU_DG2->Pulse] c={:.10f}, L={:.3f}, ||F||={:.3e}, eps=({:.3e}, {:.3e})", c_ref, pulse_ode.spatialPeriod(), rnorm1, d0_1, d1_1);
         require(rnorm1 < 1e-12, fmt::format("Test 6 ODE Radau residual too large: {:.3e}", rnorm1));
         require(std::abs(d0_1 - target_eps) < 1e-12 && std::abs(d1_1 - target_eps) < 1e-12, "Test 6 endpoint mismatch");
         {
@@ -1437,27 +1389,21 @@ namespace
                 max_ess_re = std::max(max_ess_re, ess_r[i]);
             }
             fmt::println("  FHN fast pulse essential spectrum: max Re(lambda) = {:.8f} ({} points)", max_ess_re, ess_r.size());
-            require(std::abs(max_ess_re - (-0.015)) < 1e-5,
-                fmt::format("FHN fast pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
+            require(std::abs(max_ess_re - (-0.015)) < 1e-5, fmt::format("FHN fast pulse essential spectrum max Re mismatch: {:.8f} vs -0.015", max_ess_re));
         }
 
         // 2. Relax a perturbed Collocator via initFromCollocatorWithRadau (RADAU_DG1)
         TWIST::RadauIVPConfig cfg1 = cfg;
         cfg1.st = 2; // RADAU_DG1
         cfg1.init_speed = c_ref * 1.15;
-        TWIST::PulseCollocator pulse_col_relaxed = TWIST::PulseCollocator::initFromCollocatorWithRadau(
-            10, pulse_ode, fpjac, fhess_vec, L, cfg1, yhat, true, target_eps, target_eps, true);
-        require(pulse_col_relaxed.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 prepareFreeLengthTarget after Collocator Radau failed");
-        require(!pulse_col_relaxed.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 Collocator Radau PulseCollocator solve failed");
+        TWIST::Pulse::PulseCollocator pulse_col_relaxed = TWIST::Pulse::PulseCollocator::initFromCollocatorWithRadau(10, pulse_ode, fpjac, fhess_vec, L, cfg1, yhat, true, target_eps, target_eps, true);
+        require(pulse_col_relaxed.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 prepareFreeLengthTarget after Collocator Radau failed");
+        require(!pulse_col_relaxed.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 Collocator Radau PulseCollocator solve failed");
         std::vector<double> r2(pulse_col_relaxed.NUnknowns() + 2, 0.0), yp2(pulse_col_relaxed.NUnknowns() + 2, 0.0);
         pulse_col_relaxed.evaluatePulseResidual(r2.data(), yp2.data());
         const double rnorm2 = norm2(r2.data(), pulse_col_relaxed.NUnknowns() + 2);
-        fmt::println("  [Collocator(1.15c)->RADAU_DG1->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}",
-            pulse_col_relaxed.waveSpeed(), std::abs(pulse_col_relaxed.waveSpeed() - c_ref), rnorm2);
-        require(rnorm2 < 1e-12 && std::abs(pulse_col_relaxed.waveSpeed() - c_ref) < 1e-9,
-            "Test 6 Collocator Radau relaxation failed to recover stable pulse");
+        fmt::println("  [Collocator(1.15c)->RADAU_DG1->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}", pulse_col_relaxed.waveSpeed(), std::abs(pulse_col_relaxed.waveSpeed() - c_ref), rnorm2);
+        require(rnorm2 < 1e-12 && std::abs(pulse_col_relaxed.waveSpeed() - c_ref) < 1e-9, "Test 6 Collocator Radau relaxation failed to recover stable pulse");
 
         // 3. Relax nodal DAE data via initFromNodalDAEWithRadau (RADAU_DG3)
         const size_t n_nodal = 80;
@@ -1466,89 +1412,58 @@ namespace
         pulse_ode.denseOutput(t_nodal.data(), n_nodal, y_nodal.data());
         TWIST::RadauIVPConfig cfg3 = cfg;
         cfg3.st = 4; // RADAU_DG3
-        TWIST::PulseCollocator pulse_nodal = TWIST::PulseCollocator::initFromNodalDAEWithRadau(
-            10, func, fjac, pjac, fpjac, fhess_vec, node, n_nodal, t_nodal.data(), y_nodal.data(), c_ref * 0.9,
-            diffusion, L, p.size(), p.data(), cfg3, yhat, true, target_eps, target_eps, true);
-        require(pulse_nodal.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 prepareFreeLengthTarget after nodal DAE Radau failed");
-        require(!pulse_nodal.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false),
-            "Test 6 nodal DAE Radau PulseCollocator solve failed");
+        TWIST::Pulse::PulseCollocator pulse_nodal = TWIST::Pulse::PulseCollocator::initFromNodalDAEWithRadau(10, func, fjac, pjac, fpjac, fhess_vec, node, n_nodal, t_nodal.data(), y_nodal.data(), c_ref * 0.9, diffusion, L, p.size(), p.data(), cfg3, yhat, true, target_eps, target_eps, true);
+        require(pulse_nodal.prepareFreeLengthTarget(target_eps, target_eps, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 prepareFreeLengthTarget after nodal DAE Radau failed");
+        require(!pulse_nodal.solveWithAdaptation(2, 1e-12, 20, 200, 1e-13, std::pow(0.5, 15), 50, false), "Test 6 nodal DAE Radau PulseCollocator solve failed");
         std::vector<double> r3(pulse_nodal.NUnknowns() + 2, 0.0), yp3(pulse_nodal.NUnknowns() + 2, 0.0);
         pulse_nodal.evaluatePulseResidual(r3.data(), yp3.data());
         const double rnorm3 = norm2(r3.data(), pulse_nodal.NUnknowns() + 2);
-        fmt::println("  [NodalDAE(0.9c)->RADAU_DG3->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}",
-            pulse_nodal.waveSpeed(), std::abs(pulse_nodal.waveSpeed() - c_ref), rnorm3);
-        require(rnorm3 < 1e-12 && std::abs(pulse_nodal.waveSpeed() - c_ref) < 1e-9,
-            "Test 6 nodal DAE Radau relaxation failed to recover stable pulse");
+        fmt::println("  [NodalDAE(0.9c)->RADAU_DG3->Pulse] c={:.10f}, |dc|={:.3e}, ||F||={:.3e}", pulse_nodal.waveSpeed(), std::abs(pulse_nodal.waveSpeed() - c_ref), rnorm3);
+        require(rnorm3 < 1e-12 && std::abs(pulse_nodal.waveSpeed() - c_ref) < 1e-9, "Test 6 nodal DAE Radau relaxation failed to recover stable pulse");
 
         // 4. Verify warmupFreeLengthFromPeriodic and serializePulseToFile round-trip
-        TWIST::PulseCollocator pulse_auto = TWIST::PulseCollocator::initFromODEWithRadau(
-            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-            2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(),
-            cfg, yhat, true, 0.0, 0.0, true, false);
-        require(pulse_auto.warmupFreeLengthFromPeriodic(0.0, std::pow(0.5, 15), 100, -1, false),
-            "Test 6 warmupFreeLengthFromPeriodic failed");
-        require(!pulse_auto.solveWithAdaptation(2, 1e-12, 20, 200, 0.0, std::pow(0.5, 15), 100, false),
-            "Test 6 solveWithAdaptation after warmup failed");
+        TWIST::Pulse::PulseCollocator pulse_auto = TWIST::Pulse::PulseCollocator::initFromODEWithRadau(10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, 2, 600, rest_ode, 500.0, { 50.0, 2.0, 0.4 }, diffusion, L, p.size(), p.data(), cfg, yhat, true, 0.0, 0.0, true, false);
+        require(pulse_auto.warmupFreeLengthFromPeriodic(0.0, std::pow(0.5, 15), 100, -1, false), "Test 6 warmupFreeLengthFromPeriodic failed");
+        require(!pulse_auto.solveWithAdaptation(2, 1e-12, 20, 200, 0.0, std::pow(0.5, 15), 100, false), "Test 6 solveWithAdaptation after warmup failed");
 
         const std::string init_snap_path = "/tmp/twist_test_pulse_init_snap/fhn-default.h5";
         pulse_auto.serializePulseToFile(init_snap_path, "fhn");
         {
-            TWIST::PulseCollocator reloaded_init(init_snap_path, 0);
+            TWIST::Pulse::PulseCollocator reloaded_init(init_snap_path, 0);
             std::vector<double> r4(reloaded_init.NUnknowns() + 2, 0.0), yp4(reloaded_init.NUnknowns() + 2, 0.0);
             reloaded_init.evaluatePulseResidual(r4.data(), yp4.data());
             const double rnorm4 = norm2(r4.data(), reloaded_init.NUnknowns() + 2);
-            require(rnorm4 < 1e-12 && std::abs(reloaded_init.waveSpeed() - pulse_auto.waveSpeed()) < 1e-14,
-                "Test 6 serializePulseToFile round-trip mismatch");
+            require(rnorm4 < 1e-12 && std::abs(reloaded_init.waveSpeed() - pulse_auto.waveSpeed()) < 1e-14, "Test 6 serializePulseToFile round-trip mismatch");
         }
         std::filesystem::remove_all("/tmp/twist_test_pulse_init_snap");
 
         // 5. Verify sps-continuation growth + trim when periodic domain endpoints exceed target eps
         const double L_compact = 60.0;
-        TWIST::PulseCollocator pulse_compact = TWIST::PulseCollocator::initFromODEWithRadau(
-            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-            2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(),
-            cfg, yhat, false, 1e-6, 1e-6, true, false);
+        TWIST::Pulse::PulseCollocator pulse_compact = TWIST::Pulse::PulseCollocator::initFromODEWithRadau(10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, 2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(), cfg, yhat, false, 1e-6, 1e-6, true, false);
         double d0_before = 0.0, d1_before = 0.0;
         pulse_compact.endpointDistances(d0_before, d1_before);
-        require(d0_before > 1e-6 || d1_before > 1e-6,
-            "Test 6 compact domain should have endpoint distance exceeding 1e-6 before sps continuation");
+        require(d0_before > 1e-6 || d1_before > 1e-6, "Test 6 compact domain should have endpoint distance exceeding 1e-6 before sps continuation");
 
         // 5a. Fixed-length sps continuation path (--fixed-length)
-        TWIST::PulseCollocator pulse_fx = TWIST::PulseCollocator::initFromODEWithRadau(
-            10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-            2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(),
-            cfg, yhat, false, 1e-6, 1e-6, true, false);
-        require(pulse_fx.continueSpsUntilEndpoints(1e-6, 1e-6, 1e-12, 1e-12, 2, 200, std::pow(0.5, 15), 100, false),
-            "Test 6 continueSpsUntilEndpoints failed from compact periodic wave");
+        TWIST::Pulse::PulseCollocator pulse_fx = TWIST::Pulse::PulseCollocator::initFromODEWithRadau(10, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, 2, 600, rest_ode, 500.0, { 30.0, 2.0, 0.4 }, diffusion, L_compact, p.size(), p.data(), cfg, yhat, false, 1e-6, 1e-6, true, false);
+        require(pulse_fx.continueSpsUntilEndpoints(1e-6, 1e-6, 1e-12, 1e-12, 2, 200, std::pow(0.5, 15), 100, false), "Test 6 continueSpsUntilEndpoints failed from compact periodic wave");
         double d0_fx = 0.0, d1_fx = 0.0;
         pulse_fx.endpointDistances(d0_fx, d1_fx);
         std::vector<double> r5a(pulse_fx.NUnknowns() + 2, 0.0), yp5a(pulse_fx.NUnknowns() + 2, 0.0);
         pulse_fx.evaluatePulseResidual(r5a.data(), yp5a.data());
         const double rnorm5a = norm2(r5a.data(), pulse_fx.NUnknowns() + 2);
-        fmt::println("  [Compact(L=60)->spsCont(FixedL)] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}",
-            pulse_fx.spatialPeriod(), d0_fx, d1_fx, pulse_fx.waveSpeed(), std::abs(pulse_fx.waveSpeed() - c_ref), rnorm5a);
-        require(d0_fx <= 1e-6 && d1_fx <= 1e-6 && pulse_fx.spatialPeriod() > L_compact && rnorm5a < 1e-12
-            && std::abs(pulse_fx.waveSpeed() - c_ref) < 1e-6,
-            "Test 6 Fixed-L sps continuation postconditions failed (or jumped off fast branch)");
+        fmt::println("  [Compact(L=60)->spsCont(FixedL)] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}", pulse_fx.spatialPeriod(), d0_fx, d1_fx, pulse_fx.waveSpeed(), std::abs(pulse_fx.waveSpeed() - c_ref), rnorm5a);
+        require(d0_fx <= 1e-6 && d1_fx <= 1e-6 && pulse_fx.spatialPeriod() > L_compact && rnorm5a < 1e-12 && std::abs(pulse_fx.waveSpeed() - c_ref) < 1e-6, "Test 6 Fixed-L sps continuation postconditions failed (or jumped off fast branch)");
 
         // 5b. Free-length prepareFreeLengthTarget (sps continuation + knot-preserving trim + Free-L solve)
-        require(pulse_compact.prepareFreeLengthTarget(1e-6, 1e-6, 1e-12, std::pow(0.5, 15), 100, false),
-            "Test 6 prepareFreeLengthTarget failed from compact periodic wave");
+        require(pulse_compact.prepareFreeLengthTarget(1e-6, 1e-6, 1e-12, std::pow(0.5, 15), 100, false), "Test 6 prepareFreeLengthTarget failed from compact periodic wave");
         double d0_fl = 0.0, d1_fl = 0.0;
         pulse_compact.endpointDistances(d0_fl, d1_fl);
         std::vector<double> r5b(pulse_compact.NUnknowns() + 2, 0.0), yp5b(pulse_compact.NUnknowns() + 2, 0.0);
         pulse_compact.evaluatePulseResidual(r5b.data(), yp5b.data());
         const double rnorm5b = norm2(r5b.data(), pulse_compact.NUnknowns() + 2);
-        fmt::println("  [Compact(L=60)->prepareFreeLength] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}",
-            pulse_compact.spatialPeriod(), d0_fl, d1_fl, pulse_compact.waveSpeed(),
-            std::abs(pulse_compact.waveSpeed() - c_ref), rnorm5b);
-        require(d0_fl <= 1.01e-6 && d1_fl <= 1.01e-6 && pulse_compact.spatialPeriod() > L_compact
-            && rnorm5b < 1e-12 && std::abs(pulse_compact.waveSpeed() - c_ref) < 1e-6
-            && std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()) < 1e-8,
-            "Test 6 prepareFreeLengthTarget postconditions failed (or jumped off fast branch)");
-
-        dlclose(lib);
+        fmt::println("  [Compact(L=60)->prepareFreeLength] L={:.2f} eps=({:.3e}, {:.3e}) c={:.10f} |dc_ref|={:.3e} ||F||={:.3e}", pulse_compact.spatialPeriod(), d0_fl, d1_fl, pulse_compact.waveSpeed(), std::abs(pulse_compact.waveSpeed() - c_ref), rnorm5b);
+        require(d0_fl <= 1.01e-6 && d1_fl <= 1.01e-6 && pulse_compact.spatialPeriod() > L_compact && rnorm5b < 1e-12 && std::abs(pulse_compact.waveSpeed() - c_ref) < 1e-6 && std::abs(pulse_compact.waveSpeed() - pulse_fx.waveSpeed()) < 1e-8, "Test 6 prepareFreeLengthTarget postconditions failed (or jumped off fast branch)");
     }
 
     // -------------------------------------------------------------------------
@@ -1565,19 +1480,16 @@ namespace
         const double yhat_init[node] = { 0.0, 0.0, 0.0 };
         double p_init[np] = { 0.65, 1.0 };
 
-        TWIST::PulseCollocator col = build_pulse_collocator(
-            ncol, m6_func, m6_fjac, m6_pjac, m6_fpjac, m6_fhess_vec,
-            node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0,
-            [](double xi, double *dst) {
-                const double ch = std::cosh(2.0 * xi);
-                const double s2 = 1.0 / (ch * ch);
-                const double th = std::tanh(2.0 * xi);
-                dst[0] = s2;
-                dst[1] = -4.0 * th * s2;
-                dst[2] = 0.4 * std::exp(-0.08 * std::max(xi, 0.0)) * 0.5 * (1.0 + th);
-            });
+        TWIST::Pulse::PulseCollocator col = build_pulse_collocator(ncol, m6_func, m6_fjac, m6_pjac, m6_fpjac, m6_fhess_vec, node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0, [](double xi, double *dst) {
+            const double ch = std::cosh(2.0 * xi);
+            const double s2 = 1.0 / (ch * ch);
+            const double th = std::tanh(2.0 * xi);
+            dst[0] = s2;
+            dst[1] = -4.0 * th * s2;
+            dst[2] = 0.4 * std::exp(-0.08 * std::max(xi, 0.0)) * 0.5 * (1.0 + th);
+        });
 
-        TWIST::PulseAutoInitConfig cfg;
+        TWIST::Pulse::PulseAutoInitConfig cfg;
         cfg.solve_tol = 1e-13;
         cfg.solve_geps = 1e-12;
         cfg.solve_min_nodes = 15;
@@ -1587,14 +1499,8 @@ namespace
         std::vector<double> r(col.NUnknowns() + 2, 0.0), yp(col.NUnknowns() + 2, 0.0);
         col.evaluatePulseResidual(r.data(), yp.data());
         const double rnorm = norm2(r.data(), col.NUnknowns() + 2);
-        const TWIST::PulseTailMetrics tm = col.computeTailMetrics();
-        fmt::println(
-            "  [Model 6] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}",
-            col.waveSpeed(), col.spatialPeriod(),
-            col.slowestUnstableRate(), col.slowestStableRate(),
-            col.leftTailOscillatory(), col.rightTailOscillatory(),
-            tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1,
-            tm.transversality0, tm.transversality1, rnorm);
+        const TWIST::Pulse::PulseTailMetrics tm = col.computeTailMetrics();
+        fmt::println("  [Model 6] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}", col.waveSpeed(), col.spatialPeriod(), col.slowestUnstableRate(), col.slowestStableRate(), col.leftTailOscillatory(), col.rightTailOscillatory(), tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1, tm.transversality0, tm.transversality1, rnorm);
 
         require(std::abs(col.slowestUnstableRate() - 4.0) < 1e-10, "Test 7 mu_u mismatch");
         require(std::abs(col.slowestStableRate() - 0.08) < 1e-10, "Test 7 mu_s mismatch");
@@ -1621,20 +1527,17 @@ namespace
         const double yhat_init[node] = { 0.0, 0.0, 0.0, 0.0 };
         double p_init[np] = { 0.65, 1.0 };
 
-        TWIST::PulseCollocator col = build_pulse_collocator(
-            ncol, m7_func, m7_fjac, m7_pjac, m7_fpjac, m7_fhess_vec,
-            node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0,
-            [](double xi, double *dst) {
-                const double ch = std::cosh(0.5 * xi);
-                const double s2 = 1.0 / (ch * ch);
-                const double th = std::tanh(0.5 * xi);
-                dst[0] = s2;
-                dst[1] = -th * s2;
-                dst[2] = 0.0;
-                dst[3] = 0.0;
-            });
+        TWIST::Pulse::PulseCollocator col = build_pulse_collocator(ncol, m7_func, m7_fjac, m7_pjac, m7_fpjac, m7_fhess_vec, node, nnodes, np, p_init, L0, yhat_init, true, 0.0, 0.0, [](double xi, double *dst) {
+            const double ch = std::cosh(0.5 * xi);
+            const double s2 = 1.0 / (ch * ch);
+            const double th = std::tanh(0.5 * xi);
+            dst[0] = s2;
+            dst[1] = -th * s2;
+            dst[2] = 0.0;
+            dst[3] = 0.0;
+        });
 
-        TWIST::PulseAutoInitConfig cfg;
+        TWIST::Pulse::PulseAutoInitConfig cfg;
         cfg.solve_tol = 1e-13;
         cfg.solve_geps = 1e-12;
         cfg.solve_min_nodes = 20;
@@ -1644,14 +1547,8 @@ namespace
         std::vector<double> r(col.NUnknowns() + 2, 0.0), yp(col.NUnknowns() + 2, 0.0);
         col.evaluatePulseResidual(r.data(), yp.data());
         const double rnorm = norm2(r.data(), col.NUnknowns() + 2);
-        const TWIST::PulseTailMetrics tm = col.computeTailMetrics();
-        fmt::println(
-            "  [Model 7] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}",
-            col.waveSpeed(), col.spatialPeriod(),
-            col.slowestUnstableRate(), col.slowestStableRate(),
-            col.leftTailOscillatory(), col.rightTailOscillatory(),
-            tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1,
-            tm.transversality0, tm.transversality1, rnorm);
+        const TWIST::Pulse::PulseTailMetrics tm = col.computeTailMetrics();
+        fmt::println("  [Model 7] c={:.10f} L={:.2f} mu=(+{:.2f}, -{:.2f}) osc=({},{}) eps=({:.3e}, {:.3e}) lin=({:.2e}, {:.2e}) trans=({:.2f}, {:.2f}) ||F||={:.3e}", col.waveSpeed(), col.spatialPeriod(), col.slowestUnstableRate(), col.slowestStableRate(), col.leftTailOscillatory(), col.rightTailOscillatory(), tm.d0, tm.d1, tm.lin_defect0, tm.lin_defect1, tm.transversality0, tm.transversality1, rnorm);
 
         require(std::abs(col.slowestUnstableRate() - 1.0) < 1e-10, "Test 8 mu_u mismatch");
         require(std::abs(col.slowestStableRate() - 0.25) < 1e-10, "Test 8 mu_s mismatch");
@@ -1679,8 +1576,8 @@ namespace
 
         fmt::println("[Test 9] Compiled br_lca end-to-end (autoInitializePulse, reload, Free-L g_Na cont, eps sweep)...");
         auto [name, func, fjac, pjac, node, p, diffusion, L_spec, lib] = load_base_twave_data_from_spec(br_spec, "default");
-        fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
-        fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
         require(fpjac != nullptr && fhess_vec != nullptr, "br_lca library missing fpjac or fhess_vec");
 
         double *t_init = nullptr;
@@ -1696,9 +1593,7 @@ namespace
             deserialize(group, "y", y_init);
         }
 
-        const double yhat_init[9] = {
-            (-83.3 + 85.0) / 120.0, 0.0, -15.49, 0.1644, 0.01, 0.9814, 0.9673, 0.0033, 0.9884
-        };
+        const double yhat_init[9] = { (-83.3 + 85.0) / 120.0, 0.0, -15.49, 0.1644, 0.01, 0.9814, 0.9673, 0.0033, 0.9884 };
 
         TWIST::RadauIVPConfig rcfg;
         rcfg.st = 3; // RADAU_DG2
@@ -1709,16 +1604,12 @@ namespace
         rcfg.steady_tol = 1e-6;
         rcfg.quiet = true;
 
-        TWIST::PulseCollocator pulse = TWIST::PulseCollocator::initFromNodalDAEWithRadau(
-            10, func, fjac, pjac, fpjac, fhess_vec,
-            node, nnodes_init, t_init, y_init, wave_speed_init,
-            diffusion, L_spec, p.size(), p.data(), rcfg,
-            yhat_init, true, 0.0, 0.0, true);
+        TWIST::Pulse::PulseCollocator pulse = TWIST::Pulse::PulseCollocator::initFromNodalDAEWithRadau(10, func, fjac, pjac, fpjac, fhess_vec, node, nnodes_init, t_init, y_init, wave_speed_init, diffusion, L_spec, p.size(), p.data(), rcfg, yhat_init, true, 0.0, 0.0, true);
         free(t_init);
         free(y_init);
 
         // 1. Zero-flag autoInitializePulse
-        TWIST::PulseAutoInitConfig acfg;
+        TWIST::Pulse::PulseAutoInitConfig acfg;
         acfg.eps_rel = 1e-4;
         acfg.solve_geps = 1e-12;
         acfg.solve_min_nodes = 2;
@@ -1727,22 +1618,18 @@ namespace
         acfg.max_iter = 100;
         acfg.verbose = false;
         require(pulse.autoInitializePulse(acfg, true, -1), "Test 9 autoInitializePulse failed on br_lca");
-        require(!pulse.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false),
-            "Test 9 solveWithAdaptation failed on br_lca");
+        require(!pulse.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false), "Test 9 solveWithAdaptation failed on br_lca");
 
         const size_t N_auto = pulse.NUnknowns() + 2;
         std::vector<double> r_auto(N_auto, 0.0), yp_auto(N_auto, 0.0);
         pulse.evaluatePulseResidual(r_auto.data(), yp_auto.data());
         const double rnorm_auto = norm2(r_auto.data(), N_auto);
-        const TWIST::PulseTailMetrics tm = pulse.computeTailMetrics();
+        const TWIST::Pulse::PulseTailMetrics tm = pulse.computeTailMetrics();
         const double c_ref = pulse.waveSpeed();
-        fmt::println("  [br_lca auto] c={:.10f}, L={:.2f}, eps=({:.3e}, {:.3e}), eps/A=({:.2e}, {:.2e}), lin=({:.2e}, {:.2e}), nodes={}, ||F||={:.3e}",
-            c_ref, pulse.spatialPeriod(), tm.d0, tm.d1, tm.rel_d0, tm.rel_d1,
-            tm.lin_defect0, tm.lin_defect1, pulse.getNNodes(), rnorm_auto);
+        fmt::println("  [br_lca auto] c={:.10f}, L={:.2f}, eps=({:.3e}, {:.3e}), eps/A=({:.2e}, {:.2e}), lin=({:.2e}, {:.2e}), nodes={}, ||F||={:.3e}", c_ref, pulse.spatialPeriod(), tm.d0, tm.d1, tm.rel_d0, tm.rel_d1, tm.lin_defect0, tm.lin_defect1, pulse.getNNodes(), rnorm_auto);
         require(pulse.spatialPeriod() > 70.0, fmt::format("Test 9 expected L > 70, got {:.2f}", pulse.spatialPeriod()));
         require(rnorm_auto < 1e-12, fmt::format("Test 9 auto residual too large: {:.3e}", rnorm_auto));
-        require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-2,
-            fmt::format("Test 9 linearity defect too large: ({:.2e}, {:.2e})", tm.lin_defect0, tm.lin_defect1));
+        require(tm.lin_defect0 < 1e-3 && tm.lin_defect1 < 1e-2, fmt::format("Test 9 linearity defect too large: ({:.2e}, {:.2e})", tm.lin_defect0, tm.lin_defect1));
 
         // 2. Serialize to /tmp/twist_test_br_lca_pulse/br_lca-default.h5, reload, check immediate residual
         const std::string snap_dir = "/tmp/twist_test_br_lca_pulse";
@@ -1751,7 +1638,7 @@ namespace
         pulse.serializePulseToFile(snap_path, "br_lca");
 
         {
-            TWIST::PulseCollocator reloaded(snap_path, 0);
+            TWIST::Pulse::PulseCollocator reloaded(snap_path, 0);
             const size_t N_rel = reloaded.NUnknowns() + 2;
             std::vector<double> r_rel(N_rel, 0.0), yp_rel(N_rel, 0.0);
             reloaded.evaluatePulseResidual(r_rel.data(), yp_rel.data());
@@ -1776,8 +1663,7 @@ namespace
                 max_cont_res = std::max(max_cont_res, rn);
                 accepted++;
             }
-            fmt::println("  [br_lca g_Na cont] steps={}, g_Na={:.4f}, c={:.6f}, L={:.2f}, max||F||={:.3e}",
-                accepted, reloaded.getContinuationParameterValue(), reloaded.waveSpeed(), reloaded.spatialPeriod(), max_cont_res);
+            fmt::println("  [br_lca g_Na cont] steps={}, g_Na={:.4f}, c={:.6f}, L={:.2f}, max||F||={:.3e}", accepted, reloaded.getContinuationParameterValue(), reloaded.waveSpeed(), reloaded.spatialPeriod(), max_cont_res);
             require(accepted >= 10, "Test 9 expected >= 10 continuation steps");
             require(max_cont_res < 1e-12, fmt::format("Test 9 continuation residual too large: {:.3e}", max_cont_res));
         }
@@ -1786,24 +1672,20 @@ namespace
         const double eps_list[4] = { 1e-4, 1e-5, 1e-6, 1e-7 };
         for (int k = 0; k < 4; k++) {
             const double eps_k = eps_list[k];
-            TWIST::PulseCollocator p_sw(snap_path, 0);
-            require(p_sw.prepareFreeLengthTarget(eps_k, eps_k, 0.0, std::pow(0.5, 15), 100, false),
-                fmt::format("Test 9 prepareFreeLengthTarget failed at eps={:.1e}", eps_k));
-            require(!p_sw.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false),
-                fmt::format("Test 9 solveWithAdaptation failed at eps={:.1e}", eps_k));
+            TWIST::Pulse::PulseCollocator p_sw(snap_path, 0);
+            require(p_sw.prepareFreeLengthTarget(eps_k, eps_k, 0.0, std::pow(0.5, 15), 100, false), fmt::format("Test 9 prepareFreeLengthTarget failed at eps={:.1e}", eps_k));
+            require(!p_sw.solveWithAdaptation(2, 1e-12, 2, -1, 0.0, std::pow(0.5, 15), 100, false), fmt::format("Test 9 solveWithAdaptation failed at eps={:.1e}", eps_k));
             const size_t N_sw = p_sw.NUnknowns() + 2;
             std::vector<double> r_sw(N_sw, 0.0), yp_sw(N_sw, 0.0);
             p_sw.evaluatePulseResidual(r_sw.data(), yp_sw.data());
             const double rn_sw = norm2(r_sw.data(), N_sw);
             const double dc_sw = std::abs(p_sw.waveSpeed() - c_ref);
-            fmt::println("  [br_lca eps={:.1e}] c={:.10f}, |dc|={:.3e}, L={:.2f}, nodes={}, ||F||={:.3e}",
-                eps_k, p_sw.waveSpeed(), dc_sw, p_sw.spatialPeriod(), p_sw.getNNodes(), rn_sw);
+            fmt::println("  [br_lca eps={:.1e}] c={:.10f}, |dc|={:.3e}, L={:.2f}, nodes={}, ||F||={:.3e}", eps_k, p_sw.waveSpeed(), dc_sw, p_sw.spatialPeriod(), p_sw.getNNodes(), rn_sw);
             require(rn_sw < 1e-12, fmt::format("Test 9 sweep eps={:.1e} residual too large: {:.3e}", eps_k, rn_sw));
             require(dc_sw < 1e-8, fmt::format("Test 9 sweep eps={:.1e} wave speed mismatch: {:.3e}", eps_k, dc_sw));
         }
 
         std::filesystem::remove_all(snap_dir);
-        dlclose(lib);
     }
 } // namespace
 

@@ -97,8 +97,8 @@ int ToolsArgs::run()
         try {
             verify_basic_info(h5_file, h5_file_other);
         }
-        catch (const std::string &which) {
-            fmt::println(COLOR_YELLOW "[WARNING]: Could not append {} to {} because the {} did not match" COLOR_RESET, file_to_append, file, which);
+        catch (const std::runtime_error &e) {
+            fmt::println(COLOR_YELLOW "[WARNING]: Could not append {} to {} because the {} did not match" COLOR_RESET, file_to_append, file, e.what());
             continue;
         }
 
@@ -108,8 +108,7 @@ int ToolsArgs::run()
             const std::string name2 = fmt::format("{}", i + ngroups);
             herr_t status = H5Ocopy(h5_file_other.getId(), name1.c_str(), h5_file.getId(), name2.c_str(), object_copy_prop.getId(), link_creation_prop.getId());
             if (status < 0) {
-                fmt::println("copying {}/{} to {}/{} failed", file_to_append, i, file, i + ngroups);
-                return 1;
+                throw std::runtime_error(fmt::format("copying {}/{} to {}/{} failed", file_to_append, i, file, i + ngroups));
             }
         }
     }
@@ -119,9 +118,8 @@ int ToolsArgs::run()
         try {
             verify_basic_info(h5_file, h5_file_other);
         }
-        catch (const std::string &which) {
-            fmt::println(COLOR_YELLOW "[WARNING]: Could not insert {} into {} because the {} did not match" COLOR_RESET, file_to_insert.value(), file, which);
-            return 1;
+        catch (const std::runtime_error &e) {
+            throw std::runtime_error(fmt::format("Could not insert {} into {} because the {} did not match", file_to_insert.value(), file, e.what()));
         }
         insert_data(h5_file, h5_file_other);
     }
@@ -146,8 +144,7 @@ int ToolsArgs::run()
 
     if (refine_between) {
         if (refine_between.value().size() != 2) {
-            fmt::println("TWO solution indices must be provided to refine between");
-            return 1;
+            throw std::runtime_error("TWO solution indices must be provided to refine between");
         }
         const auto &indices = refine_between.value();
         int index1 = indices[0];

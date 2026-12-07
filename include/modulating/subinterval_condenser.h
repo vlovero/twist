@@ -8,11 +8,18 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     // Maximum Krylov subspace dimension (restart) for local stage-solve GMRES fallback.
     // Initialized from TWIST_HOPF_LOCAL_GMRES_DIM (default 16).
     extern int subinterval_local_gmres_subspace_dim;
+
+    /// @brief Sparse column entry pair (row index, value) used during UMFPACK CSC assembly.
+    struct SparseRowEntry
+    {
+        int32_t r;
+        double v;
+    };
 
     enum class LocalStageSolverMode
     {
@@ -24,8 +31,8 @@ namespace TWIST
     };
 
     // Default mode initialized from TWIST_HOPF_LOCAL_SOLVER ({hw, bgs, hybrid, umfpack, hybrid_umf}).
-    LocalStageSolverMode defaultLocalStageSolverMode();
-    const char *localStageSolverModeName(LocalStageSolverMode mode);
+    LocalStageSolverMode default_local_stage_solver_mode();
+    const char *local_stage_solver_mode_name(LocalStageSolverMode mode);
 
     class SubintervalCondenser
     {
@@ -99,7 +106,7 @@ namespace TWIST
         {
             return m_slice;
         }
-        const DEV::Matrix &avgJacobian() const
+        const TWIST::ColMat::Matrix &avgJacobian() const
         {
             return m_avg_jac;
         }
@@ -149,7 +156,7 @@ namespace TWIST
         void applyStageOperatorBatch(size_t K, const double *dy_stages, double *out_stages, double *ay_buf, double *mass_work) const;
         void runLocalGmres(double *x, const double *b, double local_rtol, double atol) const;
 
-        LocalStageSolverMode m_mode = defaultLocalStageSolverMode();
+        LocalStageSolverMode m_mode = default_local_stage_solver_mode();
         bool m_active_bgs = false;
         bool m_active_umf = false;
 
@@ -161,18 +168,18 @@ namespace TWIST
         bool m_has_stage_jacs = false;
         double m_max_delta_fjac = 0.0;
 
-        mutable DEV::BoundaryConditions m_real_bc;
-        mutable DEV::ComplexBoundaryConditions m_complex_bc;
+        mutable TWIST::ColMat::BoundaryConditions m_real_bc;
+        mutable TWIST::ColMat::ComplexBoundaryConditions m_complex_bc;
 
-        mutable DEV::Matrix m_avg_jac;
+        mutable TWIST::ColMat::Matrix m_avg_jac;
         mutable double *m_avg_fjac = nullptr;
         size_t m_avg_fjac_cap = 0;
         double *m_delta_fjac = nullptr;
         size_t m_delta_fjac_cap = 0;
 
-        mutable DEV::Matrix m_real_mats[2];
-        mutable DEV::ComplexMatrix m_complex_mats[2];
-        mutable DEV::Matrix m_stage_mats[4];
+        mutable TWIST::ColMat::Matrix m_real_mats[2];
+        mutable TWIST::ColMat::ComplexMatrix m_complex_mats[2];
+        mutable TWIST::ColMat::Matrix m_stage_mats[4];
         mutable bool m_hw_factored = false;
         double *m_loc_weights = nullptr;
         size_t m_loc_weights_cap = 0;
@@ -219,4 +226,4 @@ namespace TWIST
         mutable size_t m_stat_gmres_fallbacks = 0;
         mutable bool m_triggered_local_gmres = false;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

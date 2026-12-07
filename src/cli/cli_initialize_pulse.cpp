@@ -2,12 +2,12 @@
 
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
 
-#include "cli/cli_pulse.h"
 #include "cli/colors.h"
 #include "cli/load.h"
 #include "fmt/core.h"
 #include "libloader.h"
 #include "preprocess/radau_ivp_init.h"
+#include "pulse/pulse_cli_helpers.h"
 #include "pulse/pulse_collocator.h"
 #include "serialize.h"
 #include "tools/helpers.h"
@@ -71,35 +71,30 @@ int InitializePulseArgs::run()
     const size_t n_ode = entry_to_map("system", doc).size();
     const size_t node_twave = n_ode + diffusion.size();
 
-    const PulseInitMethod effective_method = method.has_value()
-        ? method.value()
-        : (from_data.empty() ? PulseInitMethod::RADAU_DG2 : PulseInitMethod::DIRECT);
+    const PulseInitMethod effective_method = method.has_value() ? method.value() : (from_data.empty() ? PulseInitMethod::RADAU_DG2 : PulseInitMethod::DIRECT);
 
     const bool use_free_length = !fixed_length;
     const double eps0_req = eps0.has_value() ? eps0.value() : (eps.has_value() ? eps.value() : 0.0);
     const double eps1_req = eps1.has_value() ? eps1.value() : (eps.has_value() ? eps.value() : 0.0);
 
     bool use_endpoint_avg = false;
-    const std::vector<double> yhat_init = TWIST::PulseCLI::resolve_twave_yhat_init(doc, diffusion, n_ode, node_twave, rest_state, rest_from_endpoints, use_endpoint_avg);
+    const std::vector<double> yhat_init = TWIST::Pulse::resolve_twave_yhat_init(doc, diffusion, n_ode, node_twave, rest_state, rest_from_endpoints, use_endpoint_avg);
 
-    TWIST::PulseCollocator pulse;
+    TWIST::Pulse::PulseCollocator pulse;
     bool from_periodic_source = true;
 
     if (from_data.empty()) {
         const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : 10;
         if (effective_method == PulseInitMethod::DIRECT) {
-            void *lib = nullptr;
+            TWIST::LibHandle lib;
             TWIST::Collocator col = load_collocator_from_spec_and_init(use_ncol, model, parameter_set, &lib);
-            TWIST::PulseCLI::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
+            TWIST::Pulse::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
         }
         else {
             auto [name_loaded, func, fjac, pjac, node_loaded, p, diffusion_loaded, L_spec, lib] = load_base_twave_data_from_spec(model, parameter_set);
-            fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
-            fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+            fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+            fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
             if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
-                if (lib != nullptr) {
-                    dlclose(lib);
-                }
                 throw std::runtime_error(fmt::format("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build {}`.", model));
             }
             const double L_use = domain_length.has_value() ? domain_length.value() : L_spec;
@@ -107,31 +102,23 @@ int InitializePulseArgs::run()
             const TWIST::RadauIVPConfig radau_cfg = build_radau_cfg(*this, effective_method);
 
             if (time_ode.has_value()) {
-                func_t func_ode = (func_t)dlsym(lib, "func_ode");
-                func_t fjac_ode = (func_t)dlsym(lib, "fjac_ode");
+                func_t func_ode = TWIST::load_symbol<func_t>(lib, "func_ode");
+                func_t fjac_ode = TWIST::load_symbol<func_t>(lib, "fjac_ode");
                 const double tf_ode_val = time_ode.value();
                 const double use_stim_time = std::isinf(stim_time) ? (0.1 * tf_ode_val) : stim_time;
                 std::vector<double> rest_ode;
                 if (!rest_state.empty()) {
-                    rest_ode = (rest_state.size() == n_ode)
-                        ? rest_state
-                        : TWIST::PulseCLI::extract_ode_state_from_twave(rest_state, diffusion_loaded, n_ode);
+                    rest_ode = (rest_state.size() == n_ode) ? rest_state : TWIST::Pulse::extract_ode_state_from_twave(rest_state, diffusion_loaded, n_ode);
                 }
                 else {
-                    rest_ode = TWIST::PulseCLI::load_transformed_ode_rest_state(doc);
+                    rest_ode = TWIST::Pulse::load_transformed_ode_rest_state(doc);
                 }
 
-                pulse = TWIST::PulseCollocator::initFromODEWithRadau(
-                    use_ncol, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec,
-                    n_ode, num_space, rest_ode.data(), tf_ode_val,
-                    { use_stim_time, stim_dur, stim_amp },
-                    diffusion_loaded, L_use, p.size(), p.data(), radau_cfg,
-                    yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center, refine_rest_state);
+                pulse = TWIST::Pulse::PulseCollocator::initFromODEWithRadau(use_ncol, func_ode, fjac_ode, func, fjac, pjac, fpjac, fhess_vec, n_ode, num_space, rest_ode.data(), tf_ode_val, { use_stim_time, stim_dur, stim_amp }, diffusion_loaded, L_use, p.size(), p.data(), radau_cfg, yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center, refine_rest_state);
             }
             else {
                 const std::string init_h5_path = fmt::format(".cache/models/init_data/{}-{}.h5", name_loaded, parameter_set);
                 if (!std::filesystem::exists(init_h5_path)) {
-                    dlclose(lib);
                     throw std::runtime_error(fmt::format("No --time-ode specified and cached initial data '{}' does not exist. Provide --time-ode <duration> or run `twist initialize` first.", init_h5_path));
                 }
                 double *t_init = nullptr;
@@ -146,11 +133,7 @@ int InitializePulseArgs::run()
                     deserialize(group, "t", t_init);
                     deserialize(group, "y", y_init);
                 }
-                pulse = TWIST::PulseCollocator::initFromNodalDAEWithRadau(
-                    use_ncol, func, fjac, pjac, fpjac, fhess_vec,
-                    node_loaded, nnodes_init, t_init, y_init, wave_speed_init,
-                    diffusion_loaded, L_use, p.size(), p.data(), radau_cfg,
-                    yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center);
+                pulse = TWIST::Pulse::PulseCollocator::initFromNodalDAEWithRadau(use_ncol, func, fjac, pjac, fpjac, fhess_vec, node_loaded, nnodes_init, t_init, y_init, wave_speed_init, diffusion_loaded, L_use, p.size(), p.data(), radau_cfg, yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center);
                 free(t_init);
                 free(y_init);
             }
@@ -159,8 +142,7 @@ int InitializePulseArgs::run()
     }
     else {
         if (from_data.size() > 2) {
-            puts("--from-data keyword must have the form '--from-data <path> [index]'");
-            return 1;
+            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> [index]'");
         }
         verify_hdf5_file(from_data[0]);
         H5::H5File h5data(from_data[0], H5F_ACC_RDONLY);
@@ -179,18 +161,18 @@ int InitializePulseArgs::run()
         if (effective_method == PulseInitMethod::DIRECT) {
             if (ftype == TWIST::FileType::pulse_continuation) {
                 from_periodic_source = false;
-                TWIST::PulseCLI::load_pulse_collocator_safely(h5data, solution_index, pulse);
+                pulse = TWIST::Pulse::PulseCollocator(h5data, solution_index);
                 h5data.close();
                 if (fixed_length) {
                     pulse.setFreeLength(false);
                 }
             }
             else {
-                void *lib = nullptr;
+                TWIST::LibHandle lib;
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : (size_t)(-1);
                 TWIST::Collocator col = load_collocator_from_h5data_and_index(h5data, solution_index, use_ncol, &lib);
                 h5data.close();
-                TWIST::PulseCLI::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
+                TWIST::Pulse::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
             }
         }
         else {
@@ -198,45 +180,35 @@ int InitializePulseArgs::run()
             const double L_override = domain_length.has_value() ? domain_length.value() : 0.0;
             const double *yhat_ptr = use_endpoint_avg ? nullptr : yhat_init.data();
             if (ftype == TWIST::FileType::pulse_continuation) {
-                TWIST::PulseCollocator loaded;
-                TWIST::PulseCLI::load_pulse_collocator_safely(h5data, solution_index, loaded);
+                TWIST::Pulse::PulseCollocator loaded(h5data, solution_index);
                 h5data.close();
-                void *lib = loaded.getLibHandle();
-                loaded.clearLibHandle();
+                const TWIST::LibHandle lib = loaded.getLibHandle();
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : loaded.getNStages();
                 const bool use_free = fixed_length ? false : loaded.freeLength();
                 const double req0 = (eps0_req > 0.0) ? eps0_req : loaded.targetEps0();
                 const double req1 = (eps1_req > 0.0) ? eps1_req : loaded.targetEps1();
-                pulse = TWIST::PulseCollocator::initFromCollocatorWithRadau(
-                    use_ncol, loaded, loaded.fpjac(), loaded.fhessVec(),
-                    L_override, radau_cfg, yhat_ptr, use_free, req0, req1, !no_center);
+                pulse = TWIST::Pulse::PulseCollocator::initFromCollocatorWithRadau(use_ncol, loaded, loaded.fpjac(), loaded.fhessVec(), L_override, radau_cfg, yhat_ptr, use_free, req0, req1, !no_center);
                 pulse.setLibHandle(lib);
             }
             else {
                 TWIST::Collocator loaded(h5data, solution_index);
                 h5data.close();
-                void *lib = loaded.getLibHandle();
-                loaded.clearLibHandle();
-                fpjac_t fpjac = (fpjac_t)dlsym(lib, "fpjac");
-                fhess_vec_t fhess_vec = (fhess_vec_t)dlsym(lib, "fhess_vec");
+                const TWIST::LibHandle lib = loaded.getLibHandle();
+                fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+                fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
                 if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
-                    if (lib != nullptr) {
-                        dlclose(lib);
-                    }
                     throw std::runtime_error(fmt::format("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build {}`.", model));
                 }
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : loaded.getNStages();
-                pulse = TWIST::PulseCollocator::initFromCollocatorWithRadau(
-                    use_ncol, loaded, fpjac, fhess_vec,
-                    L_override, radau_cfg, yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center);
+                pulse = TWIST::Pulse::PulseCollocator::initFromCollocatorWithRadau(use_ncol, loaded, fpjac, fhess_vec, L_override, radau_cfg, yhat_ptr, use_free_length, eps0_req, eps1_req, !no_center);
                 pulse.setLibHandle(lib);
             }
         }
     }
 
     const bool auto_select_eps = from_periodic_source && (eps0_req <= 0.0) && (eps1_req <= 0.0);
-    if (!TWIST::PulseCLI::refine_and_report_pulse(pulse, pulse.freeLength(), from_periodic_source, eps0_req, eps1_req, -1, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet, auto_select_eps, eps_rel, false)) {
-        return 1;
+    if (!TWIST::Pulse::refine_and_report_pulse(pulse, pulse.freeLength(), from_periodic_source, eps0_req, eps1_req, -1, solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, quiet, auto_select_eps, eps_rel, false)) {
+        throw std::runtime_error("Traveling pulse initialization/refinement failed");
     }
 
     const std::string out_path = output.value_or(fmt::format(".cache/models/pulse_init/{}-{}.h5", name, parameter_set));
@@ -246,7 +218,7 @@ int InitializePulseArgs::run()
     }
 
     if (plot) {
-        TWIST::PulseCLI::plot_pulse_profile(pulse, doc, diffusion, true, plot_dense);
+        TWIST::Pulse::plot_pulse_profile(pulse, doc, diffusion, true, plot_dense);
     }
     return 0;
 }

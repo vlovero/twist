@@ -12,7 +12,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace Krylov
+namespace TWIST::Krylov
 {
     inline size_t gmres_lwork(size_t n, int restart)
     {
@@ -304,7 +304,7 @@ namespace Krylov
         GCRODR = 3
     };
 
-    inline KrylovMethod parseKrylovMethod(const char *name)
+    inline KrylovMethod parse_krylov_method(const char *name)
     {
         if (!name) {
             return KrylovMethod::GMRES;
@@ -321,7 +321,7 @@ namespace Krylov
         return KrylovMethod::GMRES;
     }
 
-    inline const char *krylovMethodName(KrylovMethod m)
+    inline const char *krylov_method_name(KrylovMethod m)
     {
         switch (m) {
         case KrylovMethod::GMRES:
@@ -596,7 +596,7 @@ namespace Krylov
         }
 
         if (verbose) {
-            fmt::println("[{}] init |r|_W = {:.6e} (target {:.6e})", krylovMethodName(method), beta0, target_tol);
+            fmt::println("[{}] init |r|_W = {:.6e} (target {:.6e})", krylov_method_name(method), beta0, target_tol);
         }
 
         int status = 1;
@@ -757,7 +757,7 @@ namespace Krylov
                 const double res_est = std::abs(g[j + 1]);
 
                 if (verbose) {
-                    fmt::println("[{}] iter {:4d} : |r|_W = {:.6e}", krylovMethodName(method), total_iters, res_est);
+                    fmt::println("[{}] iter {:4d} : |r|_W = {:.6e}", krylov_method_name(method), total_iters, res_est);
                 }
 
                 if (res_est <= target_tol || h_next <= 1e-15 * beta0) {
@@ -1021,4 +1021,4 @@ namespace Krylov
         }
         return status;
     }
-} // namespace Krylov
+} // namespace TWIST::Krylov

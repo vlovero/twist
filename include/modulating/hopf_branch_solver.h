@@ -3,6 +3,7 @@
 #include "H5Cpp.h"
 #include "collocator.h"
 #include "krylov/gmres.h"
+#include "libloader.h"
 #include "modulating/coarse_tree_precond.h"
 #include "modulating/floquet.h"
 #include "modulating/radau_dg.h"
@@ -14,7 +15,7 @@
 #include <cstddef>
 #include <string>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     // Maximum Krylov subspace dimension (restart) for outer bordered GMRES.
     // Initialized from TWIST_HOPF_OUTER_GMRES_DIM (default 100).
@@ -195,13 +196,13 @@ namespace TWIST
         {
             return m_p;
         }
-        void *libHandle() const
+        const LibHandle &libHandle() const
         {
             return m_handle;
         }
-        void setLibHandle(void *h)
+        void setLibHandle(LibHandle h)
         {
-            m_handle = h;
+            m_handle = std::move(h);
         }
 
         HopfTimingStats &timingStats()
@@ -249,8 +250,7 @@ namespace TWIST
         double borderedNorm(const double *a) const;
 
         // Model metadata & function pointers
-        void *m_handle = nullptr;
-        bool m_owns_handle = false;
+        LibHandle m_handle;
         func_t m_func = nullptr;
         func_t m_fjac = nullptr;
         pjac_t m_pjac = nullptr;
@@ -273,7 +273,7 @@ namespace TWIST
         RealSchurSpaceTimePrecond m_precond;
         TwoLevelTreePrecond m_two_level_precond;
         DirectTreePrecond m_direct_precond;
-        PrecondMode m_precond_mode = (std::getenv("TWIST_HOPF_PRECOND") != nullptr) ? parsePrecondMode(std::getenv("TWIST_HOPF_PRECOND")) : PrecondMode::DirectLagged;
+        PrecondMode m_precond_mode = (getenv("TWIST_HOPF_PRECOND") != nullptr) ? parse_precond_mode(getenv("TWIST_HOPF_PRECOND")) : PrecondMode::DirectLagged;
         int m_direct_lag_max = read_positive_int_env("TWIST_HOPF_DIRECT_LAG", 16);
         mutable int m_direct_lag_count = 0;
 
@@ -299,7 +299,7 @@ namespace TWIST
         double *m_tangent = nullptr;        // m_total_end + 3
         double *m_tangent_stages = nullptr; // m_total_stages (full-stage tangent for exact predictor)
         bool m_tangent_stages_valid = false;
-        int m_stage_pred_enabled = (std::getenv("TWIST_HOPF_STAGE_PRED") == nullptr || std::atoi(std::getenv("TWIST_HOPF_STAGE_PRED")) != 0) ? 1 : 0;
+        int m_stage_pred_enabled = (getenv("TWIST_HOPF_STAGE_PRED") == nullptr || atoi(getenv("TWIST_HOPF_STAGE_PRED")) != 0) ? 1 : 0;
         double *m_weights_end = nullptr;  // m_total_end (temporal * spatial quadrature weights)
         double *m_weights_bord = nullptr; // m_total_end + 3
 
@@ -337,9 +337,9 @@ namespace TWIST
         mutable size_t m_gmres_calls = 0;
         mutable size_t m_win_J_cached_M = 0;
         mutable bool m_win_J_cache_valid = false;
-        Krylov::KrylovMethod m_outer_krylov_method = (std::getenv("TWIST_HOPF_OUTER_SOLVER") != nullptr) ? Krylov::parseKrylovMethod(std::getenv("TWIST_HOPF_OUTER_SOLVER")) : Krylov::KrylovMethod::FGMRES;
+        TWIST::Krylov::KrylovMethod m_outer_krylov_method = (getenv("TWIST_HOPF_OUTER_SOLVER") != nullptr) ? TWIST::Krylov::parse_krylov_method(getenv("TWIST_HOPF_OUTER_SOLVER")) : TWIST::Krylov::KrylovMethod::FGMRES;
         int m_outer_recycle_k = read_positive_int_env("TWIST_HOPF_RECYCLE_K", 6);
-        mutable Krylov::GmresRecycleState m_krylov_rec;
+        mutable TWIST::Krylov::GmresRecycleState m_krylov_rec;
         mutable bool m_rec_c_stale = true;
         mutable const double *m_last_rec_row3 = nullptr;
         int m_last_newton_iters = 0;
@@ -354,4 +354,4 @@ namespace TWIST
 
         mutable HopfTimingStats m_timing;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

@@ -122,9 +122,9 @@ namespace
     {
         static constexpr size_t st = 3;
         double p[4] = { 1.5, 0.25, 2.0, 1.0 };
-        TWIST::SpatialSlice slice;
-        std::vector<TWIST::SpatialSlice> slices;
-        std::vector<TWIST::SparseDenseOutputOp> transfers;
+        TWIST::Modulating::SpatialSlice slice;
+        std::vector<TWIST::Modulating::SpatialSlice> slices;
+        std::vector<TWIST::Modulating::SparseDenseOutputOp> transfers;
         std::vector<double> dtau;
         std::vector<double> y_stages;
         std::vector<double> y_end;
@@ -155,7 +155,7 @@ namespace
                 transfers[n].build(slices[prev], slices[n]);
             }
 
-            const TWIST::RadauDGMethod &rm = TWIST::getRadauDG(st);
+            const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
             double tau_acc = 0.0;
             for (int n = 0; n < NT; n++) {
                 for (size_t l = 0; l < st; l++) {
@@ -213,10 +213,10 @@ static void BM_ColMat_AddMassBlock_Real(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    DEV::BoundaryConditions bc;
+    TWIST::ColMat::BoundaryConditions bc;
     bc.makePeriodic(NODE, 0);
     int pmask[2] = { 0, 0 };
-    DEV::Matrix base, mat;
+    TWIST::ColMat::Matrix base, mat;
     base.update(bench_fjac<NODE>, bench_pjac<NODE>, NNODES, NODE, NCOL, 0, fx.slice.unscaled_spatial_period, fx.slice.h, fx.y_end.data(), fx.p, pmask, nullptr, &bc);
 
     for (auto _ : state) {
@@ -231,13 +231,13 @@ static void BM_ColMat_AddMassBlock_Complex(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    DEV::BoundaryConditions rbc;
+    TWIST::ColMat::BoundaryConditions rbc;
     rbc.makePeriodic(NODE, 0);
-    DEV::ComplexBoundaryConditions cbc;
+    TWIST::ColMat::ComplexBoundaryConditions cbc;
     cbc.makePeriodic(NODE, 0);
     int pmask[2] = { 0, 0 };
-    DEV::Matrix base;
-    DEV::ComplexMatrix mat;
+    TWIST::ColMat::Matrix base;
+    TWIST::ColMat::ComplexMatrix mat;
     base.update(bench_fjac<NODE>, bench_pjac<NODE>, NNODES, NODE, NCOL, 0, fx.slice.unscaled_spatial_period, fx.slice.h, fx.y_end.data(), fx.p, pmask, nullptr, &rbc);
     const std::complex<double> scale(-1.25, 0.85);
 
@@ -253,13 +253,13 @@ static void BM_ColMat_Factor_Complex(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    DEV::BoundaryConditions rbc;
+    TWIST::ColMat::BoundaryConditions rbc;
     rbc.makePeriodic(NODE, 0);
-    DEV::ComplexBoundaryConditions cbc;
+    TWIST::ColMat::ComplexBoundaryConditions cbc;
     cbc.makePeriodic(NODE, 0);
     int pmask[2] = { 0, 0 };
-    DEV::Matrix base;
-    DEV::ComplexMatrix mat;
+    TWIST::ColMat::Matrix base;
+    TWIST::ColMat::ComplexMatrix mat;
     base.update(bench_fjac<NODE>, bench_pjac<NODE>, NNODES, NODE, NCOL, 0, fx.slice.unscaled_spatial_period, fx.slice.h, fx.y_end.data(), fx.p, pmask, nullptr, &rbc);
     const std::complex<double> scale(-1.25, 0.85);
 
@@ -277,13 +277,13 @@ static void BM_ColMat_Solve_Complex(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    DEV::BoundaryConditions rbc;
+    TWIST::ColMat::BoundaryConditions rbc;
     rbc.makePeriodic(NODE, 0);
-    DEV::ComplexBoundaryConditions cbc;
+    TWIST::ColMat::ComplexBoundaryConditions cbc;
     cbc.makePeriodic(NODE, 0);
     int pmask[2] = { 0, 0 };
-    DEV::Matrix base;
-    DEV::ComplexMatrix mat;
+    TWIST::ColMat::Matrix base;
+    TWIST::ColMat::ComplexMatrix mat;
     base.update(bench_fjac<NODE>, bench_pjac<NODE>, NNODES, NODE, NCOL, 0, fx.slice.unscaled_spatial_period, fx.slice.h, fx.y_end.data(), fx.p, pmask, nullptr, &rbc);
     mat.copyPartitionsFrom(base, &cbc, false);
     mat.addMassBlockSparse(fx.slice.m_nnz, fx.slice.m_rows, fx.slice.m_cols, fx.slice.m_vals, fx.slice.c_A, fx.slice.c_b, fx.slice.h, std::complex<double>(-1.25, 0.85), false);
@@ -306,13 +306,13 @@ static void BM_ColMat_SolveBatch64_Complex(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    DEV::BoundaryConditions rbc;
+    TWIST::ColMat::BoundaryConditions rbc;
     rbc.makePeriodic(NODE, 0);
-    DEV::ComplexBoundaryConditions cbc;
+    TWIST::ColMat::ComplexBoundaryConditions cbc;
     cbc.makePeriodic(NODE, 0);
     int pmask[2] = { 0, 0 };
-    DEV::Matrix base;
-    DEV::ComplexMatrix mat;
+    TWIST::ColMat::Matrix base;
+    TWIST::ColMat::ComplexMatrix mat;
     base.update(bench_fjac<NODE>, bench_pjac<NODE>, NNODES, NODE, NCOL, 0, fx.slice.unscaled_spatial_period, fx.slice.h, fx.y_end.data(), fx.p, pmask, nullptr, &rbc);
     mat.copyPartitionsFrom(base, &cbc, false);
     mat.addMassBlockSparse(fx.slice.m_nnz, fx.slice.m_rows, fx.slice.m_cols, fx.slice.m_vals, fx.slice.c_A, fx.slice.c_b, fx.slice.h, std::complex<double>(-1.25, 0.85), false);
@@ -334,11 +334,11 @@ static void BM_ColMat_SolveBatch64_Complex(benchmark::State &state)
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
-static void BM_Condenser_Factor_Mode(benchmark::State &state, TWIST::LocalStageSolverMode mode)
+static void BM_Condenser_Factor_Mode(benchmark::State &state, TWIST::Modulating::LocalStageSolverMode mode)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    TWIST::SubintervalCondenser cond;
+    TWIST::Modulating::SubintervalCondenser cond;
     cond.setMode(mode);
     const double dtau_T = fx.dtau[0] * fx.T;
 
@@ -349,11 +349,11 @@ static void BM_Condenser_Factor_Mode(benchmark::State &state, TWIST::LocalStageS
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
-static void BM_Condenser_ApplyCondensedC_Mode(benchmark::State &state, TWIST::LocalStageSolverMode mode)
+static void BM_Condenser_ApplyCondensedC_Mode(benchmark::State &state, TWIST::Modulating::LocalStageSolverMode mode)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    TWIST::SubintervalCondenser cond;
+    TWIST::Modulating::SubintervalCondenser cond;
     cond.setMode(mode);
     const double dtau_T = fx.dtau[0] * fx.T;
     cond.factor(&fx.slice, fx.st, fx.y_stages.data(), fx.p, dtau_T, true);
@@ -369,37 +369,37 @@ static void BM_Condenser_ApplyCondensedC_Mode(benchmark::State &state, TWIST::Lo
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_Factor(benchmark::State &state)
 {
-    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::HairerWanner);
+    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::HairerWanner);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_Factor_BGS(benchmark::State &state)
 {
-    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::BlockGaussSeidel);
+    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::BlockGaussSeidel);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_Factor_Umfpack(benchmark::State &state)
 {
-    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::Umfpack);
+    BM_Condenser_Factor_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::Umfpack);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_ApplyCondensedC(benchmark::State &state)
 {
-    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::HairerWanner);
+    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::HairerWanner);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_ApplyCondensedC_BGS(benchmark::State &state)
 {
-    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::BlockGaussSeidel);
+    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::BlockGaussSeidel);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
 static void BM_Condenser_ApplyCondensedC_Umfpack(benchmark::State &state)
 {
-    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::LocalStageSolverMode::Umfpack);
+    BM_Condenser_ApplyCondensedC_Mode<NODE, NCOL, NNODES, NT>(state, TWIST::Modulating::LocalStageSolverMode::Umfpack);
 }
 
 template <int NODE, int NCOL, int NNODES, int NT>
@@ -407,7 +407,7 @@ static void BM_Condenser_ComputeCondensedMatrix(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    TWIST::SubintervalCondenser cond;
+    TWIST::Modulating::SubintervalCondenser cond;
     const double dtau_T = fx.dtau[0] * fx.T;
     cond.factor(&fx.slice, fx.st, fx.y_stages.data(), fx.p, dtau_T, true);
     const size_t ns = fx.slice.n_space;
@@ -424,7 +424,7 @@ static void BM_Precond_Update(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    TWIST::RealSchurSpaceTimePrecond precond;
+    TWIST::Modulating::RealSchurSpaceTimePrecond precond;
 
     for (auto _ : state) {
         precond.update(NT, fx.slices.data(), nullptr, fx.y_end.data(), fx.dtau.data(), fx.T, fx.p, 1.0);
@@ -437,7 +437,7 @@ static void BM_Precond_Apply(benchmark::State &state)
 {
     OpenBLASThreadContext ob(1);
     const auto &fx = get_fixture<NODE, NCOL, NNODES, NT>();
-    TWIST::RealSchurSpaceTimePrecond precond;
+    TWIST::Modulating::RealSchurSpaceTimePrecond precond;
     precond.update(NT, fx.slices.data(), nullptr, fx.y_end.data(), fx.dtau.data(), fx.T, fx.p, 1.0);
     std::vector<double> out(fx.y_end.size(), 0.0);
 
@@ -459,7 +459,7 @@ static void BM_GMRES_Weighted(benchmark::State &state)
         w[i] = 0.5 + 0.5 * ((double)(i % 13) / 13.0);
     }
     const size_t restart = 40;
-    std::vector<double> work(Krylov::gmres_lwork(n, (int)restart));
+    std::vector<double> work(TWIST::Krylov::gmres_lwork(n, (int)restart));
 
     auto A_op = [n](const RP(double) in, RP(double) out, size_t) -> int {
         for (size_t i = 0; i < n; i++) {
@@ -478,7 +478,7 @@ static void BM_GMRES_Weighted(benchmark::State &state)
     for (auto _ : state) {
         memset(x.data(), 0, n * sizeof(double));
         int nit = 0;
-        Krylov::gmres(A_op, M_op, n, x.data(), b.data(), w.data(), work.data(), (int)restart, 40, 1e-8, 1e-13, &nit, false);
+        TWIST::Krylov::gmres(A_op, M_op, n, x.data(), b.data(), w.data(), work.data(), (int)restart, 40, 1e-8, 1e-13, &nit, false);
         benchmark::DoNotOptimize(x.data());
     }
 }

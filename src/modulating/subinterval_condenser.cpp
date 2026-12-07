@@ -10,13 +10,13 @@
 #include <omp.h>
 #include <strings.h>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     int subinterval_local_gmres_subspace_dim = read_positive_int_env("TWIST_HOPF_LOCAL_GMRES_DIM", 16);
 
-    LocalStageSolverMode defaultLocalStageSolverMode()
+    LocalStageSolverMode default_local_stage_solver_mode()
     {
-        const char *env = std::getenv("TWIST_HOPF_LOCAL_SOLVER");
+        const char *env = getenv("TWIST_HOPF_LOCAL_SOLVER");
         if (!env || env[0] == '\0') {
             return LocalStageSolverMode::HairerWanner;
         }
@@ -35,7 +35,7 @@ namespace TWIST
         return LocalStageSolverMode::HairerWanner;
     }
 
-    const char *localStageSolverModeName(LocalStageSolverMode mode)
+    const char *local_stage_solver_mode_name(LocalStageSolverMode mode)
     {
         switch (mode) {
         case LocalStageSolverMode::HairerWanner:
@@ -57,12 +57,12 @@ namespace TWIST
     {
         double read_nonneg_double_env(const char *name, double default_val)
         {
-            const char *val = std::getenv(name);
+            const char *val = getenv(name);
             if (!val || val[0] == '\0') {
                 return default_val;
             }
             char *end = nullptr;
-            const double parsed = std::strtod(val, &end);
+            const double parsed = strtod(val, &end);
             if (end == val || parsed < 0.0 || !std::isfinite(parsed)) {
                 return default_val;
             }
@@ -258,7 +258,7 @@ namespace TWIST
             m_work_cap = needed_real;
         }
 
-        const size_t n_complex = (st > 0) ? getRadauDG(st).n_complex : 1;
+        const size_t n_complex = (st > 0) ? get_radau_dg(st).n_complex : 1;
         const size_t needed_complex = 2 * std::max<size_t>(1, n_complex) * n_space;
         if (m_cwork_cap < needed_complex) {
             m_cwork = (complex_t *)realloc(m_cwork, needed_complex * sizeof(complex_t));
@@ -286,7 +286,7 @@ namespace TWIST
             m_cmat_buf = (double *)realloc(m_cmat_buf, needed_d * sizeof(double));
             m_cmat_cap = needed_d;
         }
-        const size_t n_complex = (st > 0) ? getRadauDG(st).n_complex : 1;
+        const size_t n_complex = (st > 0) ? get_radau_dg(st).n_complex : 1;
         const size_t needed_c = 2 * std::max<size_t>(1, n_complex) * block_len;
         if (m_cmat_ccap < needed_c) {
             m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, needed_c * sizeof(complex_t));
@@ -308,7 +308,7 @@ namespace TWIST
         m_active_umf = false;
         m_hw_factored = false;
 
-        const RadauDGMethod &m = getRadauDG(st);
+        const RadauDGMethod &m = get_radau_dg(st);
         const size_t n_sub = slice->nSub();
         const size_t ncol = slice->nstages;
         const size_t node = slice->node;
@@ -564,7 +564,7 @@ namespace TWIST
         if (m_hw_factored || !m_slice) {
             return;
         }
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n_sub = m_slice->nSub();
         const size_t ncol = m_slice->nstages;
         const size_t node = m_slice->node;
@@ -675,7 +675,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyBgsSweep(const double *rhs_stages, double *e_stages, double *v_stages, double *next_res_stages, double *b_ej_tmp) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         double *r_tilde = b_ej_tmp;
@@ -737,7 +737,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyBgsSweepBatch(size_t K, const double *rhs_stages, double *e_stages, double *v_stages, double *next_res_stages, double *b_ej_tmp) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t block_len = n * K;
@@ -802,7 +802,7 @@ namespace TWIST
 
     void SubintervalCondenser::buildUmfpackSystem(const SpatialSlice *slice, size_t st, double dtau_T, bool refactor_numeric)
     {
-        const RadauDGMethod &rm = getRadauDG(st);
+        const RadauDGMethod &rm = get_radau_dg(st);
         const size_t n_space = slice->n_space;
         const size_t n_sub = slice->nSub();
         const size_t ncol = slice->nstages;
@@ -840,12 +840,7 @@ namespace TWIST
             top_node_corr += slice->c_b[i] * s_row;
         }
 
-        struct RowVal
-        {
-            int32_t r;
-            double v;
-        };
-        RowVal entries[128];
+        SparseRowEntry entries[128];
 
         if (sig_changed) {
             if (m_umf_numeric) {
@@ -924,7 +919,7 @@ namespace TWIST
                         }
                     }
 
-                    std::sort(entries, entries + cnt, [](const RowVal &a, const RowVal &b) { return a.r < b.r; });
+                    std::sort(entries, entries + cnt, [](const SparseRowEntry &a, const SparseRowEntry &b) { return a.r < b.r; });
                     size_t w = 0;
                     for (size_t idx = 0; idx < cnt; idx++) {
                         if (w > 0 && entries[idx].r == entries[w - 1].r) {
@@ -1041,7 +1036,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyUmfpackSolve(const double *rhs_stages, double *dk_stages) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t n_sub = m_slice->nSub();
@@ -1105,7 +1100,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyPrecondOnlyFromBhat(const double *b_hat, double *dk_stages) const
     {
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
 
@@ -1173,7 +1168,7 @@ namespace TWIST
             return;
         }
 
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         double *b_hat = m_work;
@@ -1200,7 +1195,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyDeltaStageOp(const double *in_stages, double *out_stages) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t n_sub = m_slice->nSub();
@@ -1277,7 +1272,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyDeltaStageOpBatch(size_t K, const double *in_stages, double *out_stages, double *w_buf) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t block_len = n * K;
@@ -1360,7 +1355,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyStageOperator(const double *dy_stages, double *out_stages) const
     {
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         double *ay = m_work + 2 * n * st;
@@ -1536,8 +1531,8 @@ namespace TWIST
     {
         const size_t total = m_st * m_n_space;
         const size_t clamped_dim = std::min<size_t>((size_t)std::max(1, subinterval_local_gmres_subspace_dim), std::max<size_t>(1, total));
-        const int restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : static_cast<int>(clamped_dim);
-        const size_t lwork = Krylov::gmres_lwork(total, restart);
+        const int restart = (clamped_dim > (size_t)std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max() : (int)clamped_dim;
+        const size_t lwork = TWIST::Krylov::gmres_lwork(total, restart);
         if (m_gmres_work_cap < lwork) {
             m_gmres_work = (double *)realloc(m_gmres_work, lwork * sizeof(double));
             m_gmres_work_cap = lwork;
@@ -1557,12 +1552,12 @@ namespace TWIST
         const bool use_wts = m_active_bgs;
         const double *wts = use_wts ? m_loc_weights : nullptr;
         const double rtol_eff = use_wts ? std::max(1e-14, 0.1 * local_rtol) : local_rtol;
-        Krylov::gmres(A_loc, M_loc, total, x, b, wts, m_gmres_work, restart, maxiter, rtol_eff, atol, &local_nit, false);
+        TWIST::Krylov::gmres(A_loc, M_loc, total, x, b, wts, m_gmres_work, restart, maxiter, rtol_eff, atol, &local_nit, false);
     }
 
     void SubintervalCondenser::applyElementPropagatorAllStages(const RP(double) w_in, RP(double) dk_stages_out, bool exact_stage_jac, double local_rtol) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t total = n * st;
@@ -1721,7 +1716,7 @@ namespace TWIST
 
     void SubintervalCondenser::filterErrorVector(const RP(double) e_in, RP(double) e_out) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const RadauDGMethod &rm = get_radau_dg(m_st);
         const size_t n = m_n_space;
         if (!m_slice || n == 0) {
             return;
@@ -1773,7 +1768,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyPrecondOnlyBatch(size_t K, const double *rhs_stages, double *dk_stages, double *batch_work, complex_t *cbatch_work) const
     {
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t block_len = n * K;
@@ -1858,7 +1853,7 @@ namespace TWIST
 
     void SubintervalCondenser::applyStageOperatorBatch(size_t K, const double *dy_stages, double *out_stages, double *ay_buf, double * /*mass_work*/) const
     {
-        const RadauDGMethod &m = getRadauDG(m_st);
+        const RadauDGMethod &m = get_radau_dg(m_st);
         const size_t n = m_n_space;
         const size_t st = m_st;
         const size_t block_len = n * K;
@@ -1941,7 +1936,7 @@ namespace TWIST
                 m_cmat_buf = (double *)realloc(m_cmat_buf, min_d * sizeof(double));
                 m_cmat_cap = min_d;
             }
-            const size_t n_complex = getRadauDG(st).n_complex;
+            const size_t n_complex = get_radau_dg(st).n_complex;
             const size_t min_c = 2 * std::max<size_t>(1, n_complex) * block_len;
             if (m_cmat_ccap < min_c) {
                 m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, min_c * sizeof(complex_t));
@@ -2093,7 +2088,7 @@ namespace TWIST
                 m_cmat_buf = (double *)realloc(m_cmat_buf, min_d * sizeof(double));
                 m_cmat_cap = min_d;
             }
-            const size_t n_complex = getRadauDG(st).n_complex;
+            const size_t n_complex = get_radau_dg(st).n_complex;
             const size_t min_c = 2 * std::max<size_t>(1, n_complex) * block_len;
             if (m_cmat_ccap < min_c) {
                 m_cmat_cbuf = (complex_t *)realloc(m_cmat_cbuf, min_c * sizeof(complex_t));
@@ -2393,4 +2388,4 @@ namespace TWIST
             }
         }
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

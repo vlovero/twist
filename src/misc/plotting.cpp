@@ -64,7 +64,7 @@ void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int 
     if (spectrum) {
         flags.emplace_back("--spectrum");
     }
-    run_python_script(python::plot::get_script(), flags, false);
+    run_python_script(TWIST::Python::plot::get_script(), flags, false);
     // std::string cmd = fmt::format("{}", fmt::join(flags, " "));
     // system(cmd.c_str());
 }
@@ -79,7 +79,7 @@ int run_python_script(const std::string_view &script, const std::vector<std::str
     if (std::filesystem::exists(PYTHON_EXEC)) {
         cmd = fmt::format("\"{}\" - {}", PYTHON_EXEC, fmt::join(args, " "));
     }
-    else if (const char *path = std::getenv("TWIST_PYTHON_PATH"); path && std::filesystem::exists(path)) {
+    else if (const char *path = getenv("TWIST_PYTHON_PATH"); path && std::filesystem::exists(path)) {
         // use a different one if specified
         cmd = fmt::format("\"{}\" - {}", path, fmt::join(args, " "));
     }

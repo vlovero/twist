@@ -3,7 +3,7 @@
 #include <cmath>
 #include <limits>
 
-namespace Krylov
+namespace TWIST::Krylov
 {
     namespace
     {
@@ -455,29 +455,29 @@ namespace Krylov
 
             for (size_t m = 0; m < p; m++) {
                 const double *Hm = H[m];
-                double nextT[9] = { 0 };
+                double next_t[9] = { 0 };
                 for (size_t c = 0; c < 3; c++) {
                     for (size_t r = 0; r < 3; r++) {
                         double s = 0.0;
                         for (size_t k = 0; k < 3; k++) {
                             s += Hm[(ilo + k) * n + (ilo + r)] * T3[c * 3 + k];
                         }
-                        nextT[c * 3 + r] = s;
+                        next_t[c * 3 + r] = s;
                     }
                 }
-                double maxT = 0.0;
+                double max_t = 0.0;
                 for (int q = 0; q < 9; q++) {
-                    maxT = std::max(maxT, std::abs(nextT[q]));
+                    max_t = std::max(max_t, std::abs(next_t[q]));
                 }
-                if (maxT > 0.0) {
-                    const double invT = 1.0 / maxT;
+                if (max_t > 0.0) {
+                    const double inv_t = 1.0 / max_t;
                     for (int q = 0; q < 9; q++) {
-                        T3[q] = nextT[q] * invT;
+                        T3[q] = next_t[q] * inv_t;
                     }
-                    log_t += std::log(maxT);
+                    log_t += std::log(max_t);
                 }
                 else {
-                    memcpy(T3, nextT, sizeof(T3));
+                    memcpy(T3, next_t, sizeof(T3));
                 }
 
                 const size_t i0 = ihi - 1, i1 = ihi;
@@ -485,14 +485,14 @@ namespace Krylov
                 const double b10 = Hm[i0 * n + i1] * B2[0] + Hm[i1 * n + i1] * B2[1];
                 const double b01 = Hm[i0 * n + i0] * B2[2] + Hm[i1 * n + i0] * B2[3];
                 const double b11 = Hm[i0 * n + i1] * B2[2] + Hm[i1 * n + i1] * B2[3];
-                const double maxB = std::max({ std::abs(b00), std::abs(b10), std::abs(b01), std::abs(b11) });
-                if (maxB > 0.0) {
-                    const double invB = 1.0 / maxB;
-                    B2[0] = b00 * invB;
-                    B2[1] = b10 * invB;
-                    B2[2] = b01 * invB;
-                    B2[3] = b11 * invB;
-                    log_b += std::log(maxB);
+                const double max_b = std::max({ std::abs(b00), std::abs(b10), std::abs(b01), std::abs(b11) });
+                if (max_b > 0.0) {
+                    const double inv_b = 1.0 / max_b;
+                    B2[0] = b00 * inv_b;
+                    B2[1] = b10 * inv_b;
+                    B2[2] = b01 * inv_b;
+                    B2[3] = b11 * inv_b;
+                    log_b += std::log(max_b);
                 }
                 else {
                     B2[0] = b00;
@@ -753,13 +753,7 @@ namespace Krylov
         }
 
         // Build list of current diagonal blocks (start, size)
-        struct Block
-        {
-            size_t start;
-            size_t size;
-            int sel;
-        };
-        Block blocks[n];
+        internal::SchurBlock blocks[n];
         size_t nb = 0;
         size_t i = 0;
         while (i < n) {
@@ -935,4 +929,4 @@ namespace Krylov
         free(M_tmp);
         free(M);
     }
-} // namespace Krylov
+} // namespace TWIST::Krylov

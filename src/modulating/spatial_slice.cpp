@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     static size_t slice_searchsorted(const double *arr, size_t size, double key)
     {
@@ -813,4 +813,4 @@ namespace TWIST
         // Exact endpoint copy
         memcpy(&dst_y[(dst_npts - 1) * m], &src_y[(src_npts - 1) * m], m * sizeof(double));
     }
-} // namespace TWIST
+} // namespace TWIST::Modulating

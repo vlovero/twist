@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace Krylov
+namespace TWIST::Krylov
 {
     // Computes the Periodic Real Schur Decomposition of p matrices H[0..p-1] (each n x n, column-major, ldH = n),
     // representing the cycle H[p-1] * H[p-2] * ... * H[0].
@@ -68,6 +68,14 @@ namespace Krylov
 
     namespace internal
     {
+        /// @brief Descriptor for a 1x1 or 2x2 diagonal block during periodic Schur reordering.
+        struct SchurBlock
+        {
+            size_t start;
+            size_t size;
+            int sel;
+        };
+
         inline double weighted_dot(size_t n, const double *w, const double *x, const double *y)
         {
             double acc = 0.0;
@@ -381,4 +389,4 @@ namespace Krylov
             k_start = k_kept;
         }
     }
-} // namespace Krylov
+} // namespace TWIST::Krylov

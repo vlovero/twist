@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     struct RadauDGMethod
     {
@@ -28,8 +28,8 @@ namespace TWIST
         const double *L_irk_diff;  // st x st, row-major (A^R - L_irk)
     };
 
-    const RadauDGMethod &getRadauDG(size_t st);
+    const RadauDGMethod &get_radau_dg(size_t st);
 
     // Evaluates the (st + 1) Lagrange interpolation weights on {0, c_1, ..., c_st} at theta in [0, 1].
-    void radauDenseWeights(size_t st, double theta, double *weights_out);
-} // namespace TWIST
+    void radau_dense_weights(size_t st, double theta, double *weights_out);
+} // namespace TWIST::Modulating

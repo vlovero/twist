@@ -163,7 +163,7 @@ double *add_velocities(const int nside, const double *x, const double *y, const 
 
     for (i = 0; i < Nx; i++) {
         make_alphas(Nx, x, i, nside, alpha);
-        solve_vanderT(2 * nside + 1, alpha, rhs, coeff);
+        solve_vander_t(2 * nside + 1, alpha, rhs, coeff);
         for (j = 0, k = 0; j < node; j++, k++) {
             u[i * (node + ndiff) + k] = y[i * node + j];
             if (contains(j, diffusion)) {
@@ -229,21 +229,21 @@ inline auto run_simulation(const PreprocessingMethods method, func_t func_ode, f
 
     switch (method) {
     case PreprocessingMethods::DIRK5_N:
-        return rxdiff_simulate<Tables::DIRK5>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK865_N:
-        return rxdiff_simulate<Tables::DIRK865>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK965_N:
-        return rxdiff_simulate<Tables::DIRK965>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK1175_N:
-        return rxdiff_simulate<Tables::DIRK1175>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, false, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK5_A:
-        return rxdiff_simulate<Tables::DIRK5>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK5>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK865_A:
-        return rxdiff_simulate<Tables::DIRK865>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK865>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK965_A:
-        return rxdiff_simulate<Tables::DIRK965>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK965>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::DIRK1175_A:
-        return rxdiff_simulate<Tables::DIRK1175>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
+        return rxdiff_simulate<TWIST::Simulation::Tables::DIRK1175>(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, atol, rtol, true, true, 0, NULL, 0, NULL, NULL, false);
     case PreprocessingMethods::IIF2_N:
         return rxdiff_simulate_iif2(func_ode, fjac_ode, diffusion, Nx, x, node, y, p, tf_pde, xeps, 1e-3, 1e-2, true, 0, NULL, 0, NULL, NULL, false);
     default:
@@ -269,9 +269,7 @@ bool run_local_ode_pulse(func_t func_ode, func_t fjac_ode, const double *p, size
         fsolve(func_ode, fjac_ode, node, (double *)rest_state, 1e-8, 1e-8, p);
         fmt::println(COLOR_GREEN "The computed rest state is\n{}" COLOR_RESET, fmt::join(std::vector<double>(rest_state, rest_state + node), ",\n"));
         if (!check_rest_state_is_stable(fjac_ode, rest_state, node, p)) {
-            puts(COLOR_RED "ERROR: The rest state above found via root-finding is not a stable fixed point." COLOR_RESET);
-            puts(COLOR_YELLOW "Consider skipping the rest state refinement." COLOR_RESET);
-            exit(1);
+            throw std::runtime_error("The rest state found via root-finding is not a stable fixed point. Consider skipping the rest state refinement.");
         }
         puts("");
     }
@@ -285,9 +283,9 @@ bool run_local_ode_pulse(func_t func_ode, func_t fjac_ode, const double *p, size
             serialize<double, 1>(group, "x", teval.data(), { Nx });
             serialize<double, 2>(group, "y", y, { Nx, node });
         }
-        int code = run_python_script(python::interim::get_script(), {});
+        int code = run_python_script(TWIST::Python::interim::get_script(), {});
         if (code) {
-            exit(0);
+            return false;
         }
     }
     return !stop_at_ode;
@@ -353,9 +351,11 @@ void generate_initial_guess(func_t func_ode, func_t fjac_ode, const char *name, 
                 serialize<double, 1>(group, "x", t, { Nx });
                 serialize<double, 2>(group, "y", y, { Nx, node });
             }
-            int code = run_python_script(python::interim::get_script(), { "--space-ap-xlabel", "x" });
+            int code = run_python_script(TWIST::Python::interim::get_script(), { "--space-ap-xlabel", "x" });
             if (code) {
-                exit(0);
+                free(t);
+                free(y);
+                return;
             }
 
             // only allow for longer sim if in display mode
@@ -446,7 +446,7 @@ void generate_initial_guess_radau(func_t func_ode, func_t fjac_ode, func_t func,
     const TWIST::RadauIVPResult res = init.run();
 
     if (!report_radau_ivp_result(res, steady_tol, quiet)) {
-        exit(1);
+        throw std::runtime_error("Radau IVP initialization failed: wave collapsed to a spatially uniform state");
     }
 
     if (display) {
@@ -462,9 +462,9 @@ void generate_initial_guess_radau(func_t func_ode, func_t fjac_ode, func_t func,
         }
         free(x_disp);
         free(y_disp);
-        int code = run_python_script(python::interim::get_script(), { "--space-ap-xlabel", "x" });
+        int code = run_python_script(TWIST::Python::interim::get_script(), { "--space-ap-xlabel", "x" });
         if (code) {
-            exit(0);
+            return;
         }
     }
 

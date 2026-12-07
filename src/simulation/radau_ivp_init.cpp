@@ -97,7 +97,7 @@ namespace
     }
 
     // Evaluates high-order GL dense output on `slice` at arbitrary xi_pts[0..npts-1] in [0, 1].
-    void eval_slice_dense_output(const TWIST::SpatialSlice &slice, const double *Y, size_t npts, const double *xi_pts, double *y_out)
+    void eval_slice_dense_output(const TWIST::Modulating::SpatialSlice &slice, const double *Y, size_t npts, const double *xi_pts, double *y_out)
     {
         const size_t s = slice.nstages;
         const size_t n_basis = s + 1;
@@ -342,7 +342,7 @@ namespace TWIST
         allocateForSlice(m_slice.n_space);
         free(t_init);
 
-        auto populate_from_ode = [&](const SpatialSlice &sl, double *dst_y) {
+        auto populate_from_ode = [&](const Modulating::SpatialSlice &sl, double *dst_y) {
             const size_t npts = sl.nPoints();
             const size_t s = sl.nstages;
             for (size_t q = 0; q < npts; q++) {
@@ -377,7 +377,7 @@ namespace TWIST
 
         buildWeightsAndPhaseMask();
         memcpy(m_y0, m_y_prev, m_n_space * sizeof(double));
-        m_condenser.setMode(LocalStageSolverMode::Hybrid);
+        m_condenser.setMode(Modulating::LocalStageSolverMode::Hybrid);
 
         free(xi_ode);
         delete[] u_ode;
@@ -426,7 +426,7 @@ namespace TWIST
         memcpy(m_y_prev, y_dae_pts, m_n_space * sizeof(double));
         memcpy(m_y0, m_y_prev, m_n_space * sizeof(double));
         buildWeightsAndPhaseMask();
-        m_condenser.setMode(LocalStageSolverMode::Hybrid);
+        m_condenser.setMode(Modulating::LocalStageSolverMode::Hybrid);
     }
 
     void RadauIVPInitializer::evalSpatialDerivPhys(const double *Y, double *dY_dxi) const
@@ -541,7 +541,7 @@ namespace TWIST
 
     void RadauIVPInitializer::evalStepResidual(const double *y_stages, double c_val, double dt, bool freeze_c, double *res_stages, double *psi_out) const
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const Modulating::RadauDGMethod &rm = Modulating::get_radau_dg(m_st);
         const size_t ns = m_n_space;
         const double sps = m_p[m_np - 1];
 
@@ -593,7 +593,7 @@ namespace TWIST
 
     bool RadauIVPInitializer::solveStep(double dt, bool freeze_c, int &out_niters, int &out_nfacts)
     {
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const Modulating::RadauDGMethod &rm = Modulating::get_radau_dg(m_st);
         const size_t ns = m_n_space;
         const size_t total = m_st * ns;
         const double sps = m_p[m_np - 1];
@@ -893,7 +893,7 @@ namespace TWIST
         size_t nn_new = m_slice.nnodes;
         double *t_new = m_slice.equidistributeMesh(F_cum, v_max, theta, err_exp, m_cfg.geps, m_cfg.min_nodes, m_cfg.max_nodes, nn_new, small_change);
 
-        auto project_transfer_manifold = [](const TWIST::SpatialSlice &sl, double *Y) {
+        auto project_transfer_manifold = [](const Modulating::SpatialSlice &sl, double *Y) {
             // Project interior stage values along zero-integral Legendre jump mode q
             // so y_{k+1,0} - y_{k,0} == g^T (y_{k,1..s} - y_{k,0} * 1) with g = A_gl^{-T} b.
             // This eliminates the Index-2 periodic impulse on zero-diffusion advection components at small dt.
@@ -1061,7 +1061,7 @@ namespace TWIST
         res.min_nnodes_used = m_slice.nnodes;
         res.max_nnodes_used = m_slice.nnodes;
 
-        const RadauDGMethod &rm = getRadauDG(m_st);
+        const Modulating::RadauDGMethod &rm = Modulating::get_radau_dg(m_st);
         const double max_time = (m_cfg.max_time > 0.0) ? m_cfg.max_time : std::max(200.0 * m_tf_ode, 1e5);
         const double dt_min = std::min(1e-7, 1e-6 * m_tf_ode);
         const double dt_max = std::max(1e6, 100.0 * max_time);
@@ -1632,8 +1632,8 @@ namespace TWIST
     {
         // Use the best-residual snapshot if we didn't finish at steady state (e.g. modulating wave)
         // or the final converged state directly if it's already best/converged.
-        SpatialSlice tmp_slice;
-        const SpatialSlice *use_slice = &m_slice;
+        Modulating::SpatialSlice tmp_slice;
+        const Modulating::SpatialSlice *use_slice = &m_slice;
         const double *use_y = m_y_prev;
         wave_speed_out = m_c;
 

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace sparse
+namespace TWIST::Sparse
 {
     struct COOMatrix
     {
@@ -91,4 +91,4 @@ namespace sparse
         void gemv(const std::complex<double> beta, double *yr, double *yi, const std::complex<double> alpha, const double *xr, const double *xi) const;
         int64_t nnz() const;
     };
-} // namespace sparse
+} // namespace TWIST::Sparse

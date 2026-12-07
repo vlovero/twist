@@ -5,7 +5,7 @@
 #include "shared.h"
 #include <cstddef>
 
-namespace TWIST
+namespace TWIST::Modulating
 {
     struct SpatialSlice
     {
@@ -31,7 +31,7 @@ namespace TWIST
         size_t ndiff = 0;
         int *to_delete = nullptr;
         double *diff_coeffs = nullptr;
-        double *M = nullptr;         // column-major (transposed) M(c, L) matching Hopf::setup_M_and_D
+        double *M = nullptr;         // column-major (transposed) M(c, L) matching TWIST::Bifurcation::setup_m_and_d
         double *dM_dc = nullptr;     // column-major dM/dc
         double *A_gl_invT = nullptr; // (A_GL)^{-T}, size nstages * nstages
         double *D_gl = nullptr;      // cached (nstages+1) x (nstages+1) Lagrange differentiation matrix
@@ -120,4 +120,4 @@ namespace TWIST
         void build(const SpatialSlice &src, const SpatialSlice &dst);
         void apply(const RP(double) src_y, RP(double) dst_y) const;
     };
-} // namespace TWIST
+} // namespace TWIST::Modulating

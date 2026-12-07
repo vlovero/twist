@@ -1,7 +1,7 @@
 #include "sparse_matrix.h"
 #include "fmt/core.h"
 
-namespace sparse
+namespace TWIST::Sparse
 {
     COOMatrix::~COOMatrix()
     {
@@ -609,4 +609,4 @@ namespace sparse
         memcpy(Ax, mat.Ax, mat.nnz() * sizeof(double));
         memcpy(Az, mat.Az, mat.nnz() * sizeof(double));
     };
-} // namespace sparse
+} // namespace TWIST::Sparse

@@ -2,7 +2,7 @@
 #include "linalg.h"
 #include <cstddef>
 
-namespace Krylov::better
+namespace TWIST::Krylov
 {
     void generate_random_matrix(double *x, const ptrdiff_t nx, const int seed)
     {
@@ -21,14 +21,14 @@ namespace Krylov::better
     //     return dnorm;
     // }
 
-    bool leading_eigenvalue_is_complex(const double *H, const ptrdiff_t ldH)
+    bool leading_eigenvalue_is_complex(const double *H, const ptrdiff_t ld_h)
     {
         double a, b, c, d, trace, det, delta;
 
         a = H[0];
         c = H[1];
-        b = H[ldH];
-        d = H[ldH + 1];
+        b = H[ld_h];
+        d = H[ld_h + 1];
 
         trace = a + d;
         det = a * d - b * c;
@@ -52,8 +52,8 @@ namespace Krylov::better
             free(work);
         }
         work = nullptr;
-        ldH = 0;
-        ldQ = 0;
+        ld_h = 0;
+        ld_q = 0;
         nconverged = 0;
     }
 
@@ -87,10 +87,10 @@ namespace Krylov::better
     {
         H = (double *)realloc(H, nsub * (nsub + 1) * sizeof(double));
         memset(H, 0, nsub * (nsub + 1) * sizeof(double));
-        ldH = nsub + 1;
+        ld_h = nsub + 1;
         Q = (double *)realloc(Q, n * (nsub + 1) * sizeof(double));
         memset(Q, 0, n * (nsub + 1) * sizeof(double));
-        ldQ = n;
+        ld_q = n;
         nconverged = 0;
         lwork = getLWork(n, nsub);
         work = (double *)realloc(work, lwork * sizeof(double));
@@ -99,21 +99,21 @@ namespace Krylov::better
     void KSResult::getEigenvalues(RP(double) wr, RP(double) wi) const
     {
         int sdim[1], info[1];
-        // print_forder_mat<16>("H", H, ldH, nconverged, nconverged);
+        // print_forder_mat<16>("H", H, ld_h, nconverged, nconverged);
 
-        dgees("N", "N", NULL, nconverged, H, ldH, sdim, wr, wi, NULL, nconverged, work, lwork, NULL, info);
+        dgees("N", "N", NULL, nconverged, H, ld_h, sdim, wr, wi, NULL, nconverged, work, lwork, NULL, info);
     }
 
     void KSResult::getEigenvectors(double *V)
     {
         // V = QW
         int info[1];
-        const int n = ldQ;
+        const int n = ld_q;
         double *wr = work;
         double *wi = wr + nconverged;
         double *W = wi + nconverged;
 
-        dgeev("N", "V", nconverged, H, ldH, wr, wi, NULL, nconverged, W, nconverged, work + nconverged * (2 + nconverged), lwork - nconverged * (2 + nconverged), info);
-        dgemm("N", "N", n, nconverged, nconverged, 1.0, Q, ldQ, W, nconverged, 0.0, V, n);
+        dgeev("N", "V", nconverged, H, ld_h, wr, wi, NULL, nconverged, W, nconverged, work + nconverged * (2 + nconverged), lwork - nconverged * (2 + nconverged), info);
+        dgemm("N", "N", n, nconverged, nconverged, 1.0, Q, ld_q, W, nconverged, 0.0, V, n);
     }
-} // namespace Krylov::better
+} // namespace TWIST::Krylov

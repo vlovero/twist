@@ -7,7 +7,7 @@ template <typename data_t, const ptrdiff_t block_size = 32>
 void getrpp(const ptrdiff_t n, const ptrdiff_t m, RP(data_t) A, const ptrdiff_t ldA, int *ipiv, int *jpiv)
 {
     auto aargmax = [](const data_t *x, const ptrdiff_t nx) {
-        typename type_of_data<data_t>::type xmax, tmp;
+        typename TypeOfData<data_t>::type xmax, tmp;
         ptrdiff_t i, imax;
 
         xmax = 0.0;
@@ -60,22 +60,22 @@ void getrpp(const ptrdiff_t n, const ptrdiff_t m, RP(data_t) A, const ptrdiff_t 
                 A[i * ldA + j] /= aii;
             }
             if (i < (l + ncols - 1)) {
-                // DEV::linalg::ger<data_t>(n - i - 1, l + ncols - i - 1, -1.0, &A[i * ldA + i + 1], 1, &A[(i + 1) * ldA + i], ldA, &A[(i + 1) * (ldA + 1)], ldA);
+                // TWIST::ColMat::linalg::ger<data_t>(n - i - 1, l + ncols - i - 1, -1.0, &A[i * ldA + i + 1], 1, &A[(i + 1) * ldA + i], ldA, &A[(i + 1) * (ldA + 1)], ldA);
             }
         }
         // swap rows before window
-        DEV::linalg::laswpr(l, A, ldA, l, l + ncols, ipiv, -1);
+        TWIST::ColMat::linalg::laswpr(l, A, ldA, l, l + ncols, ipiv, -1);
 
         if ((l + ncols) == m) {
             continue;
         }
 
         // swap rows after window
-        DEV::linalg::laswpr(m - l - ncols, &A[(l + ncols) * ldA], ldA, l, l + ncols, ipiv, -1);
+        TWIST::ColMat::linalg::laswpr(m - l - ncols, &A[(l + ncols) * ldA], ldA, l, l + ncols, ipiv, -1);
 
         // Lower triangular and Schur stuff
-        DEV::linalg::trsm<data_t>("L", "L", "N", "U", ncols, m - ncols - l, 1.0, &A[l * (ldA + 1)], ldA, &A[(l + ncols) * ldA + l], ldA);
-        DEV::linalg::gemm<data_t>("N", "N", n - l - ncols, m - l - ncols, ncols, -1.0, &A[l * ldA + l + ncols], ldA, &A[(l + ncols) * ldA + l], ldA, 1.0, &A[(l + ncols) * (ldA + 1)], ldA);
+        TWIST::ColMat::linalg::trsm<data_t>("L", "L", "N", "U", ncols, m - ncols - l, 1.0, &A[l * (ldA + 1)], ldA, &A[(l + ncols) * ldA + l], ldA);
+        TWIST::ColMat::linalg::gemm<data_t>("N", "N", n - l - ncols, m - l - ncols, ncols, -1.0, &A[l * ldA + l + ncols], ldA, &A[(l + ncols) * ldA + l], ldA, 1.0, &A[(l + ncols) * (ldA + 1)], ldA);
     }
 }
 
@@ -114,7 +114,7 @@ static void BM_WRP(benchmark::State &state)
 
     for (auto _ : state) {
         memcpy(A.data(), A_start.data(), n * n * sizeof(double));
-        DEV::linalg::getrp3(n, n, A.data(), n, ipiv.data(), jpiv.data());
+        TWIST::ColMat::linalg::getrp3(n, n, A.data(), n, ipiv.data(), jpiv.data());
     }
 }
 
@@ -129,7 +129,7 @@ static void BM_CP(benchmark::State &state)
 
     for (auto _ : state) {
         memcpy(A.data(), A_start.data(), n * n * sizeof(double));
-        DEV::linalg::geluf("C", n, n, A.data(), n, ipiv.data(), jpiv.data());
+        TWIST::ColMat::linalg::geluf("C", n, n, A.data(), n, ipiv.data(), jpiv.data());
     }
 }
 

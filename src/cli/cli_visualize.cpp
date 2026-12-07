@@ -105,7 +105,7 @@ int VisualizeArgs::run()
     cmd.emplace_back(fmt::format("--stable-color {}", stable_color));
     cmd.emplace_back(fmt::format("--unstable-color {}", unstable_color));
 
-    return run_python_script(python::visualize::get_script(), cmd);
+    return run_python_script(TWIST::Python::visualize::get_script(), cmd);
 }
 
 void VisualizeArgs::welcome()
