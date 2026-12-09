@@ -1643,7 +1643,7 @@ namespace TWIST::ColMat
                 const ptrdiff_t nparam = parent->m_partitions->nparam;
 
                 // determine number of blocks and grid points
-                auto [nblocks, has_trailing] = std::div(parent->m_nblocks, 2l);
+                auto [nblocks, has_trailing] = std::div(parent->m_nblocks, (ptrdiff_t)2);
                 ngrid = 2 * nblocks + 1 + has_trailing;
 
                 if ((ngrid == m_ngrid) && (nblocks == m_nblocks) && (node == m_node) && (nparam == m_nparam) && (has_trailing == hasTrailing())) {
@@ -1743,7 +1743,7 @@ namespace TWIST::ColMat
                 const ptrdiff_t nparam = parent->m_partitions->nparam;
 
                 // determine number of blocks and grid points
-                auto [nblocks, has_trailing] = std::div(((parent->m_ngrid - 1) >> 1) + parent->hasTrailing(), 2l);
+                auto [nblocks, has_trailing] = std::div(((parent->m_ngrid - 1) >> 1) + parent->hasTrailing(), (ptrdiff_t)2);
                 ngrid = 2 * nblocks + 1 + has_trailing;
 
                 if ((ngrid == m_ngrid) && (nblocks == m_nblocks) && (node == m_node) && (nparam == m_nparam) && (has_trailing == hasTrailing())) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <complex>
+#include <cstdint>
 
 extern "C" {
     int openblas_get_num_threads();

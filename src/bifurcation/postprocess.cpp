@@ -2008,7 +2008,7 @@ namespace
             else if (nsol > 0) {
                 int count = 0;
                 const int ndigits = std::max(1, (int)std::ceil(std::log10(std::max(2, nsol))));
-                pbars.set_progress<1lu>(0lu);
+                pbars.set_progress<1lu>((size_t)0);
                 int j = 0;
 
 #pragma omp parallel for private(j) schedule(dynamic, 1)
