@@ -9,7 +9,6 @@
 #include "tools/helpers.h"
 #include <algorithm>
 #include <cmath>
-#include <dlfcn.h>
 #include <filesystem>
 #include <limits>
 #include <omp.h>

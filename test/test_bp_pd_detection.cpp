@@ -12,7 +12,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <vector>
 
 #define CHECK(cond)                                                                 \
@@ -37,10 +39,14 @@ namespace
             output.append(buf);
         }
         int status = pclose(proc);
+#ifdef _WIN32
+        return status;
+#else
         if (WIFEXITED(status)) {
             return WEXITSTATUS(status);
         }
         return -1;
+#endif
     }
 
     int run_cmd_checked(const std::string &cmd)
