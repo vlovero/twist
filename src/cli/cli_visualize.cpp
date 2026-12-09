@@ -5,8 +5,8 @@
 int VisualizeArgs::run()
 {
     std::vector<std::string> cmd;
-    if ((int)l2 + (int)apd + (int)amplitude + (int)period > 1) {
-        fmt::println("--l2, --apd, --amplitude, and --period are mutually exclusive (only set one)");
+    if ((int)l2 + (int)apd + (int)amplitude + (int)period + (int)speed_extrema > 1) {
+        fmt::println("--l2, --apd, --amplitude, --period, and --speed-extrema are mutually exclusive (only set one)");
         return 1;
     }
     if (!((dispersion_mode == "default") || dispersion_mode.starts_with("multi:") || dispersion_mode.starts_with("cmap:"))) {
@@ -39,6 +39,9 @@ int VisualizeArgs::run()
     }
     if (period) {
         cmd.emplace_back("--period");
+    }
+    if (speed_extrema) {
+        cmd.emplace_back("--speed-extrema");
     }
     if (individual) {
         cmd.emplace_back("--individual");

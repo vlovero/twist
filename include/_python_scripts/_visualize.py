@@ -75,6 +75,23 @@ def _lagrange_weights(nodes, x):
     return w
 
 
+def _lagrange_deriv_weights(nodes, x):
+    x_arr = np.atleast_1d(np.asarray(x, dtype=np.float64))
+    diff_x = x_arr[:, None] - nodes[None, :]
+    n = len(nodes)
+    dw = np.zeros((len(x_arr), n), dtype=np.float64)
+    for l in range(n):
+        for j in range(n):
+            if j == l:
+                continue
+            term = np.full(len(x_arr), 1.0 / (nodes[l] - nodes[j]), dtype=np.float64)
+            for m in range(n):
+                if (m != l) and (m != j):
+                    term *= diff_x[:, m] / (nodes[l] - nodes[m])
+            dw[:, l] += term
+    return dw
+
+
 def _eval_spatial_element(t_el, h_el, y_el, gl_nodes, xi_eval):
     """Evaluate 1D GL collocation solution(s) y_el (..., npts) at xi_eval in [0, 1]."""
     n_basis = len(gl_nodes)
@@ -231,6 +248,146 @@ def gen_hopf_apds(data, apd_value):
             apds_max.append(0.0)
             apds_mean.append(0.0)
     return np.array(apds_mean), np.array(apds_min), np.array(apds_max)
+
+
+def gen_hopf_speed_extrema(data, n_tau_sub=8):
+    """Compute min and max instantaneous wave speed over one modulation period.
+
+    Uses the freezing-frame L2 projection in co-moving/rescaled coordinates:
+        c_inst(tau) = c + (L / T) * <u_tau, u_xi> / <u_xi, u_xi>
+    evaluated on the serialized Radau IIA / Gauss-Legendre space-time collocation basis
+    over the physical state variables u = (v, w).
+    """
+    n = count_solutions(data)
+    node = int(data["basic_info/node"][0])
+    nstages = int(data["basic_info/nstages"][0])
+    st = int(data["basic_info/ncol_time"][0]) if "basic_info/ncol_time" in data else 3
+    L0 = 2.0 * float(data["basic_info/spatial_period"][0])
+
+    diff_idx = np.sort(
+        np.asarray(data["basic_info/diffusion_indices"][...], dtype=int).ravel()
+    )
+    aux_idx = diff_idx + 1 + np.arange(len(diff_idx), dtype=int)
+    phys_mask = np.ones(node, dtype=bool)
+    phys_mask[aux_idx] = False
+    phys_idx = np.flatnonzero(phys_mask)
+    n_phys = len(phys_idx)
+
+    gl_x, gl_w = leggauss(nstages)
+    gl_c = 0.5 * (gl_x + 1.0)
+    gl_b = 0.5 * gl_w
+    gl_nodes = np.concatenate(([0.0], gl_c))
+    n_basis = nstages + 1
+    D_gl = _lagrange_deriv_weights(gl_nodes, gl_c)
+
+    if st in _RADAU_C:
+        rad_nodes = np.concatenate(([0.0], _RADAU_C[st]))
+        theta_samples = np.linspace(0.0, 1.0, n_tau_sub + 1)[1:]
+        Wt_val = _lagrange_weights(rad_nodes, theta_samples)
+        Wt_der = _lagrange_deriv_weights(rad_nodes, theta_samples)
+    else:
+        Wt_val = None
+        Wt_der = None
+
+    c_min = np.empty(n, dtype=np.float64)
+    c_max = np.empty(n, dtype=np.float64)
+
+    for k in range(n):
+        sol = data[f"{k}"]
+        c_mean = float(sol["c"][0])
+        T_val = float(sol["T"][0])
+        L = float(sol["p"][-1]) * L0
+
+        if T_val <= 0.0:
+            c_min[k] = c_mean
+            c_max[k] = c_mean
+            continue
+
+        if ("elements" in sol) and (Wt_val is not None):
+            nt = int(sol["nt"][0])
+            tau = sol["tau"][...].astype(np.float64, copy=False)
+            els = sol["elements"]
+            elem_list = []
+            for e in range(nt):
+                el = els[str(e)]
+                t_el = el["t"][...].astype(np.float64, copy=False)
+                h_el = el["h"][...].astype(np.float64, copy=False)
+                nsub = len(t_el) - 1
+                npts = nsub * n_basis + 1
+                ys_phys = np.asarray(el["y_stages"][...], dtype=np.float64).reshape(
+                    st, npts, node
+                )[:, :, phys_idx]
+                elem_list.append((t_el, h_el, ys_phys))
+
+            c_lo = np.inf
+            c_hi = -np.inf
+            for e in range(nt):
+                dtau_e = float(tau[e + 1] - tau[e])
+                if dtau_e <= 0.0:
+                    continue
+                t_el, h_el, ys_el = elem_list[e]
+                nsub = len(t_el) - 1
+                t_prev, h_prev, ys_prev = elem_list[(e - 1) % nt]
+                if (len(t_prev) == len(t_el)) and np.array_equal(t_prev, t_el):
+                    u_left_sub = ys_prev[st - 1, :-1, :].reshape(nsub, n_basis, n_phys)
+                else:
+                    xi_sub = np.concatenate(
+                        (t_el[:-1, None], t_el[:-1, None] + h_el[:, None] * gl_c[None, :]),
+                        axis=1,
+                    ).ravel()
+                    u_left_sub = _eval_spatial_element(
+                        t_prev, h_prev, ys_prev[st - 1].T, gl_nodes, xi_sub
+                    ).T.reshape(nsub, n_basis, n_phys)
+
+                U_all = np.empty((st + 1, nsub, n_basis, n_phys), dtype=np.float64)
+                U_all[0] = u_left_sub
+                U_all[1:] = ys_el[:, :-1, :].reshape(st, nsub, n_basis, n_phys)
+
+                dU_dxi = (
+                    np.einsum("ql,mklp->mkqp", D_gl, U_all)
+                    / h_el[None, :, None, None]
+                )
+                u_tau = (
+                    np.einsum("tm,mkqp->tkqp", Wt_der, U_all[:, :, 1:, :]) / dtau_e
+                )
+                u_xi = np.einsum("tm,mkqp->tkqp", Wt_val, dU_dxi)
+
+                w_quad = h_el[:, None] * gl_b[None, :]
+                num = np.einsum("tkqp,tkqp,kq->t", u_tau, u_xi, w_quad)
+                den = np.einsum("tkqp,tkqp,kq->t", u_xi, u_xi, w_quad)
+                c_e = np.where(den > 1e-30, c_mean + (L / T_val) * (num / den), c_mean)
+                c_lo = min(c_lo, float(np.min(c_e)))
+                c_hi = max(c_hi, float(np.max(c_e)))
+
+            if np.isfinite(c_lo) and np.isfinite(c_hi):
+                c_min[k] = c_lo
+                c_max[k] = c_hi
+            else:
+                c_min[k] = c_mean
+                c_max[k] = c_mean
+        else:
+            kymo = np.asarray(sol["kymograph"][:, :, phys_idx], dtype=np.float64)
+            u = kymo[:-1, :-1, :]
+            nt_k, nx_k, _ = u.shape
+            du_dxi = (np.roll(u, -1, axis=1) - np.roll(u, 1, axis=1)) * (0.5 * nx_k)
+            if "tau" in sol and len(sol["tau"]) == nt_k + 1:
+                tau_k = sol["tau"][...].astype(np.float64, copy=False)
+                dt_fwd = np.diff(tau_k)
+                dt_bwd = np.roll(dt_fwd, 1)
+                du_dtau = (np.roll(u, -1, axis=0) - np.roll(u, 1, axis=0)) / (
+                    dt_fwd + dt_bwd
+                )[:, None, None]
+            else:
+                du_dtau = (np.roll(u, -1, axis=0) - np.roll(u, 1, axis=0)) * (
+                    0.5 * nt_k
+                )
+            num = np.sum(du_dtau * du_dxi, axis=(1, 2))
+            den = np.sum(du_dxi * du_dxi, axis=(1, 2))
+            c_inst = np.where(den > 1e-30, c_mean + (L / T_val) * (num / den), c_mean)
+            c_min[k] = float(np.min(c_inst))
+            c_max[k] = float(np.max(c_inst))
+
+    return c_min, c_max
 
 
 _RENDERING = True
@@ -573,6 +730,7 @@ class DispersionCurve:
         do_apds=False,
         do_amplitude=False,
         do_period=False,
+        do_speed_extrema=False,
         apd_value=90,
         individual=False,
         no_stability=False,
@@ -705,6 +863,7 @@ class DispersionCurve:
         self.do_apds = do_apds
         self.do_amplitude = do_amplitude
         self.do_period = do_period
+        self.do_speed_extrema = do_speed_extrema
         self.apd_value = apd_value
         self.kymo_im = None
         self.kymo_hline = None
@@ -869,7 +1028,7 @@ class DispersionCurve:
         self._init_solution_plot(self.solution_index)
         self.initialized = True
 
-    def _default_dispersion_colors(self, ax, alpha, c, stability):
+    def _default_dispersion_colors(self, ax, alpha, c, stability, c_upper=None):
         points = np.c_[alpha, c].reshape(-1, 1, 2)
         segments = np.concatenate([points[:-1], points[1:]], axis=1)
         cmap = ListedColormap([self.unstable_color, self.stable_color])
@@ -879,6 +1038,14 @@ class DispersionCurve:
         lc.set_array(np.array(stability))
         self.disp_line = ax.add_collection(lc)
         lc.set_linewidth(2)
+
+        if (c_upper is not None) and np.isfinite(c_upper).any():
+            points_u = np.c_[alpha, c_upper].reshape(-1, 1, 2)
+            segments_u = np.concatenate([points_u[:-1], points_u[1:]], axis=1)
+            lc_u = LineCollection(segments_u, cmap=cmap, norm=norm, picker=10)
+            lc_u.set_array(np.array(stability))
+            ax.add_collection(lc_u)
+            lc_u.set_linewidth(2)
 
         if self.dashed_unstable:
             alpha_copy = alpha.copy()
@@ -893,13 +1060,23 @@ class DispersionCurve:
                 color=ax.get_facecolor(),
                 linewidth=lc.get_linewidth() * 1.05,
             )
+            if (c_upper is not None) and np.isfinite(c_upper).any():
+                cu_copy = c_upper.copy()
+                cu_copy[mask] = np.nan
+                ax.plot(
+                    alpha_copy,
+                    cu_copy,
+                    linestyle=(3, (3, 3)),
+                    color=ax.get_facecolor(),
+                    linewidth=lc.get_linewidth() * 1.05,
+                )
 
         if (stability != -1).any() and self.stability_legend:
             ax.plot([], [], color=self.stable_color, label="stable")
             ax.plot([], [], color=self.unstable_color, label="unstable")
             ax.legend()
 
-    def _multi_colored_dispersion_colors(self, ax, alpha, c, stability):
+    def _multi_colored_dispersion_colors(self, ax, alpha, c, stability, c_upper=None):
         if not self.dispersion_mode_colors:
             raise RuntimeError("need to specify color list")
         colors = self.dispersion_mode_colors[0].split(",")
@@ -922,6 +1099,14 @@ class DispersionCurve:
         self.disp_line = ax.add_collection(lc)
         lc.set_linewidth(2)
 
+        if (c_upper is not None) and np.isfinite(c_upper).any():
+            points_u = np.c_[alpha, c_upper].reshape(-1, 1, 2)
+            segments_u = np.concatenate([points_u[:-1], points_u[1:]], axis=1)
+            lc_u = LineCollection(segments_u, cmap=cmap, norm=norm, picker=10)
+            lc_u.set_array(np.array(stability))
+            ax.add_collection(lc_u)
+            lc_u.set_linewidth(2)
+
         if self.dispersion_labels is None:
             return
         if len(self.dispersion_labels) not in (len(self.cpaths), n_entries):
@@ -932,7 +1117,7 @@ class DispersionCurve:
             ax.plot([], [], color=cmap(float(i)), label=label)
         ax.legend()
 
-    def _color_mapped_dispersion_colors(self, ax, alpha, c, stability):
+    def _color_mapped_dispersion_colors(self, ax, alpha, c, stability, c_upper=None):
         if not self.dispersion_mode_colors:
             raise RuntimeError("need to specify color map")
         cmap = plt.get_cmap(self.dispersion_mode_colors[0])
@@ -950,6 +1135,16 @@ class DispersionCurve:
         lc.set_array(np.array(stability))
         self.disp_line = ax.add_collection(lc)
         lc.set_linewidth(2)
+
+        if (c_upper is not None) and np.isfinite(c_upper).any():
+            points_u = np.c_[alpha, c_upper].reshape(-1, 1, 2)
+            segments_u = np.concatenate([points_u[:-1], points_u[1:]], axis=1)
+            lc_u = LineCollection(
+                segments_u, cmap=cmap, picker=10, norm=Normalize(0, N - 1, clip=True)
+            )
+            lc_u.set_array(np.array(stability))
+            ax.add_collection(lc_u)
+            lc_u.set_linewidth(2)
 
         if self.dispersion_labels is None:
             return
@@ -992,6 +1187,7 @@ class DispersionCurve:
             ax.set_ylabel("wave speed")
 
         c_all = []
+        c_upper_all = []
         alpha_all = []
         stability_all = []
         solution_types = []
@@ -1002,6 +1198,7 @@ class DispersionCurve:
 
             stability = []
             c, alpha = np.empty((2, nsolutions))
+            c_upper = np.full(nsolutions, np.nan)
             for k in range(nsolutions):
                 c[k], alpha[k] = file[f"{k}/p"][...][pmask]
                 solution_types.append(file[f"{k}/stype"][0])
@@ -1034,6 +1231,8 @@ class DispersionCurve:
                     ax.set_ylabel(r"period $T$")
                 elif self.do_l2_norms:
                     ax.set_ylabel(r"$\|u\|_2$")
+                elif self.do_speed_extrema:
+                    c, c_upper = gen_hopf_speed_extrema(file)
                 elif self.do_apds:
                     c, apd_min, apd_max = gen_hopf_apds(file, self.apd_value)
                     ax.plot(alpha, apd_min, "--", lw=1, alpha=0.6, color="gray")
@@ -1055,22 +1254,27 @@ class DispersionCurve:
 
             if c_all:
                 c_all.append(np.nan)
+                c_upper_all.append(np.nan)
                 alpha_all.append(np.nan)
                 stability_all.append(False)
                 solution_types.append(-1)
 
             c_all.extend(c)
+            c_upper_all.extend(c_upper)
             alpha_all.extend(alpha)
             stability_all.extend(stability)
 
         # set bounds
         self.nsolutions = len(c_all)
         c = self.c = np.array(c_all)
+        c_upper = self.c_upper = np.array(c_upper_all)
         alpha = self.alpha = np.array(alpha_all)
         if (param == "sps") and self.actual_spatial_period:
             self.alpha *= self._open_files[0]["basic_info/spatial_period"][0] * 2
-        c_min = c[np.isfinite(c)].min()
-        c_max = c[np.isfinite(c)].max()
+        c_finite = c[np.isfinite(c)]
+        cu_finite = c_upper[np.isfinite(c_upper)]
+        c_min = float(min(c_finite.min(), cu_finite.min())) if cu_finite.size else float(c_finite.min())
+        c_max = float(max(c_finite.max(), cu_finite.max())) if cu_finite.size else float(c_finite.max())
         alpha_min = alpha[np.isfinite(alpha)].min()
         alpha_max = alpha[np.isfinite(alpha)].max()
         stability = np.array(stability_all)
@@ -1081,59 +1285,35 @@ class DispersionCurve:
 
         # set colors
         if self.dispersion_mode == "default":
-            self._default_dispersion_colors(ax, alpha, c, stability)
+            self._default_dispersion_colors(ax, alpha, c, stability, c_upper=c_upper)
         elif self.dispersion_mode == "multi":
-            self._multi_colored_dispersion_colors(ax, alpha, c, stability)
+            self._multi_colored_dispersion_colors(ax, alpha, c, stability, c_upper=c_upper)
         elif self.dispersion_mode == "cmap":
-            self._color_mapped_dispersion_colors(ax, alpha, c, stability)
+            self._color_mapped_dispersion_colors(ax, alpha, c, stability, c_upper=c_upper)
         else:
             raise RuntimeError(f"dispersion mode '{self.dispersion_mode}' is not valid")
 
         if not self.hide_bifurcation_points:
             solution_types = np.array(solution_types)
-            ax.scatter(
-                alpha[solution_types == SADDLE_NODE],
-                c[solution_types == SADDLE_NODE],
-                c="violet",
-                zorder=13,
-                marker="s",
+            bif_specs = (
+                (SADDLE_NODE, "violet", 13, "s", None),
+                (TORUS_POINT, "limegreen", 13, "o", None),
+                (BRANCH_POINT, "violet", 13, "^", None),
+                (FOLD_PERIODIC, "darkorange", 14, "s", None),
+                (PERIOD_DOUBLING, "deepskyblue", 14, "D", None),
+                (NEIMARK_SACKER, "gold", 14, "*", 70),
             )
-            ax.scatter(
-                alpha[solution_types == TORUS_POINT],
-                c[solution_types == TORUS_POINT],
-                c="limegreen",
-                zorder=13,
-                marker="o",
-            )
-            ax.scatter(
-                alpha[solution_types == BRANCH_POINT],
-                c[solution_types == BRANCH_POINT],
-                c="violet",
-                zorder=13,
-                marker="^",
-            )
-            ax.scatter(
-                alpha[solution_types == FOLD_PERIODIC],
-                c[solution_types == FOLD_PERIODIC],
-                c="darkorange",
-                zorder=14,
-                marker="s",
-            )
-            ax.scatter(
-                alpha[solution_types == PERIOD_DOUBLING],
-                c[solution_types == PERIOD_DOUBLING],
-                c="deepskyblue",
-                zorder=14,
-                marker="D",
-            )
-            ax.scatter(
-                alpha[solution_types == NEIMARK_SACKER],
-                c[solution_types == NEIMARK_SACKER],
-                c="gold",
-                zorder=14,
-                marker="*",
-                s=70,
-            )
+            for btype, bcolor, bzorder, bmarker, bsize in bif_specs:
+                mask = solution_types == btype
+                if not mask.any():
+                    continue
+                kw = {"c": bcolor, "zorder": bzorder, "marker": bmarker}
+                if bsize is not None:
+                    kw["s"] = bsize
+                ax.scatter(alpha[mask], c[mask], **kw)
+                um = mask & np.isfinite(c_upper)
+                if um.any():
+                    ax.scatter(alpha[um], c_upper[um], **kw)
 
     def _init_solution_plot(self, index=0):
         ax1 = self.ax1
@@ -1194,7 +1374,13 @@ class DispersionCurve:
         node = int(file["basic_info/node"][...][0])
         self.node = node
 
-        self.sol_dot.set_data(self.alpha[[index]], self.c[[index]])
+        if np.isfinite(self.c_upper[index]):
+            self.sol_dot.set_data(
+                [self.alpha[index], self.alpha[index]],
+                [self.c[index], self.c_upper[index]],
+            )
+        else:
+            self.sol_dot.set_data(self.alpha[[index]], self.c[[index]])
 
         if hopf_mode:
             self._apply_layout(True)
@@ -1275,9 +1461,14 @@ class DispersionCurve:
             kax.set_ylim(0.0, T_val)
             kax.set_xlabel(self.ax2.get_xlabel())
             kax.set_ylabel(r"time $t$")
-            kax.set_title(
-                f"{self.names[self.profile_index]}  |  T={T_val:.4f}, c={c_val:.4f}, A={A_val:.3e}"
-            )
+            if np.isfinite(self.c_upper[index]):
+                kax.set_title(
+                    f"{self.names[self.profile_index]}  |  T={T_val:.4f}, c=[{self.c[index]:.4f}, {self.c_upper[index]:.4f}], A={A_val:.3e}"
+                )
+            else:
+                kax.set_title(
+                    f"{self.names[self.profile_index]}  |  T={T_val:.4f}, c={c_val:.4f}, A={A_val:.3e}"
+                )
 
             for line in self.ax2.get_lines():
                 if line is not self.sol_line:
@@ -1566,6 +1757,7 @@ if __name__ == "__main__":
     parser.add_argument("--apd", default=False, action="store_true")
     parser.add_argument("--amplitude", default=False, action="store_true")
     parser.add_argument("--period", default=False, action="store_true")
+    parser.add_argument("--speed-extrema", default=False, action="store_true")
     parser.add_argument("--individual", default=False, action="store_true")
     parser.add_argument("--no-stability", default=False, action="store_true")
     parser.add_argument("--apd-value", default=90, type=int)
@@ -1601,6 +1793,7 @@ if __name__ == "__main__":
         do_apds=args.apd,
         do_amplitude=args.amplitude,
         do_period=args.period,
+        do_speed_extrema=args.speed_extrema,
         apd_value=args.apd_value,
         individual=args.individual,
         no_stability=args.no_stability,

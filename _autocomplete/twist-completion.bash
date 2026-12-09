@@ -40,7 +40,7 @@ _twist_completions() {
             opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory"
             ;;
         visualize)
-            opts="-h --help --l2 --apd --amplitude --period --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
+            opts="-h --help --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
             ;;
         info)
             opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --hopf-branch --floquet"

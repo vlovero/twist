@@ -186,6 +186,7 @@ _twist() {
                         '--apd[Plot the APD on the y-axis]' \
                         '--amplitude[Plot oscillation amplitude A on the y-axis for modulating waves]' \
                         '--period[Plot modulation period T on the y-axis for modulating waves]' \
+                        '--speed-extrema[Plot min and max instantaneous wave speed instead of average speed for modulating waves]' \
                         '--individual[plot each subplot in its own figure]' \
                         '--no-stability[Do not show stability]' \
                         '--actual-spatial-period[Use the actual spatial period]' \
