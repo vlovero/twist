@@ -214,9 +214,19 @@ def build_gmp(prefix: str, env: dict, cache: set, show_output: bool):
 
     with dir_as("gmp-6.3.0"):
         print("Working on: gmp")
-        cmd = ["sh", "./configure", f"--prefix={gmp_prefix}", "--with-pic", "--disable-shared", "--enable-static"]
+        # GCC 15+ defaults to C23, which breaks GMP 6.3.0's configure checks (empty-arg prototypes)
+        gmp_cflags = f"{env.get('CFLAGS', '')} -O2 -std=gnu17".strip()
+        cmd = [
+            "sh",
+            "./configure",
+            f"--prefix={gmp_prefix}",
+            "--with-pic",
+            "--disable-shared",
+            "--enable-static",
+            f"CFLAGS={gmp_cflags}",
+        ]
         run_process("gmp", "configure", env, cmd, show_output)
-        run_process("gmp", "build", env, ["make"], show_output)
+        run_process("gmp", "build", env, ["make", f"-j{os.cpu_count() or 1}"], show_output)
         run_process("gmp", "install", env, ["make", "install"], show_output)
 
     paths = glob(os.path.join(prefix, "lib/libgmp*.so"))
