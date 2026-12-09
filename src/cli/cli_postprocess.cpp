@@ -102,6 +102,9 @@ int PostprocessArgs::run()
             if (std::find(which.begin(), which.end(), WhichBifPoints::periodDoubling) != which.end()) {
                 detect_all_period_doubling_inplace(file);
             }
+            if (std::find(which.begin(), which.end(), WhichBifPoints::standingWave) != which.end()) {
+                locate_all_standing_waves_inplace(file);
+            }
         }
         for (const auto &[file, branch_path] : hopf_targets) {
             locate_all_floquet_bifurcations_inplace(file, branch_path);

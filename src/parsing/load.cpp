@@ -193,7 +193,7 @@ std::tuple<std::string, func_t, func_t, pjac_t, size_t, std::vector<double>, std
 }
 
 
-TWIST::Collocator load_collocator_from_spec_and_init(const size_t ncol, const std::string &file, const std::string &parameter_set, TWIST::LibHandle *lib)
+TWIST::Collocator load_collocator_from_spec_and_init(const size_t ncol, const std::string &file, const std::string &parameter_set, TWIST::LibHandle *lib, const bool standing_wave)
 {
     double *t = nullptr;
     double *y = nullptr;
@@ -210,8 +210,12 @@ TWIST::Collocator load_collocator_from_spec_and_init(const size_t ncol, const st
     deserialize(group, "t", t);
     deserialize(group, "y", y);
 
-    // set this here for debugging
-    p[0] = wave_speed ? wave_speed : 0.014658;
+    if (standing_wave) {
+        p[0] = 0.0;
+    }
+    else {
+        p[0] = wave_speed ? wave_speed : 0.014658;
+    }
     if (lib != nullptr) {
         *lib = lib_handle;
     }
@@ -222,8 +226,11 @@ TWIST::Collocator load_collocator_from_spec_and_init(const size_t ncol, const st
         throw std::runtime_error(fmt::format("Invalid number of collocation points (1-{} supported)", GL_methods.size() - 1));
     }
 
-    TWIST::Collocator collocator(ncol, func, fjac, pjac, node, nnodes_init, t, y, p.size(), p.data(), diffusion, 0.5 * L);
+    TWIST::Collocator collocator(ncol, standing_wave ? nullptr : func, fjac, pjac, node, nnodes_init, t, y, p.size(), p.data(), diffusion, 0.5 * L);
     collocator.setLibHandle(std::move(lib_handle));
+    if (standing_wave) {
+        collocator.enableStandingWaveMode();
+    }
 
     free(t);
     t = nullptr;
@@ -314,8 +321,12 @@ TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data
                 y0[i * node + j] = y[i * (ncol + 1) * node + j];
             }
         }
-        TWIST::Collocator collocator_wanted(ncol_wanted, func, fjac, pjac, node, nnodes, t, y0, np, p, diffusion, 0.5 * L);
+        const bool is_sw = collocator.isStandingWave();
+        TWIST::Collocator collocator_wanted(ncol_wanted, is_sw ? nullptr : func, fjac, pjac, node, nnodes, t, y0, np, p, diffusion, 0.5 * L);
         collocator_wanted.setLibHandle(lib);
+        if (is_sw) {
+            collocator_wanted.enableStandingWaveMode();
+        }
         if (handle != nullptr) {
             *handle = std::move(lib);
         }
@@ -365,7 +376,8 @@ TWIST::Collocator extend_to_multiwave_solution(TWIST::Collocator &collocator, co
         t2[j] /= nwaves + 1;
     }
 
-    TWIST::Collocator collocator2(s, func, fjac, pjac, node, nt2, t2, y2, np, p, diffusion, spatial_period);
+    const bool is_sw = collocator.isStandingWave();
+    TWIST::Collocator collocator2(s, is_sw ? nullptr : func, fjac, pjac, node, nt2, t2, y2, np, p, diffusion, spatial_period);
     collocator2.setLibHandle(lib);
     collocator2.p()[np - 1] *= nwaves + 1;
     free(t2);
@@ -375,6 +387,9 @@ TWIST::Collocator extend_to_multiwave_solution(TWIST::Collocator &collocator, co
     for (int i = 0; i < (nwaves + 1); i++) {
         ptrdiff_t j = node * ((nt1 - 1) * (s + 1) + 1);
         memcpy(&y2[i * j - (i * node)], y1, j * sizeof(double));
+    }
+    if (is_sw) {
+        collocator2.enableStandingWaveMode();
     }
 
     return collocator2;

@@ -36,9 +36,12 @@ int ContinuationArgs::run()
         solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
         collocator = load_collocator_from_h5data_and_index(h5data, solution_index, ncol, &lib);
         h5data.close();
+        if (standing_wave && (!collocator.isStandingWave())) {
+            collocator.enableStandingWaveMode();
+        }
     }
     else {
-        collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib);
+        collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib, standing_wave);
     }
 
     {
@@ -74,7 +77,8 @@ int ContinuationArgs::run()
     ds = std::abs(ds) * (backward ? -1 : 1);
 
     // void continuation_work_loop(collocator_t &collocator, int parnum, bounds, const std::string &name, const std::string &paramter_set, const std::string &tag)
-    TWIST::ContinuationBounds bounds{ ds, dsmin, dsmax, parmin, parmax, solve_geps, solve_min_nodes, solve_max_nodes, true };
+    const bool stop_on_sign_change = (!allow_speed_sign_change) && (!collocator.isStandingWave());
+    TWIST::ContinuationBounds bounds{ ds, dsmin, dsmax, parmin, parmax, solve_geps, solve_min_nodes, solve_max_nodes, true, stop_on_sign_change };
     continuation_work_loop(collocator, parnum, bounds, name, parameter_set, parameter, tag, prefix);
     return 0;
 }

@@ -82,7 +82,7 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
     bool need_to_break = false;
     bool failed_to_converge = false;
     bool already_failed = false;
-    auto &&[ds, dsmin, dsmax, parmin, parmax, geps, min_nodes_adapt, max_nodes_adapt, allow_mesh_adaptation] = bounds;
+    auto &&[ds, dsmin, dsmax, parmin, parmax, geps, min_nodes_adapt, max_nodes_adapt, allow_mesh_adaptation, stop_on_speed_sign_change] = bounds;
     LocationBar pbar(parmin, parmax);
     double alpha, alpha_prev, delta_alpha;
     size_t nnodes;
@@ -98,6 +98,17 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
 
     // serialize initial solution
     collocator.serialize(name, parameter_set, parameter, tag, prefix);
+
+    const bool check_speed_sign = stop_on_speed_sign_change && (!collocator.isStandingWave());
+    double c_prev = collocator.waveSpeed();
+    if (check_speed_sign) {
+        if (c_prev < 0.0) {
+            fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is negative (c = {:.6e}). Continuation will stop if wave speed changes sign or reaches zero (pass --allow-speed-sign-change to disable)." COLOR_RESET, c_prev);
+        }
+        else if (c_prev == 0.0) {
+            fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is zero (c = 0). Pass --standing-wave for standing waves, or --allow-speed-sign-change to disable wave-speed sign checks." COLOR_RESET);
+        }
+    }
 
     sigint_received = 0;
     while (!sigint_received) {
@@ -127,6 +138,17 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
             }
             already_failed = true;
             continue;
+        }
+
+        if (!failed_to_converge && check_speed_sign) {
+            const double c_curr = collocator.waveSpeed();
+            const bool speed_crossed = ((c_prev > 0.0) && (c_curr <= 0.0)) || ((c_prev < 0.0) && (c_curr >= 0.0)) || ((c_prev == 0.0) && (c_curr < 0.0));
+            if (speed_crossed) {
+                collocator.copyCollocatorDataIntoSelf(backup);
+                fmt::println(COLOR_YELLOW "\n** stopping continuation because wave speed changed sign or reached zero ({:.6e} -> {:.6e}); pass --allow-speed-sign-change to disable **" COLOR_RESET, c_prev, c_curr);
+                break;
+            }
+            c_prev = c_curr;
         }
 
         alpha = collocator.getContinuationParameterValue();

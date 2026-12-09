@@ -3,6 +3,7 @@
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
 
 #include "shared.h"
+#include "standing_wave.h"
 #include <cstddef>
 #include <string>
 
@@ -11,6 +12,7 @@ namespace TWIST::Pulse
     struct ProjectionBCWorkspace
     {
         size_t m_node = 0;
+        size_t m_sub_dim = 0;
         size_t m_max_nparam = 0;
         size_t m_ns = 0;
         size_t m_nu = 0;
@@ -85,6 +87,27 @@ namespace TWIST::Pulse
 
         void computeResidualBC(const RP(double) y0, const RP(double) yn, const RP(double) yhat, RP(double) out) const;
         void computeLinearizationBCp(func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const RP(double) y0, const RP(double) yn, const RP(double) yhat, const RP(double) p, const int *pmask, int nparam, int sps_idx, RP(double) BCp_out, RP(double) dyhat_out);
+
+        /**
+         * @brief Refine equilibrium yhat for standing-wave pulses using func_ode/fjac_ode (no 1/c).
+         */
+        bool refineEquilibriumStanding(const StandingWaveContext &sw, const double *p, double *yhat, int max_iter = 30, double tol = 1e-14);
+
+        /**
+         * @brief Evaluate stable/unstable left bases (Qs, Qu) of the 2*ndiff Schur-reduced standing-wave Jacobian.
+         */
+        bool tryEvaluateSubspacesStanding(const StandingWaveContext &sw, const double *yhat, const double *p, std::string *err_msg = nullptr);
+        void evaluateSubspacesStanding(const StandingWaveContext &sw, const double *yhat, const double *p);
+
+        /**
+         * @brief Evaluate standing-pulse boundary residual: [Qs^T(y0_d - yhat_d); Qu^T(yn_d - yhat_d); g(yn, p)].
+         */
+        void computeResidualBCStanding(const StandingWaveContext &sw, const RP(double) y0, const RP(double) yn, const RP(double) yhat, const RP(double) p, RP(double) out) const;
+
+        /**
+         * @brief Compute standing-pulse BC parameter derivatives (BCp_proj), dyhat/dp, and right-endpoint algebraic Jacobians.
+         */
+        void computeLinearizationBCpStanding(const StandingWaveContext &sw, const RP(double) y0, const RP(double) yn, const RP(double) yhat, const RP(double) p, size_t np, const int *pmask, int nparam, RP(double) BCp_proj_out, RP(double) dyhat_out, RP(double) J_yn_out, RP(double) P_yn_out);
 
         double slowestUnstableRate() const
         {

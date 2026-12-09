@@ -9,6 +9,7 @@ struct SolveArgs : public argparse::Args
     std::vector<std::string> &from_data = kwarg("from-data", "using solution from continuation output").set_default(std::vector<std::string>{}).multi_argument();
     // solver options
     bool &solve_init = flag("solve-init", "solve for initial traveling wave").set_default(false);
+    bool &standing_wave = flag("standing-wave", "solve for a standing wave (c = 0)").set_default(false);
     int &ncol = kwarg("ncol", "number of collocation points for solver to use").set_default(10);
     double &solve_tol = kwarg("solve-tol", "tolerance for traveling wave solver").set_default(0.0);
     double &solve_geps = kwarg("solve-geps", "global tolerance for traveling wave solution when adapting the mesh").set_default(1e-12);
@@ -39,6 +40,7 @@ struct SolveArgs : public argparse::Args
     int &simulate_nspace = kwarg("simulate-nspace", "number of spatial grid points for PDE simulation.").set_default(1200);
     int &simulate_nsample = kwarg("simulate-nsample", "number of temporal points at which to sample PDE simulation.").set_default(1000);
     double &simulate_nloops = kwarg("simulate-nloops", "number of (theoretical) times the solution should loop around the ring.").set_default(1.0);
+    std::optional<double> &simulate_time = kwarg("simulate-time", "override PDE simulation end time (recommended when simulating standing waves with c = 0)");
     double &simulate_xeps = kwarg("simulate-xeps", "spatial error tolerance (ignored if not using adaptive mesh)").set_default(2e-3);
     bool &simulate_animate = flag("simulate-animate", "animate the simulation (leads to much slower simulations)").set_default(false);
     SimulationMethods &simulation_method = kwarg("simulate-method", "integration method to be used for simulation").set_default(SimulationMethods::DIRK965);

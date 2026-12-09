@@ -10,6 +10,7 @@ enum WhichBifPoints : int32_t
     branch,
     periodDoubling,
     hopf,
+    standingWave,
     _numBifPoints
 };
 

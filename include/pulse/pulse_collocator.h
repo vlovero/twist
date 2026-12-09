@@ -90,6 +90,9 @@ namespace TWIST::Pulse
         ~PulseCollocator() override;
 
         void copyPulseDataIntoSelf(const PulseCollocator &other);
+        void enableStandingWaveMode() override;
+        void enableStandingWaveMode(func_t func_ode, func_t fjac_ode, pjac_t pjac_ode) override;
+        static PulseCollocator createStandingPulse(size_t ncol, func_t func_ode, func_t fjac_ode, pjac_t pjac_ode, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, T spatial_period, const T *yhat_init, bool free_length = true, T eps0 = 0.0, T eps1 = 0.0);
         void setFreeLength(bool free_length);
         bool freeLength() const;
         void setEndpointDistances(T eps0, T eps1);

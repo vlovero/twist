@@ -25,6 +25,7 @@ struct PulseArgs : public argparse::Args
     std::optional<double> &eps1 = kwarg("eps1", "target right endpoint distance ||y(1)-yhat|| (Free-L mode)");
     double &eps_rel = kwarg("eps-rel", "target relative endpoint distance ||y-yhat|| / max||y-yhat|| when importing periodic data without --eps/--eps0/--eps1").set_default(1e-4);
     bool &fixed_length = flag("fixed-length", "use fixed-L projection BVP with integral phase condition instead of Free-L").set_default(false);
+    bool &standing_wave = flag("standing-wave", "compute and continue standing pulses (c = 0)").set_default(false);
     bool &solve_only = flag("solve-only", "refine the initial traveling pulse without performing continuation").set_default(false);
     bool &plot = flag("plot", "plot the refined traveling pulse when --solve-only is set").set_default(false);
     bool &plot_dense = flag("plot-dense", "plot dense collocation output when --plot is set").set_default(false);
@@ -33,6 +34,7 @@ struct PulseArgs : public argparse::Args
     // continuation options
     bool &forward = flag("f,forward", "perform continuation in forward direction").set_default(false);
     bool &backward = flag("b,backward", "perform continuation in backward direction").set_default(false);
+    bool &allow_speed_sign_change = flag("allow-speed-sign-change", "do not stop continuation if wave speed changes sign or reaches zero").set_default(false);
     std::optional<std::string> &parameter = kwarg("p,parameter", "name of continuation parameter");
     double &ds = kwarg("ds", "initial step size").set_default(0.05);
     double &dsmin = kwarg("dsmin", "min step size").set_default(1e-6);

@@ -62,13 +62,15 @@ namespace TWIST
         torusPoint,
         foldPeriodic,
         periodDoubling,
-        neimarkSacker
+        neimarkSacker,
+        standingWave
     };
 
     struct ContinuationBounds
     {
         T ds, dsmin, dsmax, parmin, parmax, geps;
         int min_nodes_adapt, max_nodes_adapt, allow_mesh_adaptation;
+        bool stop_on_speed_sign_change = true;
     };
 
     enum SpectrumStrategy

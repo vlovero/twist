@@ -9,6 +9,7 @@
 #include "libloader.h"
 #include "shared.h"
 #include "sparse_matrix.h"
+#include "standing_wave.h"
 
 
 size_t extract_nstages(const H5::H5File &file);
@@ -64,6 +65,8 @@ namespace TWIST
         TWIST::Sparse::CollocationMatrix m_collocation_matrix;
         TWIST::ColMat::Matrix m_colmat;
         TWIST::ColMat::BoundaryConditions m_bc;
+        bool m_standing_wave = false;
+        StandingWaveContext m_sw_ctx;
 
     public:
         Collocator() = default;
@@ -80,8 +83,10 @@ namespace TWIST
         static size_t getLWork(size_t nnodes, size_t nstages, size_t node, size_t nparam_max = pulse_max_nparam);
         static void diff(const T *x, const size_t nx, T *dx);
         static size_t jacobianMainBlockNNZ(size_t node, size_t nstages);
+        static size_t jacobianMainBlockNNZStandingWave(size_t node, size_t nstages, size_t nalg);
         static size_t jacobianParamBlockNNZ(size_t node, size_t nstages, size_t nparam);
         static size_t jacobianNNZ(size_t nnodes, size_t node, size_t nstages, size_t nparam);
+        static size_t jacobianNNZStandingWave(size_t nnodes, size_t node, size_t nstages, size_t nparam, size_t nalg);
 
         template <typename data_t>
         void createCopy(data_t *&dst, const data_t *src, size_t n);
@@ -108,7 +113,10 @@ namespace TWIST
         void evaluateResidual(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) residual, RP(T) yp) const;
         void setupLinearInterpolationAtColloationPoints(T *state, const T *y0) const;
         void generateMainBlock(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) yk, const RP(T) p) const;
+        void generateMainBlockStandingWave(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) y_node, const RP(T) yk, const RP(T) p) const;
         void generateParamBlock(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) yk, const RP(T) p) const;
+        void generateParamBlockStandingWave(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) y_node, const RP(T) yk, const RP(T) p) const;
+        void computeYp(const RP(T) Y, const RP(T) p, const RP(T) h, size_t nnodes, RP(T) yp_out) const;
         void gjac(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, RP(T) work, const RP(T) v = nullptr) const;
         void generateJacobian(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr);
         virtual void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr);
@@ -140,6 +148,7 @@ namespace TWIST
         void serialize(const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix = "", const SolutionTypes solution_type = SolutionTypes::regular, const FileType file_type = FileType::continuation);
         void setContinuationParameter(const int parnum);
         T getContinuationParameterValue() const;
+        void setContinuationParameterValue(const T val);
         size_t getNNodes() const;
         size_t getNode() const;
         size_t getNStages() const;
@@ -165,6 +174,7 @@ namespace TWIST
         size_t NUnknowns() const;
         diffusion_t getDiffusion() const;
         double waveSpeed() const;
+        void setWaveSpeed(const T c);
         double solutionNorm(const bool include_velocities) const;
         double spatialPeriod() const;
         double unscaledSpatialPeriod() const;
@@ -188,5 +198,25 @@ namespace TWIST
         bool locateBranchPoint(double &k);
         void generateJacobianColmat(TWIST::ColMat::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v);
         void generateEssentialSpectrumBranch(const std::complex<double> lambda0, std::vector<std::complex<double>> &results);
+
+        /**
+         * @brief Enable standing-wave Index-1 DAE mode using func_ode/fjac_ode/pjac_ode from m_handle.
+         */
+        virtual void enableStandingWaveMode();
+
+        /**
+         * @brief Enable standing-wave Index-1 DAE mode with explicit ODE callbacks (e.g. unit tests).
+         */
+        virtual void enableStandingWaveMode(func_t func_ode, func_t fjac_ode, pjac_t pjac_ode);
+
+        /**
+         * @brief Returns true if the collocator is operating in standing-wave (c = 0) mode.
+         */
+        bool isStandingWave() const;
+
+        /**
+         * @brief Access the standing-wave DAE context.
+         */
+        const StandingWaveContext &standingWaveContext() const;
     };
 } // namespace TWIST

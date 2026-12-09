@@ -17,6 +17,7 @@ TORUS_POINT = 3
 FOLD_PERIODIC = 4
 PERIOD_DOUBLING = 5
 NEIMARK_SACKER = 6
+STANDING_WAVE = 7
 
 FILETYPE_HOPF_CONTINUATION = 5
 FILETYPE_PULSE_CONTINUATION = 6
@@ -1302,6 +1303,7 @@ class DispersionCurve:
                 (FOLD_PERIODIC, "darkorange", 14, "s", None),
                 (PERIOD_DOUBLING, "deepskyblue", 14, "D", None),
                 (NEIMARK_SACKER, "gold", 14, "*", 70),
+                (STANDING_WAVE, "crimson", 14, "P", 70),
             )
             for btype, bcolor, bzorder, bmarker, bsize in bif_specs:
                 mask = solution_types == btype

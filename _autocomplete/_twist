@@ -77,6 +77,7 @@ _twist() {
                         '--parameter-set=[which parameter set to use]:parameter_set:' \
                         '*--from-data=[using solution from continuation output]:data:_files' \
                         '--solve-init[solve for initial traveling wave]' \
+                        '--standing-wave[solve for a standing wave (c = 0)]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
@@ -101,6 +102,7 @@ _twist() {
                         '--simulate-nspace=[number of spatial grid points]:nspace:' \
                         '--simulate-nsample=[number of temporal points]:nsample:' \
                         '--simulate-nloops=[number of times the solution should loop]:nloops:' \
+                        '--simulate-time=[override PDE simulation end time]:time:' \
                         '--simulate-xeps=[spatial error tolerance]:xeps:' \
                         '--simulate-animate[animate the simulation]' \
                         '--simulate-method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2 RADAU_DG1 RADAU_DG2 RADAU_DG3 RADAU_DG4 RADAU_DG5)' \
@@ -117,6 +119,8 @@ _twist() {
                         '*--from-data=[using solution from continuation output]:data:_files' \
                         '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
                         '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
+                        '--standing-wave[compute and continue standing waves (c = 0)]' \
+                        '--allow-speed-sign-change[do not stop continuation if wave speed changes sign or reaches zero]' \
                         '(-p --parameter)'{-p,--parameter}'=[name of parameter]:parameter:' \
                         '--ds=[initial step size]:ds:' \
                         '--dsmin=[min step size]:dsmin:' \
@@ -124,6 +128,7 @@ _twist() {
                         '--parmin=[min parameter value]:parmin:' \
                         '--parmax=[max parameter value]:parmax:' \
                         '--solve-init[solve for initial traveling wave]' \
+                        '--standing-wave[solve for a standing wave (c = 0)]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
@@ -172,7 +177,7 @@ _twist() {
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '(-s --spectrum)'{-s,--spectrum}'[compute spectrum for given file(s)]' \
                         '(-f --floquet)'{-f,--floquet}'[compute Floquet multipliers for Hopf branch(es)]' \
-                        '*'{-w,--which}'=[which bifurcation points to look for]:bifurcation_points:(all saddle branch periodDoubling hopf)' \
+                        '*'{-w,--which}'=[which bifurcation points to look for]:bifurcation_points:(all saddle branch periodDoubling hopf standingWave)' \
                         '(-b --bifurcations)'{-b,--bifurcations}'[Locate bifurcation points]' \
                         '(-l --length)'{-l,--length}'[compute how many solutions are stored]' \
                         '--spectrum-strategy=[Which algorithm to compute the spectrum]:strategy:(ggev4 shiftAndInvert ggev3 ggev5)' \
@@ -219,7 +224,7 @@ _twist() {
                         '(-p --show-params)'{-p,--show-params}'[Display parameter values]' \
                         '(-m --print-meta-data)'{-m,--print-meta-data}'[Print meta data]' \
                         '*'{-w,--which-params}'=[Only show specified parameter(s)]:param:' \
-                        '*'{-f,--filter-solution-types}'=[Only show specified solution type(s)]:stype:(regular saddleNode branchPoint torusPoint foldPeriodic periodDoubling neimarkSacker)' \
+                        '*'{-f,--filter-solution-types}'=[Only show specified solution type(s)]:stype:(regular saddleNode branchPoint torusPoint foldPeriodic periodDoubling neimarkSacker standingWave)' \
                         '(-b --hopf-branch)'{-b,--hopf-branch}'=[inspect embedded Hopf branch in steady file]:branch:' \
                         '--floquet[print Floquet multiplier info for Hopf branch solutions]' \
                         '1:file:_files'
@@ -258,6 +263,7 @@ _twist() {
                         '--nspace=[number of spatial grid points]:nspace:' \
                         '--nsample=[number of temporal points]:nsample:' \
                         '--nloops=[number of times the solution should loop]:nloops:' \
+                        '--time=[override PDE simulation end time]:time:' \
                         '--xeps=[spatial error tolerance]:xeps:' \
                         '--animate[animate the simulation]' \
                         '--method=[integration method to be used]:method:(DIRK5 DIRK865 DIRK965 DIRK1175 IIF2 RADAU_DG1 RADAU_DG2 RADAU_DG3 RADAU_DG4 RADAU_DG5)' \
@@ -390,12 +396,14 @@ _twist() {
                         '--eps1=[target right endpoint distance (Free-L mode)]:eps1:' \
                         '--eps-rel=[target relative endpoint distance when importing periodic data]:eps_rel:' \
                         '--fixed-length[use fixed-L projection BVP with integral phase condition]' \
+                        '--standing-wave[compute and continue standing pulses (c = 0)]' \
                         '--solve-only[refine initial traveling pulse without continuation]' \
                         '--plot[plot refined traveling pulse when --solve-only is set]' \
                         '--plot-dense[plot dense collocation output when --plot is set]' \
                         '--spectrum[compute the spectrum of the refined traveling pulse when --solve-only is set]' \
                         '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
                         '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
+                        '--allow-speed-sign-change[do not stop continuation if wave speed changes sign or reaches zero]' \
                         '(-p --parameter)'{-p,--parameter}'=[name of continuation parameter]:parameter:' \
                         '--ds=[initial step size]:ds:' \
                         '--dsmin=[min step size]:dsmin:' \

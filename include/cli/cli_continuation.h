@@ -12,6 +12,8 @@ struct ContinuationArgs : public argparse::Args
     // continuation options
     bool &forward = flag("f,forward", "perform continuation in forward direction").set_default(false);
     bool &backward = flag("b,backward", "perform continuation in backward direction").set_default(false);
+    bool &standing_wave = flag("standing-wave", "compute and continue standing waves (c = 0)").set_default(false);
+    bool &allow_speed_sign_change = flag("allow-speed-sign-change", "do not stop continuation if wave speed changes sign or reaches zero").set_default(false);
     std::string &parameter = kwarg("p,parameter", "name of parameter");
     double &ds = kwarg("ds", "initial step size");
     double &dsmin = kwarg("dsmin", "min step size");

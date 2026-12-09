@@ -7,6 +7,7 @@
 #include "linalg.h"
 #include "profiling.h"
 #include "shared.h"
+#include "standing_wave.h"
 #include "tools/helpers.h"
 #include <algorithm>
 #include <cstddef>
@@ -569,6 +570,60 @@ namespace TWIST::ColMat
                 memcpy(BCp, BCp_in, node * nparam * sizeof(data_t));
             }
         }
+
+        /**
+         * @brief Populate BC blocks for a standing-wave pulse with differential projection BCs
+         *        and right-endpoint algebraic constraints g(y_n, p) = 0.
+         *
+         * Row layout (total node = ns + nu + nalg, where ns + nu = 2 * ndiff):
+         *   - Rows [0 .. ns-1]:         BC0 acts on diff_indices via Qs^T; BC1 = 0
+         *   - Rows [ns .. ns+nu-1]:     BC0 = 0; BC1 acts on diff_indices via Qu^T
+         *   - Rows [ns+nu .. node-1]:   BC0 = 0; BC1 has dg/dy(y_n) rows; BCp has dg/dp(y_n) rows
+         */
+        void makeStandingProjection(const ptrdiff_t node, const ptrdiff_t nparam, const ptrdiff_t ns, const ptrdiff_t nu, const ptrdiff_t nalg, const int *diff_indices, const int *alg_indices, const data_t *Qs, const data_t *Qu, const data_t *J_yn_rowmajor, const data_t *P_yn_rowmajor, const data_t *BCp_proj)
+        {
+            const ptrdiff_t sub_dim = ns + nu;
+            BC0 = (data_t *)realloc(BC0, node * (2 * node + nparam) * sizeof(data_t));
+            BC1 = BC0 + (node * node);
+            BCp = BC1 + (node * node);
+            memset(BC0, 0, node * (2 * node + nparam) * sizeof(data_t));
+
+            // Top ns rows: Qs^T * (y0_diff - yhat_diff) = 0
+            for (ptrdiff_t d = 0; d < sub_dim; d++) {
+                const ptrdiff_t col = (ptrdiff_t)diff_indices[d];
+                for (ptrdiff_t r = 0; r < ns; r++) {
+                    BC0[col * node + r] = Qs[r * sub_dim + d];
+                }
+                for (ptrdiff_t r = 0; r < nu; r++) {
+                    BC1[col * node + (ns + r)] = Qu[r * sub_dim + d];
+                }
+            }
+
+            // Bottom nalg rows: g_a(y_n, p) = 0
+            for (ptrdiff_t a = 0; a < nalg; a++) {
+                const ptrdiff_t alg_row = (ptrdiff_t)alg_indices[a];
+                const ptrdiff_t dst_row = sub_dim + a;
+                for (ptrdiff_t col = 0; col < node; col++) {
+                    BC1[col * node + dst_row] = J_yn_rowmajor[alg_row * node + col];
+                }
+            }
+
+            if (nparam > 0) {
+                for (ptrdiff_t q = 0; q < nparam; q++) {
+                    if (BCp_proj != nullptr) {
+                        for (ptrdiff_t r = 0; r < sub_dim; r++) {
+                            BCp[q * node + r] = BCp_proj[q * sub_dim + r];
+                        }
+                    }
+                    if (P_yn_rowmajor != nullptr) {
+                        for (ptrdiff_t a = 0; a < nalg; a++) {
+                            const ptrdiff_t alg_row = (ptrdiff_t)alg_indices[a];
+                            BCp[q * node + (sub_dim + a)] = P_yn_rowmajor[alg_row * nparam + q];
+                        }
+                    }
+                }
+            }
+        }
     };
 
     namespace internal
@@ -961,6 +1016,123 @@ namespace TWIST::ColMat
                     // fill in B
                     std::copy(prow, &prow[ncol * nparam * node], &B[node * nparam]);
                     TWIST_MARK_END("fill in C and B");
+                }
+            }
+
+            /**
+             * @brief Assemble one interval partition for the standing-wave Index-1 DAE.
+             *
+             * Differential rows (!alg_mask[r]) use standard Gauss-Legendre collocation;
+             * algebraic rows (alg_mask[r]) enforce g_r(y_k, p) = 0 in the top row and
+             * g_r(Y_{k,i}, p) = 0 in each stage row i.
+             */
+            void updateStandingWave(const TWIST::StandingWaveContext &sw, const ptrdiff_t ncol, const ptrdiff_t nparam, const double h, const double *y_node, const double *Y_stages, const double *p, const int *pmask, const double *prow, double *work)
+            {
+                TWIST_CXX_MARK_FUNCTION;
+                const ptrdiff_t m = (ptrdiff_t)sw.node;
+                const ptrdiff_t node2 = m * m;
+                const uint8_t *alg_mask = sw.alg_mask;
+                const _method_t &method = GL_methods[ncol];
+                const double *A_rk = std::get<1>(method);
+                const double *b_rk = std::get<2>(method);
+
+                emptyPartition(ncol, m, nparam);
+                const ptrdiff_t ld = ldA();
+
+                // Evaluate stage Jacobians in work[0 .. ncol-1], and node Jacobian in work[ncol]
+                for (ptrdiff_t i = 0; i < ncol; i++) {
+                    sw.evalFjac(&Y_stages[i * m], p, &work[i * node2]);
+                }
+                double *jac_node = &work[ncol * node2];
+                if (sw.nalg > 0) {
+                    sw.evalFjac(y_node, p, jac_node);
+                }
+
+                // Fill A (column-major, ld x (ld + m))
+                for (ptrdiff_t r = 0; r < m; r++) {
+                    if (!alg_mask[r]) {
+                        // Differential row r: standard GL collocation
+                        for (ptrdiff_t j = 0; j < (ncol + 1); j++) {
+                            A[r * ld + (j * m + r)] = 1.0;
+                        }
+                        A[(r + ld) * ld + r] = -1.0;
+
+                        for (ptrdiff_t i = 0; i < ncol; i++) {
+                            const double *jac_i_row = &work[i * node2 + r * m];
+                            const double scale_b = h * b_rk[i];
+                            for (ptrdiff_t c = 0; c < m; c++) {
+                                A[((i + 1) * m + c) * ld + r] = scale_b * jac_i_row[c];
+                            }
+                            for (ptrdiff_t j = 0; j < ncol; j++) {
+                                const double scale_a = h * A_rk[j * ncol + i];
+                                const ptrdiff_t row_j = (j + 1) * m + r;
+                                for (ptrdiff_t c = 0; c < m; c++) {
+                                    const double delta = ((i == j) && (r == c)) ? 1.0 : 0.0;
+                                    A[((i + 1) * m + c) * ld + row_j] = scale_a * jac_i_row[c] - delta;
+                                }
+                            }
+                        }
+                    }
+                    else {
+                        // Algebraic row r: F_{k,r} = g_r(y_k, p), H_{k,i,r} = g_r(Y_{k,i}, p)
+                        const double *jac_n_row = &jac_node[r * m];
+                        for (ptrdiff_t c = 0; c < m; c++) {
+                            A[c * ld + r] = jac_n_row[c];
+                        }
+                        for (ptrdiff_t i = 0; i < ncol; i++) {
+                            const double *jac_i_row = &work[i * node2 + r * m];
+                            const ptrdiff_t row_i = (i + 1) * m + r;
+                            for (ptrdiff_t c = 0; c < m; c++) {
+                                A[((i + 1) * m + c) * ld + row_i] = jac_i_row[c];
+                            }
+                        }
+                    }
+                }
+
+                // Fill C and B when nparam > 0
+                if (nparam > 0) {
+                    const ptrdiff_t pjac_stride = m * std::max<ptrdiff_t>(m, nparam);
+                    for (ptrdiff_t i = 0; i < ncol; i++) {
+                        sw.evalPjac(&Y_stages[i * m], p, pmask, (int)nparam, &work[i * pjac_stride]);
+                    }
+                    double *pjac_node = &work[ncol * pjac_stride];
+                    if (sw.nalg > 0) {
+                        sw.evalPjac(y_node, p, pmask, (int)nparam, pjac_node);
+                    }
+
+                    for (ptrdiff_t r = 0; r < m; r++) {
+                        if (!alg_mask[r]) {
+                            for (ptrdiff_t i = 0; i < ncol; i++) {
+                                const double *pjac_i_row = &work[i * pjac_stride + r * nparam];
+                                const double scale_b = h * b_rk[i];
+                                for (ptrdiff_t q = 0; q < nparam; q++) {
+                                    C[q * ld + r] += scale_b * pjac_i_row[q];
+                                }
+                                for (ptrdiff_t j = 0; j < ncol; j++) {
+                                    const double scale_a = h * A_rk[j * ncol + i];
+                                    const ptrdiff_t row_j = (j + 1) * m + r;
+                                    for (ptrdiff_t q = 0; q < nparam; q++) {
+                                        C[q * ld + row_j] += scale_a * pjac_i_row[q];
+                                    }
+                                }
+                            }
+                        }
+                        else {
+                            const double *pjac_n_row = &pjac_node[r * nparam];
+                            for (ptrdiff_t q = 0; q < nparam; q++) {
+                                C[q * ld + r] = pjac_n_row[q];
+                            }
+                            for (ptrdiff_t i = 0; i < ncol; i++) {
+                                const double *pjac_i_row = &work[i * pjac_stride + r * nparam];
+                                const ptrdiff_t row_i = (i + 1) * m + r;
+                                for (ptrdiff_t q = 0; q < nparam; q++) {
+                                    C[q * ld + row_i] = pjac_i_row[q];
+                                }
+                            }
+                        }
+                    }
+
+                    std::copy(prow, &prow[ncol * nparam * m], &B[m * nparam]);
                 }
             }
 
@@ -2031,6 +2203,100 @@ namespace TWIST::ColMat
                 }
 
                 // factored = false;
+                m_info.clearFactored();
+            }
+
+            /**
+             * @brief Assemble all interval partitions for the standing-wave Index-1 DAE.
+             */
+            void updateStandingWave(const TWIST::StandingWaveContext &sw, const ptrdiff_t ngrid, const ptrdiff_t ncol, const ptrdiff_t nparam, const double L, const double *h, const double *y, const double *p, const int *pmask, const double *V, BoundaryConditionsBlocks<data_t> *bc)
+            {
+                ptrdiff_t i, nblocks;
+                const ptrdiff_t node = (ptrdiff_t)sw.node;
+                nblocks = ngrid - 1;
+
+                if ((nblocks != m_nblocks) || (m_partitions == nullptr) || (node != m_partitions->node) || (ncol != ((m_partitions->bsize / node) - 1)) || (nparam != m_partitions->nparam) || (m_partitions_mm == nullptr)) {
+                    if (m_cap < nblocks) {
+                        m_partitions = (Partition<data_t> *)realloc(m_partitions, nblocks * sizeof(Partition<data_t>));
+                        for (i = m_cap; i < nblocks; i++) {
+                            m_partitions[i] = std::move(Partition<data_t>());
+                        }
+                        m_cap = nblocks;
+                    }
+                    if (m_mm_cap < nblocks) {
+                        m_partitions_mm = (Partition<data_t> *)realloc(m_partitions_mm, nblocks * sizeof(Partition<data_t>));
+                        for (i = m_mm_cap; i < nblocks; i++) {
+                            m_partitions_mm[i] = std::move(Partition<data_t>());
+                        }
+                        m_mm_cap = nblocks;
+                    }
+                    m_nblocks = nblocks;
+                    for (i = 0; i < nblocks; i++) {
+                        m_partitions[i].emptyPartition(ncol, node, nparam);
+                        m_partitions_mm[i].emptyPartition(ncol, node, nparam);
+                    }
+                    if (nparam > 0) {
+                        m_prows = (data_t *)realloc(m_prows, nparam * (nblocks * node * (ncol + 1) + node) * sizeof(data_t));
+                        m_D = (data_t *)realloc(m_D, nparam * nparam * sizeof(data_t));
+                        m_V_mm = (data_t *)realloc(m_V_mm, nparam * size() * sizeof(data_t));
+                    }
+                    resizeWork();
+                }
+
+                m_bc = bc;
+                if (nparam != 0) {
+                    std::copy(V, &V[(size() - nparam) * nparam], m_prows);
+                    std::copy(&V[(size() - nparam) * nparam], &V[size() * nparam], m_D);
+                    std::copy(V, &V[size() * nparam], m_V_mm);
+                }
+
+                // Per-thread scratch has room for (ncol + 1) blocks (ncol stages + 1 node)
+                const ptrdiff_t work_stride = (ncol + 1) * node * std::max<ptrdiff_t>(node, nparam);
+                const int nt_upd = choose_omp_threads<data_t>(m_nblocks, (double)(ncol + 1) * (8.0 * (double)node * (double)node + 60.0 * (double)node), 2.5e5);
+#pragma omp parallel for private(i) if (nt_upd > 1) num_threads(nt_upd)
+                for (i = 0; i < m_nblocks; i++) {
+                    double *local_work = ((double *)m_work) + (omp_get_thread_num() * work_stride);
+                    Partition<data_t> *partition = &m_partitions[i];
+                    Partition<data_t> *partition_mm = &m_partitions_mm[i];
+                    const double *y_node = &y[i * node * (ncol + 1)];
+                    const double *Yi = y_node + node;
+                    const double *prowi = (nparam > 0) ? &V[i * nparam * (node * (ncol + 1)) + node * nparam] : nullptr;
+                    partition->updateStandingWave(sw, ncol, nparam, L * h[i], y_node, Yi, p, pmask, prowi, local_work);
+                    partition_mm->fill(*partition);
+                }
+
+                m_info.clearFactored();
+            }
+
+            /**
+             * @brief Add diagonal mass entries `scale` on algebraic stage rows/cols of every interval.
+             *
+             * For standing-wave linearized spectra, algebraic stage equations satisfy
+             * g_u * u_tilde + g_w * w_tilde = lambda * w_tilde, corresponding to +1 on B's diagonal.
+             */
+            void addAlgebraicMassDiagonal(const uint8_t *alg_mask, const data_t scale, const bool update_mm = true)
+            {
+                const ptrdiff_t node = m_partitions->node;
+                const ptrdiff_t nstages = (m_partitions->bsize / node) - 1;
+                const ptrdiff_t ldblock = m_partitions->ldA();
+                const bool do_mm = update_mm && (m_partitions_mm != nullptr);
+
+                for (ptrdiff_t block_idx = 0; block_idx < m_nblocks; block_idx++) {
+                    data_t *A_blk = m_partitions[block_idx].A;
+                    data_t *Amm_blk = do_mm ? m_partitions_mm[block_idx].A : nullptr;
+                    for (ptrdiff_t i = 0; i < nstages; i++) {
+                        for (ptrdiff_t l = 0; l < node; l++) {
+                            if (alg_mask[l]) {
+                                const ptrdiff_t idx = (i + 1) * node + l;
+                                A_blk[idx * ldblock + idx] += scale;
+                                if (do_mm) {
+                                    Amm_blk[idx * ldblock + idx] += scale;
+                                }
+                            }
+                        }
+                    }
+                }
+
                 m_info.clearFactored();
             }
 

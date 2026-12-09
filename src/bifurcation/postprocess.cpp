@@ -112,6 +112,17 @@ bool is_torus_point_solution(H5::H5File &file, const int index)
     return solution_type == TWIST::SolutionTypes::torusPoint;
 }
 
+bool is_standing_wave_solution(H5::H5File &file, const int index)
+{
+    H5::Group solution_group;
+    TWIST::SolutionTypes solution_type;
+
+    solution_group = file.openGroup(fmt::format("{}", index));
+    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
+
+    return solution_type == TWIST::SolutionTypes::standingWave;
+}
+
 
 void locate_all_branch_points(const std::string &file, TWIST::Collocator &collocator_cache)
 {
@@ -701,9 +712,21 @@ namespace
             return info_out;
         }
 
+        const bool is_sw = col.isStandingWave();
+        const size_t nalg = is_sw ? col.standingWaveContext().nalg : 0;
+        const size_t m_eff = m - nalg;
+        if (m_eff == 0) {
+            return info_out;
+        }
+
         ws.reserve(n, m);
         ws.m_bc.makePeriodic((ptrdiff_t)m, 0);
-        ws.m_mat.update(col.fjac(), col.pjac(), (ptrdiff_t)nnodes, (ptrdiff_t)m, (ptrdiff_t)s, 0, col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.m_bc);
+        if (is_sw) {
+            ws.m_mat.updateStandingWave(col.standingWaveContext(), (ptrdiff_t)nnodes, (ptrdiff_t)s, 0, col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.m_bc);
+        }
+        else {
+            ws.m_mat.update(col.fjac(), col.pjac(), (ptrdiff_t)nnodes, (ptrdiff_t)m, (ptrdiff_t)s, 0, col.unscaledSpatialPeriod(), col.h(), col.y(), col.p(), (int *)col.pmask(), nullptr, &ws.m_bc);
+        }
 
         const int nt_fac = choose_omp_threads<double>((ptrdiff_t)n, 7.7 * (double)m * (double)m * (double)m, 8.0e5);
 #pragma omp parallel for if (nt_fac > 1) num_threads(nt_fac)
@@ -711,7 +734,7 @@ namespace
             ws.m_mat.m_partitions[k].condense();
         }
 
-        const size_t mm = m * m;
+        const size_t mm = m_eff * m_eff;
         for (size_t k = 0; k < n; k++) {
             ws.m_ptrs_m[k] = &ws.m_buf_m[k * mm];
             ws.m_ptrs_z[k] = &ws.m_buf_z[k * mm];
@@ -722,40 +745,87 @@ namespace
             const double *AR = part.ARs();
             double *Mk = ws.m_ptrs_m[k];
 
-            for (size_t col_i = 0; col_i < m; col_i++) {
-                for (size_t row_i = 0; row_i < m; row_i++) {
-                    ws.m_buf_ar[col_i * m + row_i] = AR[col_i * (size_t)ldA + row_i];
-                    Mk[col_i * m + row_i] = -AL[col_i * (size_t)ldA + row_i];
+            if (nalg == 0) {
+                for (size_t col_i = 0; col_i < m; col_i++) {
+                    for (size_t row_i = 0; row_i < m; row_i++) {
+                        ws.m_buf_ar[col_i * m + row_i] = AR[col_i * (size_t)ldA + row_i];
+                        Mk[col_i * m + row_i] = -AL[col_i * (size_t)ldA + row_i];
+                    }
+                }
+            }
+            else {
+                // In standing-wave mode with algebraic variables, AR has zero algebraic rows
+                // (g(y_k) = 0 depends only on y_k). Condense out the algebraic variables at node k
+                // via Schur complement: AL_red = AL_dd - AL_da * AL_aa^{-1} * AL_ad.
+                const TWIST::StandingWaveContext &sw = col.standingWaveContext();
+                const int *d_idx = sw.diff_indices;
+                const int *a_idx = sw.alg_indices;
+
+                double A_aa[nalg * nalg];
+                double A_ad[nalg * m_eff];
+                int ipiv_a[nalg];
+
+                for (size_t c = 0; c < nalg; c++) {
+                    const size_t col_a = (size_t)a_idx[c];
+                    for (size_t r = 0; r < nalg; r++) {
+                        A_aa[c * nalg + r] = AL[col_a * (size_t)ldA + (size_t)a_idx[r]];
+                    }
+                }
+                for (size_t c = 0; c < m_eff; c++) {
+                    const size_t col_d = (size_t)d_idx[c];
+                    for (size_t r = 0; r < nalg; r++) {
+                        A_ad[c * nalg + r] = AL[col_d * (size_t)ldA + (size_t)a_idx[r]];
+                    }
+                }
+                int info_a = 0;
+                ::dgesv((int)nalg, (int)m_eff, A_aa, (int)nalg, ipiv_a, A_ad, (int)nalg, &info_a);
+                if (info_a != 0) {
+                    return info_out;
+                }
+
+                for (size_t c = 0; c < m_eff; c++) {
+                    const size_t col_d = (size_t)d_idx[c];
+                    for (size_t r = 0; r < m_eff; r++) {
+                        const size_t row_d = (size_t)d_idx[r];
+                        double al_val = AL[col_d * (size_t)ldA + row_d];
+                        for (size_t a = 0; a < nalg; a++) {
+                            al_val -= AL[(size_t)a_idx[a] * (size_t)ldA + row_d] * A_ad[c * nalg + a];
+                        }
+                        ws.m_buf_ar[c * m_eff + r] = AR[col_d * (size_t)ldA + row_d];
+                        Mk[c * m_eff + r] = -al_val;
+                    }
                 }
             }
 
             int lapack_info = 0;
-            ::dgetrf((int)m, (int)m, ws.m_buf_ar, (int)m, ws.m_ipiv, &lapack_info);
+            ::dgetrf((int)m_eff, (int)m_eff, ws.m_buf_ar, (int)m_eff, ws.m_ipiv, &lapack_info);
             if (lapack_info != 0) {
                 return info_out;
             }
-            ::dgetrs("N", (int)m, (int)m, ws.m_buf_ar, (int)m, ws.m_ipiv, Mk, (int)m, &lapack_info);
+            ::dgetrs("N", (int)m_eff, (int)m_eff, ws.m_buf_ar, (int)m_eff, ws.m_ipiv, Mk, (int)m_eff, &lapack_info);
             if (lapack_info != 0) {
                 return info_out;
             }
         }
 
-        TWIST::Krylov::periodic_real_schur(n, m, ws.m_ptrs_m, ws.m_ptrs_z, ws.m_wr, ws.m_wi, ws.m_schur_work);
+        TWIST::Krylov::periodic_real_schur(n, m_eff, ws.m_ptrs_m, ws.m_ptrs_z, ws.m_wr, ws.m_wi, ws.m_schur_work);
 
         // Extract overflow-safe (is_real, sign, log|mu|) directly from periodic Schur blocks
+        const size_t m_orig = m;
+        (void)m_orig;
         size_t j = 0;
         const double *H_last = ws.m_ptrs_m[n - 1];
-        while (j < m) {
-            if (j + 1 < m && std::abs(H_last[j * m + (j + 1)]) > 0.0) {
+        while (j < m_eff) {
+            if (j + 1 < m_eff && std::abs(H_last[j * m_eff + (j + 1)]) > 0.0) {
                 double P[4] = { 1.0, 0.0, 0.0, 1.0 }; // col-major 2x2
                 double scale_log = 0.0;
                 bool zero_block = false;
                 for (size_t k = 0; k < n; k++) {
                     const double *Hk = ws.m_ptrs_m[k];
-                    const double h00 = Hk[j * m + j];
-                    const double h10 = Hk[j * m + (j + 1)];
-                    const double h01 = Hk[(j + 1) * m + j];
-                    const double h11 = Hk[(j + 1) * m + (j + 1)];
+                    const double h00 = Hk[j * m_eff + j];
+                    const double h10 = Hk[j * m_eff + (j + 1)];
+                    const double h01 = Hk[(j + 1) * m_eff + j];
+                    const double h11 = Hk[(j + 1) * m_eff + (j + 1)];
                     const double p00 = h00 * P[0] + h01 * P[1];
                     const double p10 = h10 * P[0] + h11 * P[1];
                     const double p01 = h00 * P[2] + h01 * P[3];
@@ -817,7 +887,7 @@ namespace
                 double l_sum = 0.0;
                 bool is_zero = false;
                 for (size_t k = 0; k < n; k++) {
-                    const double d = ws.m_ptrs_m[k][j * m + j];
+                    const double d = ws.m_ptrs_m[k][j * m_eff + j];
                     if (d == 0.0 || !std::isfinite(d)) {
                         is_zero = true;
                         break;
@@ -837,7 +907,7 @@ namespace
         // Identify the single trivial multiplier closest to +1 (log|mu| = 0, sgn = +1)
         size_t triv_idx = 0;
         double min_triv_err = std::numeric_limits<double>::infinity();
-        for (size_t q = 0; q < m; q++) {
+        for (size_t q = 0; q < m_eff; q++) {
             if (ws.m_is_real[q] && ws.m_sgn[q] > 0) {
                 const double err = std::abs(ws.m_log_mag[q]);
                 if (err < min_triv_err) {
@@ -847,7 +917,7 @@ namespace
             }
         }
         if (!std::isfinite(min_triv_err)) {
-            for (size_t q = 0; q < m; q++) {
+            for (size_t q = 0; q < m_eff; q++) {
                 double err = std::numeric_limits<double>::infinity();
                 if (ws.m_is_real[q]) {
                     const double mu_q = (ws.m_sgn[q] == 0) ? 0.0 : (double)ws.m_sgn[q] * std::exp(std::clamp(ws.m_log_mag[q], -700.0, 700.0));
@@ -864,7 +934,7 @@ namespace
         double best_neg_dist = std::numeric_limits<double>::infinity();
         double best_neg_log_mag = 0.0;
         bool has_neg = false;
-        for (size_t q = 0; q < m; q++) {
+        for (size_t q = 0; q < m_eff; q++) {
             if (q == triv_idx) {
                 continue;
             }
@@ -1354,6 +1424,478 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
 void locate_all_branch_points_inplace_new(const std::string &file)
 {
     detect_all_branch_points_inplace(file, true);
+}
+
+bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::Collocator &col2, bool is_bracket, TWIST::Collocator &result_out)
+{
+    const double c1 = col1.waveSpeed();
+    const double c2 = col2.waveSpeed();
+    const double a1 = col1.getContinuationParameterValue();
+    const double a2 = col2.getContinuationParameterValue();
+
+    TWIST::Collocator sw1(col1);
+    TWIST::Collocator sw2(col2);
+    if (!sw1.isStandingWave()) {
+        sw1.enableStandingWaveMode();
+    }
+    if (!sw2.isStandingWave()) {
+        sw2.enableStandingWaveMode();
+    }
+
+    TWIST::ContinuationBounds sw_bounds{};
+    sw_bounds.min_nodes_adapt = 2;
+    sw_bounds.max_nodes_adapt = -1;
+    sw_bounds.allow_mesh_adaptation = 0;
+    sw_bounds.geps = 1e-12;
+    sw_bounds.stop_on_speed_sign_change = false;
+
+    auto eval_gamma = [&](const TWIST::Collocator &seed, double alpha, double &gamma_out, TWIST::Collocator &sol_out) -> bool {
+        TWIST::Collocator trial(seed);
+        trial.setContinuationParameterValue(alpha);
+        trial.setWaveSpeed(0.0);
+        if (trial.solveTWave(1, sw_bounds, 0.0, 1e-6, 40, false)) {
+            return false;
+        }
+        const double g = trial.waveSpeed();
+        if (!std::isfinite(g)) {
+            return false;
+        }
+        gamma_out = g;
+        sol_out = trial;
+        return true;
+    };
+
+    const double gamma_tol = 1e-11;
+    const double gamma_loose_tol = 1e-9;
+
+    // Linear estimate of the continuation parameter where c = 0
+    double alpha_est = a2;
+    if (is_bracket) {
+        const double denom = std::abs(c1) + std::abs(c2);
+        alpha_est = (denom > 0.0) ? (std::abs(c2) * a1 + std::abs(c1) * a2) / denom : 0.5 * (a1 + a2);
+    }
+    else {
+        const double dc = c1 - c2;
+        if (std::abs(dc) <= 0.0) {
+            return false;
+        }
+        alpha_est = a2 + (c2 / dc) * (a2 - a1);
+    }
+
+    const TWIST::Collocator &init_seed = (std::abs(c1) <= std::abs(c2)) ? sw1 : sw2;
+    double gamma_est = 0.0;
+    TWIST::Collocator sol_est;
+    bool have_est = eval_gamma(init_seed, alpha_est, gamma_est, sol_est);
+    if (have_est && std::abs(gamma_est) <= gamma_tol) {
+        sol_est.setWaveSpeed(0.0);
+        result_out = sol_est;
+        return true;
+    }
+
+    // Safeguarded secant / bisection on the standing-wave unfolding parameter gamma(alpha) = 0
+    const int max_root_iter = 25;
+    if (is_bracket) {
+        double g1 = 0.0, g2 = 0.0;
+        TWIST::Collocator sol1, sol2;
+        bool ok1 = eval_gamma(sw1, a1, g1, sol1);
+        bool ok2 = eval_gamma(sw2, a2, g2, sol2);
+        if (ok1 && std::abs(g1) <= gamma_tol) {
+            sol1.setWaveSpeed(0.0);
+            result_out = sol1;
+            return true;
+        }
+        if (ok2 && std::abs(g2) <= gamma_tol) {
+            sol2.setWaveSpeed(0.0);
+            result_out = sol2;
+            return true;
+        }
+        if (!ok1 || !ok2) {
+            return false;
+        }
+
+        double lo = a1, hi = a2, glo = g1, ghi = g2;
+        TWIST::Collocator sol_lo = sol1, sol_hi = sol2;
+        if (have_est) {
+            if (glo * gamma_est <= 0.0) {
+                hi = alpha_est;
+                ghi = gamma_est;
+                sol_hi = sol_est;
+            }
+            else if (ghi * gamma_est <= 0.0) {
+                lo = alpha_est;
+                glo = gamma_est;
+                sol_lo = sol_est;
+            }
+        }
+        if (glo * ghi > 0.0) {
+            return false;
+        }
+
+        int secant_stalls = 0;
+        for (int iter = 0; iter < max_root_iter; iter++) {
+            const double a_min = std::min(lo, hi);
+            const double a_max = std::max(lo, hi);
+            double a_next = 0.5 * (lo + hi);
+            const double dg = ghi - glo;
+            if (secant_stalls < 2 && std::abs(dg) > 1e-15 * std::max(std::abs(glo), std::abs(ghi))) {
+                const double a_sec = hi - ghi * (hi - lo) / dg;
+                const double margin = 1e-3 * (a_max - a_min);
+                if (a_sec > a_min + margin && a_sec < a_max - margin) {
+                    a_next = a_sec;
+                }
+            }
+            const TWIST::Collocator &seed = (std::abs(a_next - lo) <= std::abs(a_next - hi)) ? sol_lo : sol_hi;
+            double g_next = 0.0;
+            TWIST::Collocator sol_next;
+            if (!eval_gamma(seed, a_next, g_next, sol_next)) {
+                a_next = 0.5 * (lo + hi);
+                if (!eval_gamma(seed, a_next, g_next, sol_next)) {
+                    return false;
+                }
+            }
+            if (std::abs(g_next) <= gamma_tol) {
+                sol_next.setWaveSpeed(0.0);
+                result_out = sol_next;
+                return true;
+            }
+            const double old_width = std::abs(hi - lo);
+            if (glo * g_next <= 0.0) {
+                hi = a_next;
+                ghi = g_next;
+                sol_hi = sol_next;
+            }
+            else {
+                lo = a_next;
+                glo = g_next;
+                sol_lo = sol_next;
+            }
+            const double new_width = std::abs(hi - lo);
+            secant_stalls = (new_width > 0.75 * old_width) ? (secant_stalls + 1) : 0;
+            if (new_width <= 1e-12 * (1.0 + std::abs(hi))) {
+                TWIST::Collocator &best = (std::abs(glo) <= std::abs(ghi)) ? sol_lo : sol_hi;
+                if (std::min(std::abs(glo), std::abs(ghi)) <= gamma_loose_tol) {
+                    best.setWaveSpeed(0.0);
+                    result_out = best;
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    // Endpoint extrapolation: secant from (a2, g2) and (alpha_est, gamma_est),
+    // switching to bracketed search as soon as gamma changes sign
+    double g_prev = 0.0;
+    TWIST::Collocator sol_prev;
+    if (!eval_gamma(sw2, a2, g_prev, sol_prev)) {
+        return false;
+    }
+    if (std::abs(g_prev) <= gamma_tol) {
+        sol_prev.setWaveSpeed(0.0);
+        result_out = sol_prev;
+        return true;
+    }
+    double a_prev = a2;
+    double a_cur = alpha_est;
+    double g_cur = gamma_est;
+    TWIST::Collocator sol_cur = sol_est;
+    if (!have_est) {
+        a_cur = 0.5 * (a2 + alpha_est);
+        if (!eval_gamma(sol_prev, a_cur, g_cur, sol_cur)) {
+            return false;
+        }
+        if (std::abs(g_cur) <= gamma_tol) {
+            sol_cur.setWaveSpeed(0.0);
+            result_out = sol_cur;
+            return true;
+        }
+    }
+
+    const double step_scale = std::max(std::abs(a2 - a1), 1e-6 * (1.0 + std::abs(a2)));
+    const double max_span = 5.0 * step_scale;
+    bool has_bracket = (g_prev * g_cur <= 0.0);
+    double lo = a_prev, hi = a_cur, glo = g_prev, ghi = g_cur;
+    TWIST::Collocator sol_lo = sol_prev, sol_hi = sol_cur;
+    int secant_stalls = 0;
+
+    for (int iter = 0; iter < max_root_iter; iter++) {
+        double a_next = 0.0;
+        if (has_bracket) {
+            const double a_min = std::min(lo, hi);
+            const double a_max = std::max(lo, hi);
+            a_next = 0.5 * (lo + hi);
+            const double dg = ghi - glo;
+            if (secant_stalls < 2 && std::abs(dg) > 1e-15 * std::max(std::abs(glo), std::abs(ghi))) {
+                const double a_sec = hi - ghi * (hi - lo) / dg;
+                const double margin = 1e-3 * (a_max - a_min);
+                if (a_sec > a_min + margin && a_sec < a_max - margin) {
+                    a_next = a_sec;
+                }
+            }
+        }
+        else {
+            const double dg = g_cur - g_prev;
+            if (std::abs(dg) <= 1e-15 * std::max(std::abs(g_prev), std::abs(g_cur))) {
+                return false;
+            }
+            a_next = a_cur - g_cur * (a_cur - a_prev) / dg;
+            if (std::abs(a_next - a2) > max_span) {
+                return false;
+            }
+        }
+
+        const TWIST::Collocator &seed = has_bracket ? ((std::abs(a_next - lo) <= std::abs(a_next - hi)) ? sol_lo : sol_hi) : sol_cur;
+        double g_next = 0.0;
+        TWIST::Collocator sol_next;
+        if (!eval_gamma(seed, a_next, g_next, sol_next)) {
+            if (has_bracket) {
+                a_next = 0.5 * (lo + hi);
+                if (!eval_gamma(seed, a_next, g_next, sol_next)) {
+                    return false;
+                }
+            }
+            else {
+                return false;
+            }
+        }
+        if (std::abs(g_next) <= gamma_tol) {
+            sol_next.setWaveSpeed(0.0);
+            result_out = sol_next;
+            return true;
+        }
+
+        if (has_bracket) {
+            const double old_width = std::abs(hi - lo);
+            if (glo * g_next <= 0.0) {
+                hi = a_next;
+                ghi = g_next;
+                sol_hi = sol_next;
+            }
+            else {
+                lo = a_next;
+                glo = g_next;
+                sol_lo = sol_next;
+            }
+            const double new_width = std::abs(hi - lo);
+            secant_stalls = (new_width > 0.75 * old_width) ? (secant_stalls + 1) : 0;
+            if (new_width <= 1e-12 * (1.0 + std::abs(hi))) {
+                TWIST::Collocator &best = (std::abs(glo) <= std::abs(ghi)) ? sol_lo : sol_hi;
+                if (std::min(std::abs(glo), std::abs(ghi)) <= gamma_loose_tol) {
+                    best.setWaveSpeed(0.0);
+                    result_out = best;
+                    return true;
+                }
+                return false;
+            }
+        }
+        else {
+            if (g_cur * g_next <= 0.0) {
+                has_bracket = true;
+                lo = a_cur;
+                glo = g_cur;
+                sol_lo = sol_cur;
+                hi = a_next;
+                ghi = g_next;
+                sol_hi = sol_next;
+            }
+            else {
+                a_prev = a_cur;
+                g_prev = g_cur;
+                sol_prev = sol_cur;
+                a_cur = a_next;
+                g_cur = g_next;
+                sol_cur = sol_next;
+            }
+        }
+    }
+    return false;
+}
+
+std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file)
+{
+    std::vector<StandardBifurcationBracket> brackets;
+    H5::H5File h5_file(file, H5F_ACC_RDWR);
+
+    // Skip files that are already standing-wave continuation branches
+    if (h5_file.nameExists("basic_info/standing_wave")) {
+        H5::Group basic = h5_file.openGroup("basic_info");
+        int sw_flag = 0;
+        deserialize(basic, "standing_wave", sw_flag);
+        if (sw_flag != 0) {
+            return brackets;
+        }
+    }
+
+    size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    if (nsolutions == 0) {
+        return brackets;
+    }
+
+    const double zero_tol = 1e-12;
+
+    // Pass 1: Scan interior solution pairs for exact c = 0 or sign changes c_i * c_{i+1} < 0
+    for (size_t i = 0; i + 1 < nsolutions; i++) {
+        if (is_standing_wave_solution(h5_file, (int)i) || is_standing_wave_solution(h5_file, (int)(i + 1))) {
+            continue;
+        }
+
+        TWIST::Collocator col1(h5_file, (int)i);
+        TWIST::Collocator col2(h5_file, (int)(i + 1));
+        const double c1 = col1.waveSpeed();
+        const double c2 = col2.waveSpeed();
+        const double a1 = col1.getContinuationParameterValue();
+        const double a2 = col2.getContinuationParameterValue();
+
+        if (std::abs(c1) <= zero_tol) {
+            tag_regular_solution_stype(h5_file, (int)i, TWIST::SolutionTypes::standingWave);
+            StandardBifurcationBracket br;
+            br.index_left = (int)i;
+            br.index_right = (int)i;
+            br.tag_index = (int)i;
+            br.param_left = a1;
+            br.param_right = a1;
+            br.speed_left = c1;
+            br.speed_right = c1;
+            br.metric_left = a1;
+            br.metric_right = 0.0;
+            br.type = TWIST::SolutionTypes::standingWave;
+            brackets.push_back(br);
+            fmt::println("[StandingWave] detected at solution {} (param: {:.6e}, c: {:.3e})", i, a1, c1);
+            continue;
+        }
+
+        if (c1 * c2 < 0.0) {
+            fmt::println("[StandingWave] sign change between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6e} -> {:.6e})", i, i + 1, a1, a2, c1, c2);
+            TWIST::Collocator sw_sol;
+            if (locate_standing_wave_from_pair(col1, col2, true, sw_sol)) {
+                const double a_sw = sw_sol.getContinuationParameterValue();
+                insert_solution_at_index(h5_file, (int)(i + 1), (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                StandardBifurcationBracket br;
+                br.index_left = (int)i;
+                br.index_right = (int)(i + 2);
+                br.tag_index = (int)(i + 1);
+                br.param_left = a1;
+                br.param_right = a2;
+                br.speed_left = c1;
+                br.speed_right = c2;
+                br.metric_left = a_sw;
+                br.metric_right = 0.0;
+                br.type = TWIST::SolutionTypes::standingWave;
+                brackets.push_back(br);
+                fmt::println("[StandingWave] located standing wave at param = {:.6e} (inserted at index {})", a_sw, i + 1);
+                nsolutions++;
+                i++;
+            }
+            else {
+                int tag_idx = (std::abs(c1) <= std::abs(c2)) ? (int)i : (int)(i + 1);
+                tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::standingWave);
+                StandardBifurcationBracket br;
+                br.index_left = (int)i;
+                br.index_right = (int)(i + 1);
+                br.tag_index = tag_idx;
+                br.param_left = a1;
+                br.param_right = a2;
+                br.speed_left = c1;
+                br.speed_right = c2;
+                br.metric_left = c1;
+                br.metric_right = c2;
+                br.type = TWIST::SolutionTypes::standingWave;
+                brackets.push_back(br);
+                fmt::println(COLOR_YELLOW "[StandingWave] warning: standing-wave solver did not converge between solutions {} and {}; tagged solution {}" COLOR_RESET, i, i + 1, tag_idx);
+            }
+        }
+    }
+
+    // Check final solution for exact c = 0
+    if (!is_standing_wave_solution(h5_file, (int)(nsolutions - 1))) {
+        TWIST::Collocator col_last(h5_file, (int)(nsolutions - 1));
+        const double c_last = col_last.waveSpeed();
+        if (std::abs(c_last) <= zero_tol) {
+            const double a_last = col_last.getContinuationParameterValue();
+            tag_regular_solution_stype(h5_file, (int)(nsolutions - 1), TWIST::SolutionTypes::standingWave);
+            StandardBifurcationBracket br;
+            br.index_left = (int)(nsolutions - 1);
+            br.index_right = (int)(nsolutions - 1);
+            br.tag_index = (int)(nsolutions - 1);
+            br.param_left = a_last;
+            br.param_right = a_last;
+            br.speed_left = c_last;
+            br.speed_right = c_last;
+            br.metric_left = a_last;
+            br.metric_right = 0.0;
+            br.type = TWIST::SolutionTypes::standingWave;
+            brackets.push_back(br);
+            fmt::println("[StandingWave] detected at solution {} (param: {:.6e}, c: {:.3e})", nsolutions - 1, a_last, c_last);
+        }
+    }
+
+    // Pass 2: Check endpoints for branches that stopped right before c = 0 (e.g. wave-speed sign-change guard)
+    const double max_extrap_steps = 2.5;
+    if (nsolutions >= 2 && !is_standing_wave_solution(h5_file, (int)(nsolutions - 1)) && !is_standing_wave_solution(h5_file, (int)(nsolutions - 2))) {
+        TWIST::Collocator col_prev(h5_file, (int)(nsolutions - 2));
+        TWIST::Collocator col_last(h5_file, (int)(nsolutions - 1));
+        const double c_prev = col_prev.waveSpeed();
+        const double c_last = col_last.waveSpeed();
+        if (c_prev * c_last > 0.0 && std::abs(c_last) < std::abs(c_prev)) {
+            const double t_extrap = c_last / (c_prev - c_last);
+            if (t_extrap > 0.0 && t_extrap <= max_extrap_steps) {
+                TWIST::Collocator sw_sol;
+                if (locate_standing_wave_from_pair(col_prev, col_last, false, sw_sol)) {
+                    const double a_sw = sw_sol.getContinuationParameterValue();
+                    insert_solution_at_index(h5_file, (int)nsolutions, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    StandardBifurcationBracket br;
+                    br.index_left = (int)(nsolutions - 1);
+                    br.index_right = (int)nsolutions;
+                    br.tag_index = (int)nsolutions;
+                    br.param_left = col_last.getContinuationParameterValue();
+                    br.param_right = a_sw;
+                    br.speed_left = c_last;
+                    br.speed_right = 0.0;
+                    br.metric_left = a_sw;
+                    br.metric_right = 0.0;
+                    br.type = TWIST::SolutionTypes::standingWave;
+                    brackets.push_back(br);
+                    fmt::println("[StandingWave] located standing wave past end of branch at param = {:.6e} (appended at index {})", a_sw, nsolutions);
+                    nsolutions++;
+                }
+            }
+        }
+    }
+
+    if (nsolutions >= 2 && !is_standing_wave_solution(h5_file, 0) && !is_standing_wave_solution(h5_file, 1)) {
+        TWIST::Collocator col0(h5_file, 0);
+        TWIST::Collocator col1(h5_file, 1);
+        const double c0 = col0.waveSpeed();
+        const double c1 = col1.waveSpeed();
+        if (c0 * c1 > 0.0 && std::abs(c0) < std::abs(c1)) {
+            const double t_extrap = c0 / (c1 - c0);
+            if (t_extrap > 0.0 && t_extrap <= max_extrap_steps) {
+                TWIST::Collocator sw_sol;
+                if (locate_standing_wave_from_pair(col1, col0, false, sw_sol)) {
+                    const double a_sw = sw_sol.getContinuationParameterValue();
+                    insert_solution_at_index(h5_file, 0, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    StandardBifurcationBracket br;
+                    br.index_left = 0;
+                    br.index_right = 1;
+                    br.tag_index = 0;
+                    br.param_left = a_sw;
+                    br.param_right = col0.getContinuationParameterValue();
+                    br.speed_left = 0.0;
+                    br.speed_right = c0;
+                    br.metric_left = a_sw;
+                    br.metric_right = 0.0;
+                    br.type = TWIST::SolutionTypes::standingWave;
+                    brackets.push_back(br);
+                    fmt::println("[StandingWave] located standing wave before start of branch at param = {:.6e} (inserted at index 0)", a_sw);
+                    nsolutions++;
+                }
+            }
+        }
+    }
+
+    fmt::println("Located {} standing wave(s) in '{}'", brackets.size(), file);
+    return brackets;
 }
 
 namespace

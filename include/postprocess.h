@@ -45,6 +45,10 @@ SpatialFloquetPDInfo evaluate_spatial_floquet_pd(TWIST::Collocator &col);
 std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype = true);
 std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype = true);
 
+// Standing wave (c = 0) detection and location along traveling-wave continuation branches
+bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::Collocator &col2, bool is_bracket, TWIST::Collocator &result_out);
+std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file);
+
 // Modulating wave (Floquet) postprocessing
 void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files);
 void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets);

@@ -90,9 +90,12 @@ namespace TWIST::Bifurcation
         int pmask[2];
         const double *h = collocator->h();
 
-        const TWIST::LibHandle &handle = collocator->getLibHandle();
-        fjac = TWIST::load_symbol<func_t>(handle, "fjac");
-        pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
+        const bool is_sw = collocator->isStandingWave();
+        if (!is_sw) {
+            const TWIST::LibHandle &handle = collocator->getLibHandle();
+            fjac = TWIST::load_symbol<func_t>(handle, "fjac");
+            pjac = TWIST::load_symbol<pjac_t>(handle, "pjac");
+        }
 
         node = collocator->getNode();
         nstages = collocator->getNStages();
@@ -102,8 +105,15 @@ namespace TWIST::Bifurcation
             bc->makePeriodic(collocator->getNode(), 0);
             zbc->makeZero(collocator->getNode(), 0);
         }
-        A.update(fjac, pjac, collocator->getNNodes(), node, nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, bc);
-        B.update(fjac, pjac, collocator->getNNodes(), node, nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, zbc);
+        if (is_sw) {
+            const TWIST::StandingWaveContext &sw = collocator->standingWaveContext();
+            A.updateStandingWave(sw, collocator->getNNodes(), nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, bc);
+            B.updateStandingWave(sw, collocator->getNNodes(), nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, zbc);
+        }
+        else {
+            A.update(fjac, pjac, collocator->getNNodes(), node, nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, bc);
+            B.update(fjac, pjac, collocator->getNNodes(), node, nstages, 0, collocator->unscaledSpatialPeriod(), h, collocator->y(), collocator->p(), pmask, NULL, zbc);
+        }
 
         for (i = 0; i < A.m_nblocks; i++) {
             mu = h[i] * k;
@@ -112,6 +122,13 @@ namespace TWIST::Bifurcation
 
             set_b_block_as_partition(node, nstages, (B.m_partitions + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
             set_b_block_as_partition(node, nstages, (B.m_partitions_mm + i)->A, B.m_partitions->ldA(), h[i], M, A_rk, b_rk);
+        }
+        if (is_sw) {
+            const TWIST::StandingWaveContext &sw = collocator->standingWaveContext();
+            if (sw.nalg > 0) {
+                A.addAlgebraicMassDiagonal(sw.alg_mask, k, true);
+                B.addAlgebraicMassDiagonal(sw.alg_mask, 1.0, true);
+            }
         }
     }
 

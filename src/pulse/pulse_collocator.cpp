@@ -291,17 +291,19 @@ namespace TWIST::Pulse
 
     PulseCollocator::PulseCollocator(const Collocator &periodic, fpjac_t fpjac, fhess_vec_t fhess_vec, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail) : Collocator(periodic), m_fpjac(fpjac), m_fhess_vec(fhess_vec), m_free_length(free_length), m_eps0(eps0), m_eps1(eps1)
     {
-        if ((m_fpjac == nullptr || m_fhess_vec == nullptr) && periodic.getLibHandle()) {
-            const LibHandle &lib = periodic.getLibHandle();
-            if (m_fpjac == nullptr) {
-                m_fpjac = load_symbol<fpjac_t>(lib, "fpjac", false);
+        if (!m_standing_wave) {
+            if ((m_fpjac == nullptr || m_fhess_vec == nullptr) && periodic.getLibHandle()) {
+                const LibHandle &lib = periodic.getLibHandle();
+                if (m_fpjac == nullptr) {
+                    m_fpjac = load_symbol<fpjac_t>(lib, "fpjac", false);
+                }
+                if (m_fhess_vec == nullptr) {
+                    m_fhess_vec = load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+                }
             }
-            if (m_fhess_vec == nullptr) {
-                m_fhess_vec = load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+            if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
+                throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
             }
-        }
-        if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
-            throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
         }
 
         m_sps_idx = resolveSpsIndex();
@@ -314,8 +316,15 @@ namespace TWIST::Pulse
         else {
             memcpy(m_yhat, m_state_curr, m_node * sizeof(T));
         }
-        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
-            throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat");
+        if (m_standing_wave) {
+            if (!m_proj_ws.refineEquilibriumStanding(m_sw_ctx, m_p, m_yhat)) {
+                throw std::runtime_error("[PulseCollocator] failed to refine standing asymptotic equilibrium yhat");
+            }
+        }
+        else {
+            if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
+                throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat");
+            }
         }
 
         if (center_tail) {
@@ -344,7 +353,12 @@ namespace TWIST::Pulse
         m_nparam = solveNParam();
 
         m_proj_ws.resetReference();
-        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+        if (m_standing_wave) {
+            m_proj_ws.evaluateSubspacesStanding(m_sw_ctx, m_yhat, m_p);
+        }
+        else {
+            m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+        }
         m_proj_ws.commitReferenceBases();
     }
 
@@ -416,11 +430,23 @@ namespace TWIST::Pulse
             m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
             m_fpjac = load_symbol<fpjac_t>(m_handle, "fpjac", false);
             m_fhess_vec = load_symbol<fhess_vec_t>(m_handle, "fhess_vec", false);
+
+            int sw_flag = 0;
+            if (group.nameExists("standing_wave")) {
+                ::deserialize(group, "standing_wave", sw_flag);
+            }
+            m_standing_wave = (sw_flag != 0);
+            if (m_standing_wave) {
+                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+            }
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
 
-            if ((m_fpjac == nullptr) || (m_fhess_vec == nullptr)) {
+            if (!m_standing_wave && ((m_fpjac == nullptr) || (m_fhess_vec == nullptr))) {
                 throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
             }
         }
@@ -444,12 +470,22 @@ namespace TWIST::Pulse
         ensureStateCapacity(pulse_max_nparam);
         initWorkspaceAndBuffers();
 
-        if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
-            throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat after HDF5 load");
+        if (m_standing_wave) {
+            if (!m_proj_ws.refineEquilibriumStanding(m_sw_ctx, m_p, m_yhat)) {
+                throw std::runtime_error("[PulseCollocator] failed to refine standing asymptotic equilibrium yhat after HDF5 load");
+            }
+            m_proj_ws.resetReference();
+            m_proj_ws.evaluateSubspacesStanding(m_sw_ctx, m_yhat, m_p);
+            m_proj_ws.commitReferenceBases();
         }
-        m_proj_ws.resetReference();
-        m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
-        m_proj_ws.commitReferenceBases();
+        else {
+            if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, m_p, m_yhat)) {
+                throw std::runtime_error("[PulseCollocator] failed to refine asymptotic equilibrium yhat after HDF5 load");
+            }
+            m_proj_ws.resetReference();
+            m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, m_p, m_p[m_sps_idx]);
+            m_proj_ws.commitReferenceBases();
+        }
     }
 
     PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index) : Collocator()
@@ -512,6 +548,37 @@ namespace TWIST::Pulse
         }
     }
 
+    void PulseCollocator::enableStandingWaveMode()
+    {
+        if (!m_handle) {
+            throw std::runtime_error("PulseCollocator::enableStandingWaveMode requires a loaded model library handle");
+        }
+        func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+        func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+        pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+        enableStandingWaveMode(func_ode, fjac_ode, pjac_ode);
+    }
+
+    void PulseCollocator::enableStandingWaveMode(func_t func_ode, func_t fjac_ode, pjac_t pjac_ode)
+    {
+        Collocator::enableStandingWaveMode(func_ode, fjac_ode, pjac_ode);
+        if (m_yhat != nullptr) {
+            if (!m_proj_ws.refineEquilibriumStanding(m_sw_ctx, m_p, m_yhat)) {
+                throw std::runtime_error("[PulseCollocator] failed to refine standing asymptotic equilibrium yhat");
+            }
+            m_proj_ws.resetReference();
+            m_proj_ws.evaluateSubspacesStanding(m_sw_ctx, m_yhat, m_p);
+            m_proj_ws.commitReferenceBases();
+        }
+    }
+
+    PulseCollocator PulseCollocator::createStandingPulse(const size_t ncol, func_t func_ode, func_t fjac_ode, pjac_t pjac_ode, const size_t node, const size_t nnodes, const T *t, const T *y0, const size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period, const T *yhat_init, const bool free_length, const T eps0, const T eps1)
+    {
+        Collocator base(ncol, nullptr, nullptr, nullptr, node, nnodes, t, y0, np, p, diffusion, spatial_period);
+        base.enableStandingWaveMode(func_ode, fjac_ode, pjac_ode);
+        return PulseCollocator(base, nullptr, nullptr, yhat_init, free_length, eps0, eps1, false);
+    }
+
     size_t PulseCollocator::maxNParam() const
     {
         return m_free_length ? pulse_max_nparam : max_nparam;
@@ -547,6 +614,12 @@ namespace TWIST::Pulse
         if (p[m_sps_idx] <= 0.0 || !std::isfinite(p[m_sps_idx])) {
             return false;
         }
+        if (m_standing_wave) {
+            if (!m_proj_ws.refineEquilibriumStanding(m_sw_ctx, p, m_yhat)) {
+                return false;
+            }
+            return m_proj_ws.tryEvaluateSubspacesStanding(m_sw_ctx, m_yhat, p);
+        }
         if (!m_proj_ws.refineEquilibrium(m_func, m_fjac, p, m_yhat)) {
             return false;
         }
@@ -566,14 +639,24 @@ namespace TWIST::Pulse
     void PulseCollocator::evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const
     {
         if (m_proj_ws.m_ns == 0) {
-            m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
+            if (m_standing_wave) {
+                m_proj_ws.evaluateSubspacesStanding(m_sw_ctx, m_yhat, p);
+            }
+            else {
+                m_proj_ws.evaluateSubspaces(m_fjac, m_yhat, p, p[m_sps_idx]);
+            }
         }
 
         const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0);
         const T *y0 = Y;
         const T *yn = &Y[N_y - m_node];
 
-        m_proj_ws.computeResidualBC(y0, yn, m_yhat, out);
+        if (m_standing_wave) {
+            m_proj_ws.computeResidualBCStanding(m_sw_ctx, y0, yn, m_yhat, p, out);
+        }
+        else {
+            m_proj_ws.computeResidualBC(y0, yn, m_yhat, out);
+        }
 
         if (m_nparam == 0) {
             return;
@@ -631,9 +714,16 @@ namespace TWIST::Pulse
         T *BCp_buf = m_bc_buf;
         T *dyhat_buf = m_bc_buf + m * (size_t)pulse_max_nparam;
 
-        m_proj_ws.computeLinearizationBCp(m_fjac, m_pjac, m_fpjac, m_fhess_vec, y0, yn, m_yhat, p, m_pmask, m_nparam, m_sps_idx, BCp_buf, dyhat_buf);
-
-        m_bc.makeProjection((ptrdiff_t)m, (ptrdiff_t)m_nparam, (ptrdiff_t)m_proj_ws.m_ns, m_proj_ws.m_Qs, m_proj_ws.m_Qu, BCp_buf);
+        if (m_standing_wave) {
+            T J_yn[m * m];
+            T P_yn[m * (size_t)std::max(1, m_nparam)];
+            m_proj_ws.computeLinearizationBCpStanding(m_sw_ctx, y0, yn, m_yhat, p, m_np, m_pmask, m_nparam, BCp_buf, dyhat_buf, J_yn, P_yn);
+            m_bc.makeStandingProjection((ptrdiff_t)m, (ptrdiff_t)m_nparam, (ptrdiff_t)m_proj_ws.m_ns, (ptrdiff_t)m_proj_ws.m_nu, (ptrdiff_t)m_sw_ctx.nalg, m_sw_ctx.diff_indices, m_sw_ctx.alg_indices, m_proj_ws.m_Qs, m_proj_ws.m_Qu, J_yn, P_yn, BCp_buf);
+        }
+        else {
+            m_proj_ws.computeLinearizationBCp(m_fjac, m_pjac, m_fpjac, m_fhess_vec, y0, yn, m_yhat, p, m_pmask, m_nparam, m_sps_idx, BCp_buf, dyhat_buf);
+            m_bc.makeProjection((ptrdiff_t)m, (ptrdiff_t)m_nparam, (ptrdiff_t)m_proj_ws.m_ns, m_proj_ws.m_Qs, m_proj_ws.m_Qu, BCp_buf);
+        }
 
         if (m_free_length) {
             if (m_nparam >= 1) {
@@ -690,7 +780,12 @@ namespace TWIST::Pulse
             }
         }
 
-        m_colmat.update(m_fjac, m_pjac, (ptrdiff_t)m_nnodes, (ptrdiff_t)m_node, (ptrdiff_t)c_nstages, (ptrdiff_t)m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, m_V_pulse, &m_bc);
+        if (m_standing_wave) {
+            m_colmat.updateStandingWave(m_sw_ctx, (ptrdiff_t)m_nnodes, (ptrdiff_t)c_nstages, (ptrdiff_t)m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, m_V_pulse, &m_bc);
+        }
+        else {
+            m_colmat.update(m_fjac, m_pjac, (ptrdiff_t)m_nnodes, (ptrdiff_t)m_node, (ptrdiff_t)c_nstages, (ptrdiff_t)m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, m_V_pulse, &m_bc);
+        }
     }
 
     void PulseCollocator::setFreeLength(const bool free_length)
@@ -825,10 +920,20 @@ namespace TWIST::Pulse
         double *f_buf = (m <= kStackM) ? stack_f : (double *)malloc(m * sizeof(double));
         double *e_buf = (m <= kStackM) ? stack_e : (double *)malloc(m * sizeof(double));
 
-        m_fjac(m_yhat, m_p, J_buf);
+        if (m_standing_wave) {
+            m_sw_ctx.evalFjac(m_yhat, m_p, J_buf);
+        }
+        else {
+            m_fjac(m_yhat, m_p, J_buf);
+        }
 
         auto eval_end = [&](const T *y_end, const double d_end, double &lin_def_out, double &trans_out) {
-            m_func(y_end, m_p, f_buf);
+            if (m_standing_wave) {
+                m_sw_ctx.evalSpatialDerivative(y_end, m_p, f_buf);
+            }
+            else {
+                m_func(y_end, m_p, f_buf);
+            }
             double f_sq = 0.0;
             double dot = 0.0;
             for (size_t i = 0; i < m; i++) {
@@ -839,6 +944,9 @@ namespace TWIST::Pulse
             const double f_norm = std::sqrt(f_sq);
             trans_out = std::abs(dot) / std::max(d_end * f_norm, 1e-30);
 
+            if (m_standing_wave) {
+                m_sw_ctx.evalFunc(y_end, m_p, f_buf);
+            }
             double diff_sq = 0.0;
             double lin_sq = 0.0;
             for (size_t i = 0; i < m; i++) {
@@ -966,7 +1074,7 @@ namespace TWIST::Pulse
                 c_new = waveSpeed();
                 m_curr = computeTailMetrics();
                 const bool bad_sps = !(sps_new > sps_prev);
-                const bool bad_speed = std::abs(c_new - c_prev) > 0.15 * std::max(std::abs(c_prev), 1e-6);
+                const bool bad_speed = m_standing_wave ? (std::abs(c_new) > 1e-4) : (std::abs(c_new - c_prev) > 0.15 * std::max(std::abs(c_prev), 1e-6));
                 const bool bad_amp = (amplitude_init > 0.0) && (m_curr.amplitude < 0.25 * amplitude_init);
                 if (bad_sps || bad_speed || bad_amp) {
                     reject = true;
@@ -1117,7 +1225,12 @@ namespace TWIST::Pulse
 
                 auto eval_tau = [&](double tau, double &dist_out, double &trans_out, double &dot_out) {
                     denseOutput(&tau, 1, y_tmp.data());
-                    m_func(y_tmp.data(), m_p, f_tmp.data());
+                    if (m_standing_wave) {
+                        m_sw_ctx.evalSpatialDerivative(y_tmp.data(), m_p, f_tmp.data());
+                    }
+                    else {
+                        m_func(y_tmp.data(), m_p, f_tmp.data());
+                    }
                     double d_sq = 0.0, f_sq = 0.0, dot = 0.0;
                     for (size_t j = 0; j < m_node; j++) {
                         const double e = y_tmp[j] - m_yhat[j];
@@ -1133,7 +1246,12 @@ namespace TWIST::Pulse
 
                 auto eval_sample_trans = [&](size_t k, double &trans_out, double &dot_out) {
                     const double *yk = &ys[k * m_node];
-                    m_func(yk, m_p, f_tmp.data());
+                    if (m_standing_wave) {
+                        m_sw_ctx.evalSpatialDerivative(yk, m_p, f_tmp.data());
+                    }
+                    else {
+                        m_func(yk, m_p, f_tmp.data());
+                    }
                     double f_sq = 0.0, dot = 0.0;
                     for (size_t j = 0; j < m_node; j++) {
                         const double e = yk[j] - m_yhat[j];
@@ -1331,9 +1449,7 @@ namespace TWIST::Pulse
                     memcpy(state_prev_new, state_curr_new, N_y * m_node * sizeof(T));
 
                     m_p[m_sps_idx] *= span;
-                    for (size_t k = 0; k < N_y; k++) {
-                        m_func(&state_curr_new[k * m_node], m_p, &ypold_new[k * m_node]);
-                    }
+                    computeYp(state_curr_new, m_p, h_new, nn_new, ypold_new);
 
                     free(m_t);
                     m_t = t_new;
@@ -1571,7 +1687,7 @@ namespace TWIST::Pulse
         ess_imag.clear();
 
         const size_t ndiff = m_diffusion.size();
-        if ((m_fjac == nullptr) || (m_yhat == nullptr) || (m_p == nullptr) || (nk == 0) || (m_node <= ndiff)) {
+        if (((!m_standing_wave) && (m_fjac == nullptr)) || (m_yhat == nullptr) || (m_p == nullptr) || (nk == 0) || (m_node <= ndiff)) {
             return;
         }
         const T sps = m_p[m_sps_idx];
@@ -1581,7 +1697,7 @@ namespace TWIST::Pulse
 
         const size_t n_ode = m_node - ndiff;
         const T inv_sps = 1.0 / sps;
-        const T c = waveSpeed();
+        const T c = m_standing_wave ? 0.0 : waveSpeed();
 
         size_t *ode_to_twave = (size_t *)malloc(n_ode * sizeof(size_t));
         int *ode_diff_row = (int *)malloc(n_ode * sizeof(int));
@@ -1600,25 +1716,43 @@ namespace TWIST::Pulse
             }
         }
 
-        T *J_twave = (T *)malloc(m_node * m_node * sizeof(T));
-        m_fjac(m_yhat, m_p, J_twave);
-
         const size_t n2 = n_ode * n_ode;
+        T *J_twave = nullptr;
         T *J_ode_col = (T *)malloc(n2 * sizeof(T));
-        for (size_t i = 0; i < n_ode; i++) {
-            const int diff_row = ode_diff_row[i];
-            const size_t state_row = ode_to_twave[i];
-            const T Di = D_ode[i];
-            for (size_t j = 0; j < n_ode; j++) {
-                const size_t col_idx = ode_to_twave[j];
-                T val = 0.0;
-                if (diff_row >= 0) {
-                    val = -Di * inv_sps * J_twave[(size_t)diff_row * m_node + col_idx];
+        if (m_standing_wave) {
+            T *yhat_ode = (T *)malloc(n_ode * sizeof(T));
+            T *J_ode_row = (T *)malloc(n2 * sizeof(T));
+            for (size_t i = 0; i < n_ode; i++) {
+                yhat_ode[i] = m_yhat[ode_to_twave[i]];
+            }
+            m_sw_ctx.fjac_ode(yhat_ode, m_p, J_ode_row);
+            for (size_t i = 0; i < n_ode; i++) {
+                for (size_t j = 0; j < n_ode; j++) {
+                    J_ode_col[j * n_ode + i] = J_ode_row[i * n_ode + j];
                 }
-                else {
-                    val = c * inv_sps * J_twave[state_row * m_node + col_idx];
+            }
+            free(yhat_ode);
+            free(J_ode_row);
+        }
+        else {
+            J_twave = (T *)malloc(m_node * m_node * sizeof(T));
+            m_fjac(m_yhat, m_p, J_twave);
+
+            for (size_t i = 0; i < n_ode; i++) {
+                const int diff_row = ode_diff_row[i];
+                const size_t state_row = ode_to_twave[i];
+                const T Di = D_ode[i];
+                for (size_t j = 0; j < n_ode; j++) {
+                    const size_t col_idx = ode_to_twave[j];
+                    T val = 0.0;
+                    if (diff_row >= 0) {
+                        val = -Di * inv_sps * J_twave[(size_t)diff_row * m_node + col_idx];
+                    }
+                    else {
+                        val = c * inv_sps * J_twave[state_row * m_node + col_idx];
+                    }
+                    J_ode_col[j * n_ode + i] = val;
                 }
-                J_ode_col[j * n_ode + i] = val;
             }
         }
 
@@ -1713,6 +1847,7 @@ namespace TWIST::Pulse
         ::serialize<int, 1>(basic, "pulse_pmask", m_pmask, { (hsize_t)pulse_max_nparam });
         ::serialize<int>(basic, "sps_idx", m_sps_idx);
         ::serialize<int>(basic, "free_length", free_len_flag);
+        ::serialize<int>(basic, "standing_wave", m_standing_wave ? 1 : 0);
         ::serialize<double>(basic, "eps0_target", m_eps0);
         ::serialize<double>(basic, "eps1_target", m_eps1);
         ::serialize<char, 1>(basic, "boundary_type", btype.c_str(), { btype.size() });
@@ -1893,6 +2028,17 @@ namespace TWIST::Pulse
 
         collocator.serializePulse(name, parameter_set, parameter, tag, prefix);
 
+        const bool check_speed_sign = bounds.stop_on_speed_sign_change && (!collocator.isStandingWave());
+        double c_prev = collocator.waveSpeed();
+        if (check_speed_sign) {
+            if (c_prev < 0.0) {
+                fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is negative (c = {:.6e}). Continuation will stop if wave speed changes sign or reaches zero (pass --allow-speed-sign-change to disable)." COLOR_RESET, c_prev);
+            }
+            else if (c_prev == 0.0) {
+                fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is zero (c = 0). Pass --standing-wave for standing pulses, or --allow-speed-sign-change to disable wave-speed sign checks." COLOR_RESET);
+            }
+        }
+
         pulse_sigint_received = 0;
         int step = 0;
         while (!pulse_sigint_received && (step < max_steps)) {
@@ -1932,6 +2078,17 @@ namespace TWIST::Pulse
                 }
                 already_failed = true;
                 continue;
+            }
+
+            if (!failed_to_converge && check_speed_sign) {
+                const double c_curr = collocator.waveSpeed();
+                const bool speed_crossed = ((c_prev > 0.0) && (c_curr <= 0.0)) || ((c_prev < 0.0) && (c_curr >= 0.0)) || ((c_prev == 0.0) && (c_curr < 0.0));
+                if (speed_crossed) {
+                    collocator.copyPulseDataIntoSelf(backup);
+                    fmt::println(COLOR_YELLOW "\n** stopping pulse continuation because wave speed changed sign or reached zero ({:.6e} -> {:.6e}); pass --allow-speed-sign-change to disable **" COLOR_RESET, c_prev, c_curr);
+                    break;
+                }
+                c_prev = c_curr;
             }
 
             alpha = collocator.getContinuationParameterValue();

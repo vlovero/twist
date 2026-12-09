@@ -186,6 +186,7 @@ if(BUILD_TESTS)
             test_radau_ivp_init
             test_radau_dg_sim
             test_bp_pd_detection
+            test_standing_wave
         )
         if(WITH_LOCAL_CONTINUATION)
             list(APPEND WHICH_TESTS test_local_cont)

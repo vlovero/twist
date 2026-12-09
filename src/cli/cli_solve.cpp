@@ -83,9 +83,12 @@ int SolveArgs::run()
         solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
         collocator = load_collocator_from_h5data_and_index(h5data, solution_index, ncol, &lib);
         h5data.close();
+        if (standing_wave && (!collocator.isStandingWave())) {
+            collocator.enableStandingWaveMode();
+        }
     }
     else {
-        collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib);
+        collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib, standing_wave);
     }
     node = collocator.getNode();
 
@@ -207,8 +210,25 @@ int SolveArgs::run()
 
         const size_t nx = simulate_nspace;
         const size_t nt = simulate_nsample;
+        double sim_t_end = 0.0;
+        if (simulate_time.has_value()) {
+            if (simulate_time.value() <= 0.0) {
+                throw std::runtime_error("--simulate-time must be strictly positive");
+            }
+            sim_t_end = simulate_time.value();
+        }
+        else if (std::abs(wave_speed) > 1e-12) {
+            sim_t_end = simulate_nloops * (L / std::abs(wave_speed));
+        }
+        else {
+            sim_t_end = simulate_nloops * L;
+            fmt::println(COLOR_YELLOW "[Warning]: wave speed is ~0 (standing wave); simulating for t = {:.3e} (pass --simulate-time to override)." COLOR_RESET, sim_t_end);
+        }
+        if (TWIST::is_radau_dg_simulation_method(simulation_method) && collocator.isStandingWave() && (collocator.standingWaveContext().nalg > 0)) {
+            throw std::runtime_error("RADAU_DG* simulation is not supported for partially diffusive standing waves (c = 0); use --simulate-method DIRK965 or IIF2.");
+        }
         std::vector<double> x = linspace(0, 1, nx);
-        std::vector<double> t = linspace(0, simulate_nloops * (L / std::abs(wave_speed)), nt);
+        std::vector<double> t = linspace(0, sim_t_end, nt);
         double *yeval = (double *)malloc(nx * node * nt * sizeof(double));
         double *ynov = nullptr;
         double *ywithv = nullptr;

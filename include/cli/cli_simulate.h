@@ -13,6 +13,7 @@ struct SimulateArgs : public argparse::Args
     int &simulate_nspace = kwarg("nspace", "number of spatial grid points for PDE simulation.").set_default(1200);
     int &simulate_nsample = kwarg("nsample", "number of temporal points at which to sample PDE simulation.").set_default(1000);
     double &simulate_nloops = kwarg("nloops", "number of (theoretical) times the solution should loop around the ring.").set_default(1.0);
+    std::optional<double> &simulate_time = kwarg("time", "override PDE simulation end time (recommended when simulating standing waves with c = 0)");
     double &simulate_xeps = kwarg("xeps", "spatial error tolerance (ignored if not using adaptive mesh)").set_default(2e-3);
     bool &simulate_animate = flag("animate", "animate the simulation (leads to much slower simulations)").set_default(false);
     SimulationMethods &simulation_method = kwarg("method", "integration method to be used for simulation").set_default(SimulationMethods::DIRK965);

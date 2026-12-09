@@ -131,8 +131,8 @@ namespace TWIST::Pulse
     void build_pulse_from_periodic_collocator(TWIST::Collocator &col, const TWIST::LibHandle &lib, const std::vector<double> &yhat_init, const bool use_endpoint_avg, const bool use_free_length, const double eps0_req, const double eps1_req, const bool center_tail, TWIST::Pulse::PulseCollocator &dst)
     {
         const TWIST::LibHandle use_lib = lib ? lib : col.getLibHandle();
-        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(use_lib, "fpjac");
-        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(use_lib, "fhess_vec");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(use_lib, "fpjac", !col.isStandingWave());
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(use_lib, "fhess_vec", !col.isStandingWave());
 
         std::vector<double> yhat_local = yhat_init;
         const size_t node_twave = col.getNode();
@@ -318,9 +318,13 @@ int PulseArgs::run()
         H5::H5File h5data(pulse_init_path, H5F_ACC_RDONLY);
         pulse = TWIST::Pulse::PulseCollocator(h5data, 0);
         h5data.close();
+        if (standing_wave && (!pulse.isStandingWave())) {
+            pulse.enableStandingWaveMode();
+            mode_changed = true;
+        }
         const bool loaded_free_length = pulse.freeLength();
         configure_loaded_pulse_mode(pulse, parnum, sps_idx, fixed_length, use_free_length);
-        mode_changed = (pulse.freeLength() != loaded_free_length);
+        mode_changed = mode_changed || (pulse.freeLength() != loaded_free_length);
     }
     else {
         if (from_data.size() > 2) {
@@ -343,15 +347,22 @@ int PulseArgs::run()
         if (ftype == TWIST::FileType::pulse_continuation) {
             pulse = TWIST::Pulse::PulseCollocator(h5data, solution_index);
             h5data.close();
+            if (standing_wave && (!pulse.isStandingWave())) {
+                pulse.enableStandingWaveMode();
+                mode_changed = true;
+            }
             const bool loaded_free_length = pulse.freeLength();
             configure_loaded_pulse_mode(pulse, parnum, sps_idx, fixed_length, use_free_length);
-            mode_changed = (pulse.freeLength() != loaded_free_length);
+            mode_changed = mode_changed || (pulse.freeLength() != loaded_free_length);
         }
         else {
             TWIST::LibHandle lib;
             const size_t use_ncol = ncol.has_value() ? (size_t)ncol.value() : (size_t)(-1);
             TWIST::Collocator col = load_collocator_from_h5data_and_index(h5data, solution_index, use_ncol, &lib);
             h5data.close();
+            if (standing_wave && (!col.isStandingWave())) {
+                col.enableStandingWaveMode();
+            }
             TWIST::Pulse::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
             from_periodic_source = true;
         }
@@ -406,7 +417,8 @@ int PulseArgs::run()
     }
 
     const double ds_signed = std::abs(ds) * (backward ? -1.0 : 1.0);
-    TWIST::ContinuationBounds bounds{ ds_signed, dsmin, dsmax, parmin.value(), parmax.value(), solve_geps, solve_min_nodes, solve_max_nodes, 1 };
+    const bool stop_on_sign_change = (!allow_speed_sign_change) && (!pulse.isStandingWave());
+    TWIST::ContinuationBounds bounds{ ds_signed, dsmin, dsmax, parmin.value(), parmax.value(), solve_geps, solve_min_nodes, solve_max_nodes, 1, stop_on_sign_change };
     TWIST::Pulse::pulse_continuation_work_loop(pulse, parnum, bounds, max_steps, name, parameter_set, parameter.value(), tag, prefix, true, verbose);
     return 0;
 }

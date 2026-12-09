@@ -80,7 +80,7 @@ namespace TWIST
         g(Y, Yold, Ypold, out);
     }
 
-    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle)
+    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle), m_standing_wave(collocator.m_standing_wave), m_sw_ctx(collocator.m_sw_ctx)
     {
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = collocator.m_pmask[i];
@@ -120,11 +120,15 @@ namespace TWIST
         m_diffusion = other.m_diffusion;
         m_spatial_period = other.m_spatial_period;
         m_handle = other.m_handle;
+        m_standing_wave = other.m_standing_wave;
+        m_sw_ctx = other.m_sw_ctx;
         // m_jac_csc = other.m_jac_csc;
         // m_jac_coo = other.m_jac_coo;
         m_serialization_index = other.m_serialization_index;
         m_serialization_file = other.m_serialization_file;
         m_handle = other.m_handle;
+        m_standing_wave = other.m_standing_wave;
+        m_sw_ctx = other.m_sw_ctx;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -177,9 +181,11 @@ namespace TWIST
         setupLinearInterpolationAtColloationPoints(m_state_curr, y0);
         memcpy(m_state_prev, m_state_curr, N * sizeof(T));
 
-        // init ypold
-        for (k = 0; k < ((c_nstages + 1) * (m_nnodes - 1) + 1); k++) {
-            m_func(&m_state_curr[k * m_node], m_p, &m_ypold[k * m_node]);
+        // init ypold (skipped if m_func is null, e.g. before enableStandingWaveMode)
+        if (m_func != nullptr) {
+            for (k = 0; k < ((c_nstages + 1) * (m_nnodes - 1) + 1); k++) {
+                m_func(&m_state_curr[k * m_node], m_p, &m_ypold[k * m_node]);
+            }
         }
         m_pmask[0] = 0;
         m_pmask[1] = -1;
@@ -218,6 +224,17 @@ namespace TWIST
             m_func = load_symbol<func_t>(m_handle, "func");
             m_fjac = load_symbol<func_t>(m_handle, "fjac");
             m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+            int sw_flag = 0;
+            if (group.nameExists("standing_wave")) {
+                ::deserialize(group, "standing_wave", sw_flag);
+            }
+            m_standing_wave = (sw_flag != 0);
+            if (m_standing_wave) {
+                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+            }
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
@@ -236,6 +253,13 @@ namespace TWIST
             ::deserialize(group, "ypold", m_ypold);
             ::deserialize(group, "t", m_t);
             ::deserialize(group, "h", m_h);
+            if (!m_standing_wave && group.nameExists("stype")) {
+                TWIST::SolutionTypes stype = TWIST::SolutionTypes::regular;
+                ::deserialize(group, "stype", stype);
+                if (stype == TWIST::SolutionTypes::standingWave) {
+                    enableStandingWaveMode();
+                }
+            }
         }
         lwork = getLWork(m_nnodes, c_nstages, m_node);
         m_work = (T *)malloc(lwork * sizeof(T));
@@ -272,6 +296,17 @@ namespace TWIST
             m_func = load_symbol<func_t>(m_handle, "func");
             m_fjac = load_symbol<func_t>(m_handle, "fjac");
             m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+            int sw_flag = 0;
+            if (group.nameExists("standing_wave")) {
+                ::deserialize(group, "standing_wave", sw_flag);
+            }
+            m_standing_wave = (sw_flag != 0);
+            if (m_standing_wave) {
+                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+            }
             free(model_name);
             free(diffusion_indices);
             free(diffusion_coeffs);
@@ -290,6 +325,13 @@ namespace TWIST
             ::deserialize(group, "ypold", m_ypold);
             ::deserialize(group, "t", m_t);
             ::deserialize(group, "h", m_h);
+            if (!m_standing_wave && group.nameExists("stype")) {
+                TWIST::SolutionTypes stype = TWIST::SolutionTypes::regular;
+                ::deserialize(group, "stype", stype);
+                if (stype == TWIST::SolutionTypes::standingWave) {
+                    enableStandingWaveMode();
+                }
+            }
         }
         lwork = getLWork(m_nnodes, c_nstages, m_node);
         m_work = (T *)malloc(lwork * sizeof(T));
@@ -365,18 +407,19 @@ namespace TWIST
     {
         size_t lwork = 0;
         size_t N = getNumberOfUnknowns(nnodes, nstages, node, nparam_max);
-        lwork += N; // main/param block doesn't need this much but the code is cleaner later
-        lwork += N; // rhs
-        lwork += N; // rhs1
-        lwork += N; // yp
-        lwork += N; // ypnext
-        lwork += N; // delta
-        lwork += N; // deltab
-        lwork += N; // dV
-        lwork += N; // Rk
-        lwork += N; // vold
-        lwork += N; // phase condition (colmat)
-        lwork += N; // nullspace (colmat)
+        const size_t jac_scratch = (nstages + 1) * node * std::max(node, nparam_max);
+        lwork += std::max(N, jac_scratch); // main/param block scratch (includes extra node block for standing waves)
+        lwork += N;                        // rhs
+        lwork += N;                        // rhs1
+        lwork += N;                        // yp
+        lwork += N;                        // ypnext
+        lwork += N;                        // delta
+        lwork += N;                        // deltab
+        lwork += N;                        // dV
+        lwork += N;                        // Rk
+        lwork += N;                        // vold
+        lwork += N;                        // phase condition (colmat)
+        lwork += N;                        // nullspace (colmat)
 
         return lwork;
     }
@@ -395,6 +438,12 @@ namespace TWIST
         return (m + node) * m;
     }
 
+    size_t Collocator::jacobianMainBlockNNZStandingWave(size_t node, size_t nstages, size_t nalg)
+    {
+        const size_t nd = node - nalg;
+        return nd * ((nstages + 1) * nstages * node + nstages + 2) + nalg * (nstages + 1) * node;
+    }
+
     size_t Collocator::jacobianParamBlockNNZ(size_t node, size_t nstages, size_t nparam)
     {
         return (node * (nstages + 1)) * nparam;
@@ -405,6 +454,19 @@ namespace TWIST
         size_t n = nnodes - 1;
         size_t dim = getNumberOfUnknowns(nnodes, nstages, node, nparam);
         size_t nnz = n * (jacobianMainBlockNNZ(node, nstages) + jacobianParamBlockNNZ(node, nstages, nparam));
+        nnz += 2 * node;
+        if (nparam > 0) {
+            nnz += n * node * nstages;
+            nnz += dim * (nparam - 1);
+        }
+        return nnz;
+    }
+
+    size_t Collocator::jacobianNNZStandingWave(size_t nnodes, size_t node, size_t nstages, size_t nparam, size_t nalg)
+    {
+        size_t n = nnodes - 1;
+        size_t dim = getNumberOfUnknowns(nnodes, nstages, node, nparam);
+        size_t nnz = n * (jacobianMainBlockNNZStandingWave(node, nstages, nalg) + jacobianParamBlockNNZ(node, nstages, nparam));
         nnz += 2 * node;
         if (nparam > 0) {
             nnz += n * node * nstages;
@@ -571,6 +633,19 @@ namespace TWIST
         }
     }
 
+    void Collocator::computeYp(const RP(T) Y, const RP(T) p, const RP(T) h, const size_t nnodes, RP(T) yp_out) const
+    {
+        if (m_standing_wave) {
+            m_sw_ctx.computeYpFromState(Y, p, h, nnodes, 2.0 * m_spatial_period, yp_out);
+            return;
+        }
+        const size_t npts = (c_nstages + 1) * (nnodes - 1) + 1;
+        for (size_t k = 0; k < npts; k++) {
+            m_func(&Y[k * m_node], p, &yp_out[k * m_node]);
+            scaleVector(2.0 * m_spatial_period, &yp_out[k * m_node], m_node);
+        }
+    }
+
     void Collocator::evaluateResidual(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) residual, RP(T) yp) const
     {
         TWIST_CXX_MARK_FUNCTION;
@@ -584,6 +659,102 @@ namespace TWIST
         T hk, fac;
 
         size_t i, j, k, stride_k, stride_i, l, stride_k1;
+
+        if (m_standing_wave) {
+            const uint8_t *alg_mask = m_sw_ctx.alg_mask;
+            const size_t nalg = m_sw_ctx.nalg;
+            T f_node[m];
+            T f_stage[s * m];
+
+            m_sw_ctx.evalFunc(Y, p, f_node);
+            for (l = 0; l < m; l++) {
+                yp[l] = alg_mask[l] ? 0.0 : (scale * f_node[l]);
+            }
+
+            for (k = 0; k < n; k++) {
+                hk = m_h[k];
+                stride_k = m * (s + 1) * k;
+                stride_k1 = m * (s + 1) * (k + 1);
+
+                const T *yk = &Y[stride_k];
+                const T *yk1 = &Y[stride_k1];
+                T *Fk = &residual[stride_k];
+
+                if (nalg > 0) {
+                    m_sw_ctx.evalFunc(yk, p, f_node);
+                }
+
+                for (l = 0; l < m; l++) {
+                    Fk[l] = alg_mask[l] ? f_node[l] : (yk[l] - yk1[l]);
+                }
+
+                for (i = 0; i < s; i++) {
+                    stride_i = (i + 1) * m;
+                    const T *yk_i = &Y[stride_k + stride_i];
+                    T *Sk_i = &yp[stride_k + stride_i];
+                    T *fi = &f_stage[i * m];
+
+                    m_sw_ctx.evalFunc(yk_i, p, fi);
+
+                    fac = hk * c_b[i];
+                    for (l = 0; l < m; l++) {
+                        if (!alg_mask[l]) {
+                            Sk_i[l] = scale * fi[l];
+                            Fk[l] += fac * Sk_i[l];
+                        }
+                    }
+                }
+
+                // Compute exact GL polynomial stage derivatives for algebraic components
+                if (nalg > 0) {
+                    const T inv_hk = 1.0 / hk;
+                    for (size_t a = 0; a < nalg; a++) {
+                        const int al = m_sw_ctx.alg_indices[a];
+                        T diff_j[s];
+                        for (j = 0; j < s; j++) {
+                            diff_j[j] = Y[stride_k + (j + 1) * m + al] - yk[al];
+                        }
+                        for (i = 0; i < s; i++) {
+                            const double *row_i = &m_sw_ctx.A_gl_inv[i * s];
+                            T acc = 0.0;
+                            for (j = 0; j < s; j++) {
+                                acc += row_i[j] * diff_j[j];
+                            }
+                            yp[stride_k + (i + 1) * m + al] = inv_hk * acc;
+                        }
+                    }
+                }
+
+                m_sw_ctx.evalFunc(yk1, p, f_node);
+                for (l = 0; l < m; l++) {
+                    yp[stride_k1 + l] = alg_mask[l] ? 0.0 : (scale * f_node[l]);
+                }
+
+                for (i = 0; i < s; i++) {
+                    stride_i = (i + 1) * m;
+                    const T *yki = &Y[stride_k + stride_i];
+                    T *Hk_i = &residual[stride_k + stride_i];
+                    const T *fi = &f_stage[i * m];
+
+                    for (l = 0; l < m; l++) {
+                        Hk_i[l] = alg_mask[l] ? fi[l] : (yk[l] - yki[l]);
+                    }
+
+                    for (j = 0; j < s; j++) {
+                        const T *Sk_j = &yp[stride_k + (j + 1) * m];
+                        fac = hk * c_A[i * s + j];
+                        for (l = 0; l < m; l++) {
+                            if (!alg_mask[l]) {
+                                Hk_i[l] += fac * Sk_j[l];
+                            }
+                        }
+                    }
+                }
+            }
+
+            evaluateBoundaryAndConstraints(Y, Yold, Ypold, p, &residual[n * m * (s + 1)]);
+            return;
+        }
 
         m_func(Y, p, yp);
         scaleVector(scale, yp, m);
@@ -818,6 +989,159 @@ namespace TWIST
         }
     }
 
+    void Collocator::generateMainBlockStandingWave(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) y_node, const RP(T) yk, const RP(T) p) const
+    {
+        const int64_t s = c_nstages;
+        const int64_t m = m_node;
+        const int64_t skip = m * m;
+        const uint8_t *alg_mask = m_sw_ctx.alg_mask;
+        const T scale = 2 * m_spatial_period;
+
+        for (int64_t i = 0; i < s; i++) {
+            m_sw_ctx.evalFjac(&yk[i * m], p, &computed_jacs[i * skip]);
+        }
+        T *jac_node = &computed_jacs[s * skip];
+        if (m_sw_ctx.nalg > 0) {
+            m_sw_ctx.evalFjac(y_node, p, jac_node);
+        }
+
+        // Top block F_k
+        for (int64_t r = 0; r < m; r++) {
+            if (!alg_mask[r]) {
+                // dFk_r/dyk_r = +1
+                *irows++ = rowoffset + r;
+                *icols++ = coloffset + r;
+                *data++ = 1.0;
+
+                // dFk_r/dY_{k,i} = 2 T hk b_i J_r(Y_{k,i})
+                for (int64_t i = 0; i < s; i++) {
+                    const T *jac_tmp = &computed_jacs[i * skip + r * m];
+                    const T fac = hk * c_b[i] * scale;
+                    for (int64_t c = 0; c < m; c++) {
+                        *irows++ = rowoffset + r;
+                        *icols++ = coloffset + c + (i + 1) * m;
+                        *data++ = fac * jac_tmp[c];
+                    }
+                }
+
+                // dFk_r/dy_{k+1,r} = -1
+                *irows++ = rowoffset + r;
+                *icols++ = coloffset + r + (s + 1) * m;
+                *data++ = -1.0;
+            }
+            else {
+                // Algebraic node row: dFk_r/dyk = J_r(y_k)
+                const T *jac_n_row = &jac_node[r * m];
+                for (int64_t c = 0; c < m; c++) {
+                    *irows++ = rowoffset + r;
+                    *icols++ = coloffset + c;
+                    *data++ = jac_n_row[c];
+                }
+            }
+        }
+
+        // Stage blocks H_{k,i}
+        for (int64_t i = 0; i < s; i++) {
+            for (int64_t r = 0; r < m; r++) {
+                if (!alg_mask[r]) {
+                    // dH_{k,i,r}/dyk_r = +1
+                    *irows++ = rowoffset + r + (i + 1) * m;
+                    *icols++ = coloffset + r;
+                    *data++ = 1.0;
+
+                    for (int64_t j = 0; j < s; j++) {
+                        const T *jac_tmp = &computed_jacs[j * skip + r * m];
+                        const T delta = (i == j) ? -1.0 : 0.0;
+                        const T fac = hk * c_A[i * s + j] * scale;
+                        for (int64_t c = 0; c < m; c++) {
+                            const T eta = (r == c) ? 1.0 : 0.0;
+                            *irows++ = rowoffset + r + (i + 1) * m;
+                            *icols++ = coloffset + c + (j + 1) * m;
+                            *data++ = fac * jac_tmp[c] + delta * eta;
+                        }
+                    }
+                }
+                else {
+                    // Algebraic stage row: dH_{k,i,r}/dY_{k,i} = J_r(Y_{k,i})
+                    const T *jac_i_row = &computed_jacs[i * skip + r * m];
+                    for (int64_t c = 0; c < m; c++) {
+                        *irows++ = rowoffset + r + (i + 1) * m;
+                        *icols++ = coloffset + c + (i + 1) * m;
+                        *data++ = jac_i_row[c];
+                    }
+                }
+            }
+        }
+    }
+
+    void Collocator::generateParamBlockStandingWave(RP(T) computed_jacs, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, int64_t rowoffset, int64_t coloffset, T hk, const RP(T) y_node, const RP(T) yk, const RP(T) p) const
+    {
+        const int64_t m = m_node;
+        const int64_t s = c_nstages;
+        const int64_t nnz = m * (s + 1) * m_nparam;
+        const int64_t skip = m * m_nparam;
+        const uint8_t *alg_mask = m_sw_ctx.alg_mask;
+        const T scale = 2 * m_spatial_period;
+
+        memset(data, 0, nnz * sizeof(T));
+
+        for (int64_t i = 0; i < s; i++) {
+            m_sw_ctx.evalPjac(&yk[i * m], p, m_pmask, m_nparam, &computed_jacs[i * skip]);
+        }
+        T *pjac_node = &computed_jacs[s * skip];
+        if (m_sw_ctx.nalg > 0) {
+            m_sw_ctx.evalPjac(y_node, p, m_pmask, m_nparam, pjac_node);
+        }
+
+        // Top block F_k
+        for (int64_t r = 0; r < m; r++) {
+            if (!alg_mask[r]) {
+                for (int64_t i = 0; i < s; i++) {
+                    const T *jac_tmp = &computed_jacs[i * skip + r * m_nparam];
+                    const T fac = hk * c_b[i] * scale;
+                    for (int64_t q = 0; q < m_nparam; q++) {
+                        data[r * m_nparam + q] += fac * jac_tmp[q];
+                    }
+                }
+            }
+            else {
+                for (int64_t q = 0; q < m_nparam; q++) {
+                    data[r * m_nparam + q] = pjac_node[r * m_nparam + q];
+                }
+            }
+            for (int64_t q = 0; q < m_nparam; q++) {
+                *irows++ = rowoffset + r;
+                *icols++ = coloffset + q;
+            }
+        }
+
+        // Stage blocks H_{k,i}
+        for (int64_t i = 0; i < s; i++) {
+            T *block = &data[(i + 1) * skip];
+            for (int64_t r = 0; r < m; r++) {
+                if (!alg_mask[r]) {
+                    for (int64_t j = 0; j < s; j++) {
+                        const T *jac_tmp = &computed_jacs[j * skip + r * m_nparam];
+                        const T fac = hk * c_A[i * s + j] * scale;
+                        for (int64_t q = 0; q < m_nparam; q++) {
+                            block[r * m_nparam + q] += fac * jac_tmp[q];
+                        }
+                    }
+                }
+                else {
+                    const T *jac_tmp = &computed_jacs[i * skip + r * m_nparam];
+                    for (int64_t q = 0; q < m_nparam; q++) {
+                        block[r * m_nparam + q] = jac_tmp[q];
+                    }
+                }
+                for (int64_t q = 0; q < m_nparam; q++) {
+                    *irows++ = rowoffset + r + (i + 1) * m;
+                    *icols++ = coloffset + q;
+                }
+            }
+        }
+    }
+
     void Collocator::gjac(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(int64_t) irows, RP(int64_t) icols, RP(T) data, RP(T) work, const RP(T) v) const
     {
         const size_t n = m_nnodes - 1;
@@ -927,7 +1251,12 @@ namespace TWIST
         }
 
         // m_colmat.~CollocationMatrix();
-        m_colmat.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        if (m_standing_wave) {
+            m_colmat.updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        }
+        else {
+            m_colmat.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        }
     }
 
     void Collocator::generateJacobianColmat(TWIST::ColMat::Matrix *colmat, const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v)
@@ -978,7 +1307,12 @@ namespace TWIST
         }
 
         // m_colmat.~CollocationMatrix();
-        colmat->update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        if (m_standing_wave) {
+            colmat->updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        }
+        else {
+            colmat->update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+        }
     }
 
     void Collocator::generateJacobian(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v)
@@ -988,8 +1322,8 @@ namespace TWIST
         const size_t m = m_node;
         const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, m_nparam);
         const size_t nnz_pblock = jacobianParamBlockNNZ(m_node, c_nstages, m_nparam);
-        const size_t nnz_block = jacobianMainBlockNNZ(m_node, c_nstages);
-        const size_t nnz_jac = jacobianNNZ(m_nnodes, m_node, c_nstages, m_nparam);
+        const size_t nnz_block = m_standing_wave ? jacobianMainBlockNNZStandingWave(m_node, c_nstages, m_sw_ctx.nalg) : jacobianMainBlockNNZ(m_node, c_nstages);
+        const size_t nnz_jac = m_standing_wave ? jacobianNNZStandingWave(m_nnodes, m_node, c_nstages, m_nparam, m_sw_ctx.nalg) : jacobianNNZ(m_nnodes, m_node, c_nstages, m_nparam);
 
         size_t k, rowoffset, coloffset, r, stride_k, shift;
         int64_t *irows, *icols;
@@ -1009,14 +1343,25 @@ namespace TWIST
             stride_k = r * k;
             // coloffset = rowoffset;
 
+            const T *y_node = &Y[stride_k];
             const T *yk = &Y[stride_k + m];
             rowoffset = k * r;
             coloffset = rowoffset;
             // + m is becuase i only need stage values not node
-            generateMainBlock(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], yk, p);
+            if (m_standing_wave) {
+                generateMainBlockStandingWave(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], y_node, yk, p);
+            }
+            else {
+                generateMainBlock(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], yk, p);
+            }
             shift += nnz_block;
             coloffset = N - m_nparam;
-            generateParamBlock(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], yk, p);
+            if (m_standing_wave) {
+                generateParamBlockStandingWave(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], y_node, yk, p);
+            }
+            else {
+                generateParamBlock(work, &irows[shift], &icols[shift], &data[shift], rowoffset, coloffset, m_h[k], yk, p);
+            }
         }
         shift = n * (nnz_block + nnz_pblock);
         // END NEW parallelizable construction (old method)
@@ -1170,10 +1515,7 @@ namespace TWIST
         memcpy(state_prev_new, state_curr_new, N_new * sizeof(T));
 
         TWIST_MARK_BEGIN("new y prime");
-        for (k = 0; k < ((c_nstages + 1) * (nnodes_new - 1) + 1); k++) {
-            m_func(&state_curr_new[k * m_node], m_p, &ypold_new[k * m_node]);
-            // scaleVector(2 * m_spatial_period, &ypold_new[k * m_node], m_node);
-        }
+        computeYp(state_curr_new, m_p, h_new, nnodes_new, ypold_new);
         TWIST_MARK_END("new y prime");
 
         // interpolate nullspace on new mesh
@@ -1313,13 +1655,27 @@ namespace TWIST
                 M[j * m_node + (j - 1)] = -((2 * m_spatial_period) * m_p[m_np - 1]) / D[j - k];
                 continue;
             }
-            M[i * m_node + i] = ((2 * m_spatial_period) * m_p[m_np - 1]) / m_p[0];
+            if (!m_standing_wave) {
+                M[i * m_node + i] = ((2 * m_spatial_period) * m_p[m_np - 1]) / m_p[0];
+            }
         }
 
         row_offset = 0;
         r = m_node * (c_nstages + 1);
         for (k = 0; k < (m_nnodes - 1); k++) {
             fillSparseBBlock(M, m_h[k], B_data, B_rows, B_cols, row_offset);
+            if (m_standing_wave && (m_sw_ctx.nalg > 0)) {
+                for (i = 0; i < c_nstages; i++) {
+                    for (size_t l = 0; l < m_node; l++) {
+                        if (m_sw_ctx.alg_mask[l]) {
+                            const int64_t idx = (int64_t)(row_offset + (i + 1) * m_node + l);
+                            B_data.emplace_back(1.0);
+                            B_rows.emplace_back(idx);
+                            B_cols.emplace_back(idx);
+                        }
+                    }
+                }
+            }
             row_offset += r;
         }
 
@@ -1398,11 +1754,17 @@ namespace TWIST
 
         // need to construct M
         double M[m_node * m_node], D[m_node];
-        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), waveSpeed());
+        TWIST::Bifurcation::setup_m_and_d(m_node, M, D, indicesToDelete(), m_diffusion, spatialPeriod(), m_standing_wave ? 0.0 : waveSpeed());
         // construct A's
         bc.makePeriodic(m_node, 0);
-        A1.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
-        A2.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
+        if (m_standing_wave) {
+            A1.updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
+            A2.updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
+        }
+        else {
+            A1.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
+            A2.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, 0, unscaledSpatialPeriod(), m_h, m_state_curr, m_p, m_pmask, NULL, &bc);
+        }
         for (i = 0; i < A1.m_nblocks; i++) {
             mu = m_h[i] * sigma;
             // construct A + sB
@@ -1412,6 +1774,10 @@ namespace TWIST
 
             TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A1.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), +mu, M, c_A, c_b);
             TWIST::Bifurcation::add_b_block_to_partition(m_node, c_nstages, (A2.m_partitions_mm + i)->A, (A1.m_partitions + i)->ldA(), -mu, M, c_A, c_b);
+        }
+        if (m_standing_wave && (m_sw_ctx.nalg > 0)) {
+            A1.addAlgebraicMassDiagonal(m_sw_ctx.alg_mask, +sigma, true);
+            A2.addAlgebraicMassDiagonal(m_sw_ctx.alg_mask, -sigma, true);
         }
         // make M(x) = (A + sB)solve(A - sB, x)
         tmp = (double *)malloc(A1.size() * sizeof(double));
@@ -1470,13 +1836,25 @@ namespace TWIST
                 M[j * m_node + (j - 1)] = -(2 * m_spatial_period * m_p[m_np - 1]) / D[j - k];
                 continue;
             }
-            M[i * m_node + i] = (2 * m_spatial_period * m_p[m_np - 1]) / m_p[0];
+            if (!m_standing_wave) {
+                M[i * m_node + i] = (2 * m_spatial_period * m_p[m_np - 1]) / m_p[0];
+            }
         }
 
         row_offset = 0;
         r = m_node * (c_nstages + 1);
         for (k = 0; k < (m_nnodes - 1); k++) {
             fillBBlockGGEV(&B[row_offset * N + row_offset], N, M.data(), m_h[k]);
+            if (m_standing_wave && (m_sw_ctx.nalg > 0)) {
+                for (i = 0; i < c_nstages; i++) {
+                    for (size_t l = 0; l < m_node; l++) {
+                        if (m_sw_ctx.alg_mask[l]) {
+                            const size_t idx = row_offset + (i + 1) * m_node + l;
+                            B[idx * N + idx] = 1.0;
+                        }
+                    }
+                }
+            }
             row_offset += r;
         }
     }
@@ -1512,6 +1890,8 @@ namespace TWIST
         m_diffusion = other.m_diffusion;
         m_spatial_period = other.m_spatial_period;
         m_handle = other.m_handle;
+        m_standing_wave = other.m_standing_wave;
+        m_sw_ctx = other.m_sw_ctx;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -1556,6 +1936,9 @@ namespace TWIST
         denseOutput(tmid, nnodes_mid, ymid);
         Collocator doubled(c_nstages, m_func, m_fjac, m_pjac, m_node, nnodes_mid, tmid, ymid, m_np, m_p, m_diffusion, m_spatial_period);
         doubled.setLibHandle(m_handle);
+        if (m_standing_wave) {
+            doubled.enableStandingWaveMode(m_sw_ctx.func_ode, m_sw_ctx.fjac_ode, m_sw_ctx.pjac_ode);
+        }
         free(tmid);
         free(ymid);
         return doubled;
@@ -1568,6 +1951,9 @@ namespace TWIST
 
     void Collocator::performWaveSpeedCorrections(const bool)
     {
+        if (m_standing_wave) {
+            return;
+        }
         const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 1);
         double c_tmp;
         double hh, dc, norm0, normm1, normp1;
@@ -1578,7 +1964,7 @@ namespace TWIST
         m_nparam = 1;
         while (1) {
             c_tmp = m_p[0];
-            hh = std::abs(c_tmp) * std::pow(0.5, 26);
+            hh = std::max(std::abs(c_tmp), 1.0) * std::pow(0.5, 26);
 
             evaluateResidual(m_state_curr, m_state_prev, m_ypold, m_p, rhs, yp);
             norm0 = norm2(rhs, N);
@@ -1969,10 +2355,7 @@ namespace TWIST
         }
 
         if (performing_continuation) {
-            for (i = 0; i < ((c_nstages + 1) * (m_nnodes - 1) + 1); i++) {
-                m_func(&m_state_curr[i * m_node], m_p, &m_ypold[i * m_node]);
-                scaleVector(2 * m_spatial_period, &m_ypold[i * m_node], m_node);
-            }
+            computeYp(m_state_curr, m_p, m_h, m_nnodes, m_ypold);
             memcpy(m_state_prev, m_state_curr, N * sizeof(T));
             // if (std::abs(ds * m_nullspacev[N - 1]) < 0.1 * dsmin) {
             //     ds = TWIST::sign(ds) * abs(0.1 * dsmin / m_nullspacev[N - 1]);
@@ -1993,6 +2376,14 @@ namespace TWIST
         norm_rhs = norm2(rhs, N);
         norm_hist_rhs.push_back(norm_rhs);
         if (!std::isfinite(norm_rhs)) {
+            if (performing_continuation) {
+                memcpy(m_state_curr, m_state_prev, N * sizeof(T));
+                for (i = 0; i < (size_t)m_nparam; i++) {
+                    m_p[m_pmask[i]] = m_state_curr[N - m_nparam + i];
+                }
+                onParametersUpdated(m_p);
+                return true;
+            }
             fmt::println("{} {} {} {}", m_nnodes, c_nstages, m_node, nparam);
             fmt::println("N = {}", N);
             for (i = 0; i < N; i++) {
@@ -2809,6 +3200,7 @@ namespace TWIST
             ::serialize<double, 1>(group, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
             ::serialize<int>(group, "ndiff", ndiff);
             ::serialize<double, 2>(group, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
+            ::serialize<int>(group, "standing_wave", m_standing_wave ? 1 : 0);
         }
         N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
         group = m_serialization_file.createGroup(fmt::format("{}", m_serialization_index));
@@ -2836,6 +3228,11 @@ namespace TWIST
     T Collocator::getContinuationParameterValue() const
     {
         return m_p[m_pmask[contNParam() - 1]];
+    }
+
+    void Collocator::setContinuationParameterValue(const T val)
+    {
+        m_p[m_pmask[contNParam() - 1]] = val;
     }
 
     size_t Collocator::getNNodes() const
@@ -2898,8 +3295,14 @@ namespace TWIST
         std::swap(m_pmask[0], m_pmask[1]);
         for (k = 0; k < (m_nnodes - 1); k++) {
             stride_k = block_size * k;
+            const T *y_node = &m_state_curr[stride_k];
             const T *yk = &m_state_curr[stride_k + m_node];
-            generateParamBlock(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], yk, m_p);
+            if (m_standing_wave) {
+                generateParamBlockStandingWave(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], y_node, yk, m_p);
+            }
+            else {
+                generateParamBlock(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], yk, m_p);
+            }
         }
         std::swap(m_pmask[0], m_pmask[1]);
     }
@@ -2914,8 +3317,14 @@ namespace TWIST
         std::swap(m_pmask[0], m_pmask[1]);
         for (k = 0; k < (m_nnodes - 1); k++) {
             stride_k = block_size * k;
+            const T *y_node = &m_state_curr[stride_k];
             const T *yk = &m_state_curr[stride_k + m_node];
-            generateParamBlock(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], yk, m_p);
+            if (m_standing_wave) {
+                generateParamBlockStandingWave(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], y_node, yk, m_p);
+            }
+            else {
+                generateParamBlock(m_work, irow, icol, &col[stride_k], 0, 0, m_h[k], yk, m_p);
+            }
         }
         std::swap(m_pmask[0], m_pmask[1]);
     }
@@ -3089,6 +3498,11 @@ namespace TWIST
         return *m_p;
     }
 
+    void Collocator::setWaveSpeed(const T c)
+    {
+        m_p[0] = c;
+    }
+
     double Collocator::spatialPeriod() const
     {
         return m_p[m_np - 1] * (2 * m_spatial_period);
@@ -3167,13 +3581,27 @@ namespace TWIST
                 M[j * m_node + (j - 1)] = -((2 * m_spatial_period) * m_p[m_np - 1]) / D[j - k];
                 continue;
             }
-            M[i * m_node + i] = ((2 * m_spatial_period) * m_p[m_np - 1]) / m_p[0];
+            if (!m_standing_wave) {
+                M[i * m_node + i] = ((2 * m_spatial_period) * m_p[m_np - 1]) / m_p[0];
+            }
         }
 
         row_offset = 0;
         r = m_node * (c_nstages + 1);
         for (k = 0; k < (m_nnodes - 1); k++) {
             fillSparseBBlock(M, m_h[k], B_data, B_rows, B_cols, row_offset);
+            if (m_standing_wave && (m_sw_ctx.nalg > 0)) {
+                for (i = 0; i < c_nstages; i++) {
+                    for (size_t l = 0; l < m_node; l++) {
+                        if (m_sw_ctx.alg_mask[l]) {
+                            const int64_t idx = (int64_t)(row_offset + (i + 1) * m_node + l);
+                            B_data.emplace_back(1.0);
+                            B_rows.emplace_back(idx);
+                            B_cols.emplace_back(idx);
+                        }
+                    }
+                }
+            }
             row_offset += r;
         }
         BB.data = B_data.data();
@@ -3200,5 +3628,38 @@ namespace TWIST
     {
         m_serialization_file = file;
         m_serialization_index = index;
+    }
+
+    void Collocator::enableStandingWaveMode()
+    {
+        if (!m_handle) {
+            throw std::runtime_error("Collocator::enableStandingWaveMode requires a loaded model library handle");
+        }
+        func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+        func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+        pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+        enableStandingWaveMode(func_ode, fjac_ode, pjac_ode);
+    }
+
+    void Collocator::enableStandingWaveMode(func_t func_ode, func_t fjac_ode, pjac_t pjac_ode)
+    {
+        m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+        m_standing_wave = true;
+        if (m_p != nullptr) {
+            m_p[0] = 0.0;
+        }
+        if ((m_state_curr != nullptr) && (m_h != nullptr) && (m_ypold != nullptr) && (m_nnodes >= 2)) {
+            computeYp(m_state_curr, m_p, m_h, m_nnodes, m_ypold);
+        }
+    }
+
+    bool Collocator::isStandingWave() const
+    {
+        return m_standing_wave;
+    }
+
+    const StandingWaveContext &Collocator::standingWaveContext() const
+    {
+        return m_sw_ctx;
     }
 } // namespace TWIST
