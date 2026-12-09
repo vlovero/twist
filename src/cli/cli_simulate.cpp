@@ -126,10 +126,10 @@ int SimulateArgs::run()
 
     {
         // local scope to ensure file is actually closed
-        H5::H5File res_file(save_path.c_str(), H5F_ACC_TRUNC);
+        H5::H5File res_file(save_path.string(), H5F_ACC_TRUNC);
         H5::Group group = res_file.createGroup("meta_data");
         const std::string cmdline = get_program_argv();
-        const std::string cwd = std::filesystem::current_path();
+        const std::string cwd = std::filesystem::current_path().string();
         // store simulation data
         serialize<double, 1>(res_file, "x", x.data(), { (hsize_t)x.size() });
         serialize<double, 1>(res_file, "t", t.data(), { (hsize_t)t.size() });
@@ -141,7 +141,7 @@ int SimulateArgs::run()
         serialize<int>(group, "file_type", TWIST::FileType::simulation);
     }
 
-    std::vector<std::string> args = { data, fmt::format("{}", index), save_path.c_str() };
+    std::vector<std::string> args = { data, fmt::format("{}", index), save_path.string() };
     // add extra args here
     if (with_initial_profile) {
         args.emplace_back("--with-initial-profile");

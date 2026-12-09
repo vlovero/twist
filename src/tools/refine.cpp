@@ -40,7 +40,7 @@ void do_refine(H5::H5File &data, const int index1, const int index2, const doubl
     bounds.allow_mesh_adaptation = true;
 
     // do continuation
-    continuation_work_loop(collocator1, collocator1.getContinuationParameterIndex(), bounds, name, "delete", "delete", "delete", tmp_dir, false);
+    continuation_work_loop(collocator1, collocator1.getContinuationParameterIndex(), bounds, name, "delete", "delete", "delete", tmp_dir.string(), false);
 }
 
 
@@ -55,7 +55,7 @@ void refine_between_solutions(H5::H5File &data, const int index1, const int inde
     auto tmp_path = tmp_dir / fmt::format("{}-delete-delete-delete.h5", name);
     fmt::println("saved temporary data to {}", tmp_path.string());
     do_refine(data, index1, index2, dsabs, tmp_dir, name);
-    H5::H5File tmp_data(tmp_path, H5F_ACC_RDWR);
+    H5::H5File tmp_data(tmp_path.string(), H5F_ACC_RDWR);
 
     // insert data from temp file into main
     try {

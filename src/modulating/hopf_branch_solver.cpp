@@ -2806,7 +2806,7 @@ namespace TWIST::Modulating
                 std::filesystem::path p_prefix(prefix);
                 std::filesystem::path p_name(fmt::format("{}-{}-{}-{}-hopf.h5", name, parameter_set, parameter, tag));
                 std::filesystem::path p_fpath = p_prefix / p_name;
-                m_serialization_file = H5::H5File(p_fpath.c_str(), H5F_ACC_TRUNC);
+                m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
                 m_serialization_root = m_serialization_file.openGroup("/");
                 m_serialization_branch.clear();
             }
@@ -2814,7 +2814,7 @@ namespace TWIST::Modulating
             {
                 H5::Group meta(m_serialization_root.createGroup("meta_data"));
                 const std::string program_argv{ get_program_argv() };
-                const std::string cwd = std::filesystem::current_path();
+                const std::string cwd = std::filesystem::current_path().string();
                 ::serialize<int>(meta, "file_type", (int)FileType::hopf_continuation);
                 ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
                 ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });

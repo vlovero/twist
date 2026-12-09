@@ -299,7 +299,7 @@ static void save_init_data_h5(const char *name, const char *parameter_set, size_
     {
         H5::Group group(file.createGroup("meta_data"));
         const std::string program_argv{ get_program_argv() };
-        const std::string cwd = std::filesystem::current_path();
+        const std::string cwd = std::filesystem::current_path().string();
         serialize<int>(group, "file_type", 1);
         serialize<char, 1>(group, "cmdline", program_argv.c_str(), { program_argv.size() });
         serialize<char, 1>(group, "directory", cwd.c_str(), { cwd.size() });

@@ -27,7 +27,7 @@ void export_to_delimited(H5::H5File &file, const int index, const std::filesyste
     const double L = collocator.spatialPeriod();
 
     check_export_path(path);
-    csv_file = fopen(path.c_str(), "w");
+    csv_file = fopen(path.string().c_str(), "w");
 
     for (size_t i = 0; i < xi.size(); i++) {
         fmt::println(csv_file, "{:.15e},{: .15e}", L * xi[i], fmt::join(&y[i * node], &y[(i + 1) * node], _delimeter));

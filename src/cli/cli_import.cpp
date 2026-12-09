@@ -272,7 +272,7 @@ void store_initial_wave(const std::string &name, const std::string &parameter_se
     {
         H5::Group group(file.createGroup("meta_data"));
         const std::string program_argv{ get_program_argv() };
-        const std::string cwd = std::filesystem::current_path();
+        const std::string cwd = std::filesystem::current_path().string();
         serialize<int>(group, "file_type", 1);
         serialize<char, 1>(group, "cmdline", program_argv.c_str(), { program_argv.size() });
         serialize<char, 1>(group, "directory", cwd.c_str(), { cwd.size() });

@@ -1827,7 +1827,7 @@ namespace TWIST::Pulse
         {
             H5::Group meta(file.createGroup("meta_data"));
             const std::string program_argv{ get_program_argv() };
-            const std::string cwd = std::filesystem::current_path();
+            const std::string cwd = std::filesystem::current_path().string();
             ::serialize<int>(meta, "file_type", (int)FileType::pulse_continuation);
             ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
             ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
@@ -1896,7 +1896,7 @@ namespace TWIST::Pulse
             }
             std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
             std::filesystem::path p_fpath = p_prefix / p_name;
-            m_serialization_file = H5::H5File(p_fpath.c_str(), H5F_ACC_TRUNC);
+            m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
             writePulseHeader(m_serialization_file, name);
         }
 
@@ -1910,7 +1910,7 @@ namespace TWIST::Pulse
         if (out_path.has_parent_path()) {
             std::filesystem::create_directories(out_path.parent_path());
         }
-        H5::H5File file(out_path.c_str(), H5F_ACC_TRUNC);
+        H5::H5File file(out_path.string(), H5F_ACC_TRUNC);
         writePulseHeader(file, name);
         writePulseSolutionGroup(file, 0, solution_type);
     }
