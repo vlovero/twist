@@ -22,7 +22,7 @@
 #include "cli/cli_visualize.h"
 
 #define TWIST_VERSION_MAJOR 0
-#define TWIST_VERSION_MINOR 2
+#define TWIST_VERSION_MINOR 3
 #define TWIST_VERSION_PATCH 0
 
 struct TWISTArgs : public argparse::Args
