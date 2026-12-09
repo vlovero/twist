@@ -1463,7 +1463,7 @@ namespace TWIST
         nnodes_opt = std::max(min_nnodes, nnodes_opt);
         nnodes_opt = std::min(max_nnodes, nnodes_opt);
         // tree solver needs at least three nodes or the program will crash
-        nnodes_opt = std::max(3lu, nnodes_opt);
+        nnodes_opt = std::max((size_t)3, nnodes_opt);
 
         t_opt = (T *)malloc(nnodes_opt * sizeof(T));
         for (i = 0; i < nnodes_opt; i++) {

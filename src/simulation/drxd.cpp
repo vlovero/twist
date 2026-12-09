@@ -51,7 +51,7 @@ ptrdiff_t adapt(const double eps, const ptrdiff_t Nx, const double *x, const ptr
     // compute optimal number of points
     N_opt = (theta / theta_scale) * (chat / eps) + 1;
     N_opt = std::ceil(N_opt * 1.15);
-    N_opt = std::max(3l, N_opt);
+    N_opt = std::max((ptrdiff_t)3, N_opt);
     a = 0.75 * Nx;
     b = 1.25 * Nx;
     N_opt = std::min(std::max(N_opt, a), b);

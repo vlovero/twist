@@ -401,7 +401,7 @@ void zgghd4(const char *compq, const char *compz, const ptrdiff_t n, const int i
             if (k >= n) {
                 break;
             }
-            col_len = std::max(0l, n - 2 - k);
+            col_len = std::max((ptrdiff_t)0, n - 2 - k);
             norm = 0.0;
             for (i = 0; i < col_len; i++) {
                 norm = std::max(norm, std::abs(A[k * ldA + k + 2 + i]));
