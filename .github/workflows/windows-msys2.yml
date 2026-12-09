@@ -1,0 +1,86 @@
+name: Windows MSYS2 (UCRT64) Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "TWIST build mode"
+        required: true
+        default: "optimized"
+        type: choice
+        options:
+          - optimized
+          - debug
+          - small
+      with_tests:
+        description: "Build test executables (--with-tests)"
+        required: false
+        default: true
+        type: boolean
+      verbose:
+        description: "Pass --verbose to build.py"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build-windows-ucrt64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-matplotlib
+            mingw-w64-ucrt-x86_64-python-h5py
+
+      - name: Restore cached dependencies
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: build
+          key: windows-ucrt64-deps-${{ hashFiles('build.py', 'external/**') }}-${{ github.run_id }}
+          restore-keys: |
+            windows-ucrt64-deps-${{ hashFiles('build.py', 'external/**') }}-
+            windows-ucrt64-deps-
+
+      - name: Build TWIST
+        run: |
+          ARGS="--${{ inputs.build_mode }} --local-install"
+          if [ "${{ inputs.with_tests }}" = "true" ]; then
+            ARGS="$ARGS --with-tests"
+          fi
+          if [ "${{ inputs.verbose }}" = "true" ]; then
+            ARGS="$ARGS --verbose"
+          fi
+          echo "Running: python3 build.py $ARGS"
+          python3 build.py $ARGS
+
+      - name: Verify installation
+        run: |
+          ./build/bin/twist.exe --help
+
+      - name: Save dependency cache
+        if: always() && hashFiles('build/successful_dependencies.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: windows-ucrt64-deps-${{ hashFiles('build.py', 'external/**') }}-${{ github.run_id }}
