@@ -109,7 +109,7 @@ source .twistrc
 - **Windows**: Use WSL or [MSYS2](https://www.msys2.org/) (UCRT64, untested):
   ```bash
   pacman -Syu
-  pacman -S git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
+  pacman -S git make m4 mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-matplotlib mingw-w64-ucrt-x86_64-python-h5py
   ```
 - **macOS "syntax error"**: Use `zsh` instead of `bash`.
 - **Permission denied on `/usr/local/bin`**: Use `--local-install` or run with `sudo`.
