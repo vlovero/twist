@@ -51,11 +51,13 @@ namespace TWIST::Modulating
         struct TreeLevel
         {
             size_t cnt_in = 0;
+            size_t cnt_out = 0;
             size_t npairs = 0;
             bool has_tail = false;
             size_t *in_dims = nullptr;
-            size_t *even_offs = nullptr;
-            size_t *odd_offs = nullptr;
+            size_t *in_offs = nullptr;
+            size_t *out_offs = nullptr;
+            size_t vec_off = 0;
             double **B_in = nullptr;   // B_in[i]: in_dims[i] x in_dims[prev(i)]
             double **B_prod = nullptr; // B_prod[j]: in_dims[2*j+1] x in_dims[prev(2*j)]
         };
@@ -81,6 +83,7 @@ namespace TWIST::Modulating
         int *m_root_ipiv = nullptr;
         size_t m_root_dim = 0;
         size_t m_root_cap = 0;
+        size_t m_root_vec_off = 0;
 
         mutable double *m_f_work = nullptr; // per-level forward/back vectors
         mutable double *m_u_work = nullptr;

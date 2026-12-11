@@ -21,8 +21,8 @@ namespace TWIST::Modulating
     struct HopfSolverConfig
     {
         PrecondMode precond_mode = PrecondMode::DirectLagged;
-        TWIST::Krylov::KrylovMethod outer_solver = TWIST::Krylov::KrylovMethod::FGMRES;
-        LocalStageSolverMode local_solver = LocalStageSolverMode::HairerWanner;
+        TWIST::Krylov::KrylovMethod outer_solver = TWIST::Krylov::KrylovMethod::GMRES;
+        LocalStageSolverMode local_solver = LocalStageSolverMode::HybridUmfpack;
         int outer_gmres_dim = 100;
         int direct_lag_max = 16;
         int outer_recycle_k = 6;
@@ -287,9 +287,12 @@ namespace TWIST::Modulating
         TwoLevelTreePrecond m_two_level_precond;
         DirectTreePrecond m_direct_precond;
         PrecondMode m_precond_mode = PrecondMode::DirectLagged;
-        LocalStageSolverMode m_local_solver_mode = LocalStageSolverMode::HairerWanner;
+        LocalStageSolverMode m_local_solver_mode = LocalStageSolverMode::HybridUmfpack;
         int m_direct_lag_max = 16;
         mutable int m_direct_lag_count = 0;
+        mutable double m_last_pc_build_time = 0.0;
+        mutable double m_gmres_time_since_pc = 0.0;
+        mutable int m_last_gmres_iters = 0;
 
         size_t *m_end_offsets = nullptr;   // length m_nt + 1
         size_t *m_stage_offsets = nullptr; // length m_nt + 1
@@ -353,7 +356,7 @@ namespace TWIST::Modulating
         mutable size_t m_gmres_calls = 0;
         mutable size_t m_win_J_cached_M = 0;
         mutable bool m_win_J_cache_valid = false;
-        TWIST::Krylov::KrylovMethod m_outer_krylov_method = TWIST::Krylov::KrylovMethod::FGMRES;
+        TWIST::Krylov::KrylovMethod m_outer_krylov_method = TWIST::Krylov::KrylovMethod::GMRES;
         int m_outer_recycle_k = 6;
         mutable TWIST::Krylov::GmresRecycleState m_krylov_rec;
         mutable bool m_rec_c_stale = true;

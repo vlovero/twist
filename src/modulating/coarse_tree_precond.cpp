@@ -25,8 +25,8 @@ namespace TWIST::Modulating
         if (m_levels) {
             for (size_t l = 0; l < m_levels_cap; l++) {
                 free(m_levels[l].in_dims);
-                free(m_levels[l].even_offs);
-                free(m_levels[l].odd_offs);
+                free(m_levels[l].in_offs);
+                free(m_levels[l].out_offs);
                 free(m_levels[l].B_in);
                 free(m_levels[l].B_prod);
             }
@@ -125,23 +125,28 @@ namespace TWIST::Modulating
         }
 
         size_t cnt = M;
+        size_t vec_cursor = 0;
         for (size_t l = 0; l < n_lvls; l++) {
             TreeLevel &lvl = m_levels[l];
             lvl.cnt_in = cnt;
             lvl.npairs = cnt / 2;
             lvl.has_tail = ((cnt & 1) != 0);
+            lvl.cnt_out = lvl.npairs + (lvl.has_tail ? 1 : 0);
+            lvl.vec_off = vec_cursor;
 
             lvl.in_dims = (size_t *)realloc(lvl.in_dims, cnt * sizeof(size_t));
-            lvl.even_offs = (size_t *)realloc(lvl.even_offs, (lvl.npairs + 1) * sizeof(size_t));
-            lvl.odd_offs = (size_t *)realloc(lvl.odd_offs, (cnt + 1) * sizeof(size_t));
+            lvl.in_offs = (size_t *)realloc(lvl.in_offs, (cnt + 1) * sizeof(size_t));
+            lvl.out_offs = (size_t *)realloc(lvl.out_offs, (lvl.cnt_out + 1) * sizeof(size_t));
             lvl.B_in = (double **)realloc(lvl.B_in, cnt * sizeof(double *));
             lvl.B_prod = (double **)realloc(lvl.B_prod, std::max<size_t>(1, lvl.npairs) * sizeof(double *));
 
-            size_t vec_len = 0;
+            lvl.in_offs[0] = 0;
             for (size_t i = 0; i < cnt; i++) {
                 lvl.in_dims[i] = cur_dims[i];
-                vec_len += cur_dims[i];
+                lvl.in_offs[i + 1] = lvl.in_offs[i] + cur_dims[i];
             }
+            const size_t vec_len = lvl.in_offs[cnt];
+            vec_cursor += vec_len;
             if (vec_len > max_lvl_vec) {
                 max_lvl_vec = vec_len;
             }
@@ -150,23 +155,27 @@ namespace TWIST::Modulating
                 total_mat_doubles += cur_dims[2 * j + 1] * cur_dims[prev_even];
             }
 
-            std::vector<size_t> next_dims(lvl.npairs + (lvl.has_tail ? 1 : 0));
+            std::vector<size_t> next_dims(lvl.cnt_out);
+            lvl.out_offs[0] = 0;
             for (size_t j = 0; j < lvl.npairs; j++) {
                 next_dims[j] = cur_dims[2 * j + 1];
+                lvl.out_offs[j + 1] = lvl.out_offs[j] + next_dims[j];
             }
             if (lvl.has_tail) {
                 next_dims[lvl.npairs] = cur_dims[cnt - 1];
+                lvl.out_offs[lvl.cnt_out] = lvl.out_offs[lvl.npairs] + next_dims[lvl.npairs];
             }
             cur_dims.swap(next_dims);
             cnt = cur_dims.size();
         }
         m_root_dim = cur_dims[0];
+        m_root_vec_off = vec_cursor;
 
         if (m_tree_mem_cap < total_mat_doubles) {
             m_tree_mem = (double *)realloc(m_tree_mem, std::max<size_t>(1, total_mat_doubles) * sizeof(double));
             m_tree_mem_cap = total_mat_doubles;
         }
-        const size_t lvl_vec_tot = (n_lvls + 1) * m_total_dim;
+        const size_t lvl_vec_tot = m_root_vec_off + m_root_dim;
         if (m_vec_work_cap < lvl_vec_tot) {
             m_f_work = (double *)realloc(m_f_work, std::max<size_t>(1, lvl_vec_tot) * sizeof(double));
             m_u_work = (double *)realloc(m_u_work, std::max<size_t>(1, lvl_vec_tot) * sizeof(double));
@@ -247,65 +256,36 @@ namespace TWIST::Modulating
         OpenBLASThreadContext __ob_ctx(1);
 
         // Level 0 RHS stored in m_f_work[0 .. m_total_dim)
-        double *f_lvl0 = m_f_work;
-        memcpy(f_lvl0, f, m_total_dim * sizeof(double));
+        memcpy(m_f_work, f, m_total_dim * sizeof(double));
 
-        std::vector<size_t> cur_offs(m_M + 1);
-        for (size_t w = 0; w <= m_M; w++) {
-            cur_offs[w] = m_win_offs[w];
-        }
-
-        // Track level offsets for back-substitution
-        std::vector<double *> lvl_f_ptrs(m_nlevels + 1);
-        std::vector<double *> lvl_u_ptrs(m_nlevels + 1);
-        std::vector<std::vector<size_t>> all_offs(m_nlevels + 1);
-        lvl_f_ptrs[0] = m_f_work;
-        lvl_u_ptrs[0] = m_u_work;
-        all_offs[0] = cur_offs;
-
-        double *f_cursor = m_f_work + m_total_dim;
-        double *u_cursor = m_u_work + m_total_dim;
-
-        // Forward reduction sweep
+        // Forward reduction sweep (zero heap allocations; all level offsets precomputed)
         for (size_t l = 0; l < m_nlevels; l++) {
             const TreeLevel &lvl = m_levels[l];
-            const size_t n_out = lvl.npairs + (lvl.has_tail ? 1 : 0);
-            std::vector<size_t> next_offs(n_out + 1, 0);
-            for (size_t j = 0; j < lvl.npairs; j++) {
-                next_offs[j + 1] = next_offs[j] + lvl.in_dims[2 * j + 1];
-            }
-            if (lvl.has_tail) {
-                next_offs[n_out] = next_offs[lvl.npairs] + lvl.in_dims[lvl.cnt_in - 1];
-            }
-
-            const double *f_in = lvl_f_ptrs[l];
-            double *f_out = f_cursor;
-            lvl_f_ptrs[l + 1] = f_out;
-            lvl_u_ptrs[l + 1] = u_cursor;
-            all_offs[l + 1] = next_offs;
-
+            const size_t next_vec_off = (l + 1 < m_nlevels) ? m_levels[l + 1].vec_off : m_root_vec_off;
+            const double *f_in = m_f_work + lvl.vec_off;
+            double *f_out = m_f_work + next_vec_off;
+            const size_t *in_offs = lvl.in_offs;
+            const size_t *out_offs = lvl.out_offs;
             const size_t npairs = lvl.npairs;
+
 #pragma omp parallel for schedule(dynamic, 1) if (npairs >= 2)
             for (size_t j = 0; j < npairs; j++) {
                 const int r = (int)lvl.in_dims[2 * j + 1];
                 const int inner = (int)lvl.in_dims[2 * j];
-                const double *f_even = &f_in[all_offs[l][2 * j]];
-                const double *f_odd = &f_in[all_offs[l][2 * j + 1]];
-                double *dst = &f_out[next_offs[j]];
+                const double *f_even = &f_in[in_offs[2 * j]];
+                const double *f_odd = &f_in[in_offs[2 * j + 1]];
+                double *dst = &f_out[out_offs[j]];
                 memcpy(dst, f_odd, (size_t)r * sizeof(double));
                 dgemv("N", r, inner, 1.0, lvl.B_in[2 * j + 1], r, f_even, 1, 1.0, dst, 1);
             }
             if (lvl.has_tail) {
-                memcpy(&f_out[next_offs[npairs]], &f_in[all_offs[l][lvl.cnt_in - 1]], lvl.in_dims[lvl.cnt_in - 1] * sizeof(double));
+                memcpy(&f_out[out_offs[npairs]], &f_in[in_offs[lvl.cnt_in - 1]], lvl.in_dims[lvl.cnt_in - 1] * sizeof(double));
             }
-
-            f_cursor += next_offs[n_out];
-            u_cursor += next_offs[n_out];
         }
 
         // Solve root (I - B_root) u_root = f_root
-        double *u_root = lvl_u_ptrs[m_nlevels];
-        const double *f_root = lvl_f_ptrs[m_nlevels];
+        double *u_root = m_u_work + m_root_vec_off;
+        const double *f_root = m_f_work + m_root_vec_off;
         memcpy(u_root, f_root, m_root_dim * sizeof(double));
         int info = 0;
         dgetrs("N", (int)m_root_dim, 1, m_root_mat, (int)m_root_dim, m_root_ipiv, u_root, (int)m_root_dim, &info);
@@ -313,13 +293,14 @@ namespace TWIST::Modulating
         // Backward substitution sweep
         for (size_t l = m_nlevels; l-- > 0;) {
             const TreeLevel &lvl = m_levels[l];
-            const double *u_in = lvl_u_ptrs[l + 1];
-            const double *f_out_prev = lvl_f_ptrs[l];
-            double *u_out = lvl_u_ptrs[l];
-            const auto &offs_cur = all_offs[l];
-            const auto &offs_next = all_offs[l + 1];
-
+            const size_t next_vec_off = (l + 1 < m_nlevels) ? m_levels[l + 1].vec_off : m_root_vec_off;
+            const double *u_in = m_u_work + next_vec_off;
+            const double *f_out_prev = m_f_work + lvl.vec_off;
+            double *u_out = m_u_work + lvl.vec_off;
+            const size_t *offs_cur = lvl.in_offs;
+            const size_t *offs_next = lvl.out_offs;
             const size_t npairs = lvl.npairs;
+
             for (size_t j = 0; j < npairs; j++) {
                 memcpy(&u_out[offs_cur[2 * j + 1]], &u_in[offs_next[j]], lvl.in_dims[2 * j + 1] * sizeof(double));
             }
@@ -338,7 +319,7 @@ namespace TWIST::Modulating
             }
         }
 
-        memcpy(u, lvl_u_ptrs[0], m_total_dim * sizeof(double));
+        memcpy(u, m_u_work, m_total_dim * sizeof(double));
     }
 
     // =========================================================================

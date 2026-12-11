@@ -241,6 +241,9 @@ namespace TWIST::Modulating
         m_two_level_precond.freeBuffers();
         m_direct_precond.freeBuffers();
         m_direct_lag_count = 0;
+        m_last_pc_build_time = 0.0;
+        m_gmres_time_since_pc = 0.0;
+        m_last_gmres_iters = 0;
 
         if (m_end_offsets) {
             free(m_end_offsets);
@@ -416,6 +419,9 @@ namespace TWIST::Modulating
             m_two_level_precond.invalidate();
             m_direct_precond.invalidate();
             m_direct_lag_count = 0;
+            m_last_pc_build_time = 0.0;
+            m_gmres_time_since_pc = 0.0;
+            m_last_gmres_iters = 0;
         }
         if (m_condensers != nullptr) {
             for (size_t n = 0; n < m_nt; n++) {
@@ -1075,13 +1081,17 @@ namespace TWIST::Modulating
                     m_two_level_precond.update(m_nt, M, ws_arr, we_arr, m_slices, m_st, m_y_stages, m_dtau, m_T, m_p, true);
                 }
                 else if (m_precond_mode == PrecondMode::DirectLagged) {
-                    const bool need_refresh = !m_direct_precond.isReady() || (m_direct_precond.nt() != m_nt) || (m_direct_precond.numWindows() != M) || (m_direct_lag_count >= m_direct_lag_max);
+                    const bool adaptive_stale = (m_last_gmres_iters > 30) && (m_last_pc_build_time > 0.0) && (m_gmres_time_since_pc > 1.5 * m_last_pc_build_time);
+                    const bool need_refresh = !m_direct_precond.isReady() || (m_direct_precond.nt() != m_nt) || (m_direct_precond.numWindows() != M) || (m_direct_lag_count >= m_direct_lag_max) || adaptive_stale;
                     if (need_refresh) {
+                        const double t_db0 = omp_get_wtime();
                         bool direct_fast = true;
                         if (const char *ev = getenv("TWIST_HOPF_DIRECT_FAST")) {
                             direct_fast = (ev[0] != '\0' && ev[0] != '0');
                         }
                         m_direct_precond.update(m_nt, M, ws_arr, we_arr, m_slices, m_condensers, m_transfers, direct_fast);
+                        m_last_pc_build_time = omp_get_wtime() - t_db0;
+                        m_gmres_time_since_pc = 0.0;
                         m_direct_lag_count = 1;
                     }
                     else {
@@ -1243,15 +1253,76 @@ namespace TWIST::Modulating
 
             memset(vt_g_win, 0, (3 * M + 9 * M) * sizeof(double));
 
+            const bool use_window_avg_border = (getenv("TWIST_HOPF_LUMP_OLD") == nullptr || atoi(getenv("TWIST_HOPF_LUMP_OLD")) == 0);
+            memset(V_win_lumped, 0, 3 * W_end * sizeof(double));
             for (size_t w = 0; w < M; w++) {
                 const size_t e = end_idx[w];
                 const size_t ns_e = m_slices[e].n_space;
                 const double scale_w = win_dtau[w] / m_dtau[e];
                 for (size_t i = 0; i < ns_e; i++) {
                     w_weights[w_offs[w] + i] = m_weights_end[m_end_offsets[e] + i] * scale_w;
-                    V_win_lumped[0 * W_end + w_offs[w] + i] = m_g_space[m_end_offsets[e] + i];
-                    V_win_lumped[1 * W_end + w_offs[w] + i] = m_g_time[m_end_offsets[e] + i];
-                    V_win_lumped[2 * W_end + w_offs[w] + i] = row3_Y[m_end_offsets[e] + i];
+                }
+                if (!use_window_avg_border) {
+                    for (size_t i = 0; i < ns_e; i++) {
+                        V_win_lumped[0 * W_end + w_offs[w] + i] = m_g_space[m_end_offsets[e] + i];
+                        V_win_lumped[1 * W_end + w_offs[w] + i] = m_g_time[m_end_offsets[e] + i];
+                        V_win_lumped[2 * W_end + w_offs[w] + i] = row3_Y[m_end_offsets[e] + i];
+                    }
+                }
+            }
+            if (use_window_avg_border) {
+                double *tmp_v = win_cur_buf; // length >= max_ns
+                for (size_t w = 0; w < M; w++) {
+                    const size_t prev_w = (w == 0) ? (M - 1) : (w - 1);
+                    const size_t e_cur = end_idx[w];
+                    const size_t e_prev = end_idx[prev_w];
+                    const size_t ns_cur = m_slices[e_cur].n_space;
+                    const size_t ns_prev = m_slices[e_prev].n_space;
+                    const double inv_dt_cur = (win_dtau[w] > 0.0) ? (1.0 / win_dtau[w]) : 1.0;
+                    const double inv_dt_prev = (win_dtau[prev_w] > 0.0) ? (1.0 / win_dtau[prev_w]) : 1.0;
+                    const double *g_ptrs[3] = { m_g_space, m_g_time, row3_Y };
+                    double tau_acc = 0.0;
+                    for (size_t n = w_start[w]; n < w_end[w]; n++) {
+                        tau_acc += m_dtau[n];
+                        const double theta = std::clamp(tau_acc * inv_dt_cur, 0.0, 1.0);
+                        const double fac_cur = (m_dtau[n] * inv_dt_cur) * theta;
+                        const double fac_prev = (m_dtau[n] * inv_dt_prev) * (1.0 - theta);
+                        const size_t off_n = m_end_offsets[n];
+                        SparseDenseOutputOp op_cur, op_prev;
+                        const bool need_cur = (fac_cur > 0.0);
+                        const bool need_prev = (fac_prev > 0.0);
+                        if (need_cur && n != e_cur) {
+                            op_cur.build(m_slices[n], m_slices[e_cur]);
+                        }
+                        if (need_prev && n != e_prev) {
+                            op_prev.build(m_slices[n], m_slices[e_prev]);
+                        }
+                        for (size_t q = 0; q < 3; q++) {
+                            const double *gn = &g_ptrs[q][off_n];
+                            if (need_cur) {
+                                const double *src_c = gn;
+                                if (n != e_cur && !op_cur.is_identity) {
+                                    op_cur.apply(gn, tmp_v);
+                                    src_c = tmp_v;
+                                }
+                                double *dst_c = &V_win_lumped[q * W_end + w_offs[w]];
+                                for (size_t i = 0; i < ns_cur; i++) {
+                                    dst_c[i] += fac_cur * src_c[i];
+                                }
+                            }
+                            if (need_prev) {
+                                const double *src_p = gn;
+                                if (n != e_prev && !op_prev.is_identity) {
+                                    op_prev.apply(gn, tmp_v);
+                                    src_p = tmp_v;
+                                }
+                                double *dst_p = &V_win_lumped[q * W_end + w_offs[prev_w]];
+                                for (size_t i = 0; i < ns_prev; i++) {
+                                    dst_p[i] += fac_prev * src_p[i];
+                                }
+                            }
+                        }
+                    }
                 }
             }
             w_weights[W_end + 0] = w0;
@@ -1599,6 +1670,8 @@ namespace TWIST::Modulating
                             direct_fast = (ev[0] != '\0' && ev[0] != '0');
                         }
                         m_direct_precond.update(m_nt, M, w_start, w_end, m_slices, m_condensers, m_transfers, direct_fast);
+                        m_last_pc_build_time = omp_get_wtime() - t_pu0;
+                        m_gmres_time_since_pc = 0.0;
                         m_direct_lag_count = 1;
                     }
                     else {
@@ -1775,10 +1848,39 @@ namespace TWIST::Modulating
             const int try_max = (M == 1 && W_end <= 1024) ? std::min(maxiter, 60) : maxiter;
             const int restart = ensureGmresWorkspace(W_tot, m_outer_gmres_dim);
             const bool need_rec_recompute = m_rec_c_stale || (m_last_rec_row3 != row3_Y);
-            const int status = TWIST::Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
+            int status = TWIST::Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
             m_rec_c_stale = false;
             m_last_rec_row3 = row3_Y;
             m_timing.n_gmres_iters += (size_t)niters;
+            if (status != 0 && use_pc && m_precond_mode == PrecondMode::DirectLagged && m_direct_lag_count > 1) {
+                // Stale lagged preconditioner caused non-convergence; refresh once and retry from current iterate
+                const double t_pu_r = omp_get_wtime();
+                bool direct_fast = true;
+                if (const char *ev = getenv("TWIST_HOPF_DIRECT_FAST")) {
+                    direct_fast = (ev[0] != '\0' && ev[0] != '0');
+                }
+                m_direct_precond.update(m_nt, M, w_start, w_end, m_slices, m_condensers, m_transfers, direct_fast);
+                m_direct_lag_count = 1;
+                const double dt_pu_r = omp_get_wtime() - t_pu_r;
+                m_last_pc_build_time = dt_pu_r;
+                m_gmres_time_since_pc = 0.0;
+                m_timing.t_precond_update += dt_pu_r;
+                gmres_pc_build_time += dt_pu_r;
+                memcpy(S3_win, D_tilde, 9 * sizeof(double));
+                for (size_t q = 0; q < 3; q++) {
+                    const double *Uq = &J_win_end[q * W_end];
+                    double *MUq = &Minv_U_win[q * W_end];
+                    apply_win_pc(Uq, MUq);
+                    S3_win[q * 3 + 0] -= win_dot(&V_win_lumped[0 * W_end], MUq);
+                    S3_win[q * 3 + 1] -= win_dot(&V_win_lumped[1 * W_end], MUq);
+                    S3_win[q * 3 + 2] -= win_dot(&V_win_lumped[2 * W_end], MUq);
+                }
+                dgetrf(3, 3, S3_win, 3, ipiv_w, &info_w);
+                int retry_iters = 0;
+                status = TWIST::Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &retry_iters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, false, local_rtol, verbose, true);
+                niters += retry_iters;
+                m_timing.n_gmres_iters += (size_t)retry_iters;
+            }
             if (status != 0 && M == 1 && W_end <= 1024) {
                 const double t_d0 = omp_get_wtime();
                 const bool d_ok = solve_direct_single_window();
@@ -1830,7 +1932,10 @@ namespace TWIST::Modulating
                 *out_prop_filled = (out_prop_stages != nullptr);
             }
             m_timing.t_gmres_reconstruct += omp_get_wtime() - t_rec0;
-            m_timing.t_gmres_total += (omp_get_wtime() - t_gmres_start) - gmres_pc_build_time;
+            const double dt_gmres_solve = (omp_get_wtime() - t_gmres_start) - gmres_pc_build_time;
+            m_timing.t_gmres_total += dt_gmres_solve;
+            m_gmres_time_since_pc += dt_gmres_solve;
+            m_last_gmres_iters = niters;
             TWIST_MARK_END("hopf_gmres");
             (void)status;
             return niters;
@@ -1991,10 +2096,24 @@ namespace TWIST::Modulating
         double *sol_Y = (double *)malloc(m_total_end * sizeof(double));
         double sol_p[3];
 
+        const bool allow_chord = (getenv("TWIST_HOPF_NO_CHORD") == nullptr || atoi(getenv("TWIST_HOPF_NO_CHORD")) == 0);
+        const bool use_ew2 = (getenv("TWIST_HOPF_EW2") != nullptr && atoi(getenv("TWIST_HOPF_EW2")) != 0);
+        double eta_max = 1e-2;
+        if (const char *ev = getenv("TWIST_HOPF_ETA_MAX")) {
+            if (ev[0] != '\0') {
+                char *end = nullptr;
+                const double v = strtod(ev, &end);
+                if (end != ev && v > 0.0 && v <= 0.5 && std::isfinite(v)) {
+                    eta_max = v;
+                }
+            }
+        }
+        double prev_eta = eta_max;
+
         for (int iter = 0; iter < max_iter; iter++) {
             m_timing.n_newton_iters++;
             m_last_newton_iters = iter + 1;
-            const bool use_chord = (!force_full_next && iter >= 1 && damp == 1.0 && norm_res < 0.1 * prev_norm_res && m_last_delta_norm < 1e-2 && chord_count < 2);
+            const bool use_chord = (allow_chord && !force_full_next && iter >= 1 && damp == 1.0 && norm_res < 0.1 * prev_norm_res && m_last_delta_norm < 1e-2 && chord_count < 2);
             if (use_chord) {
                 updateCondensedRHSOnly(m_G);
                 chord_count++;
@@ -2006,8 +2125,18 @@ namespace TWIST::Modulating
                 force_full_next = false;
             }
 
-            // Eisenstat-Walker forcing
-            const double rtol_gmres = std::clamp(0.1 * norm_res, 1e-11, 1e-2);
+            // Inexact Newton forcing term (Eisenstat-Walker)
+            double rtol_gmres = std::clamp(0.1 * norm_res, 1e-11, eta_max);
+            if (use_ew2 && iter >= 1 && prev_norm_res > 0.0) {
+                const double ratio = norm_res / prev_norm_res;
+                double eta = 0.9 * ratio * ratio;
+                const double safeguard = 0.9 * prev_eta * prev_eta;
+                if (safeguard > 0.1) {
+                    eta = std::max(eta, safeguard);
+                }
+                rtol_gmres = std::clamp(std::min(eta, 0.1 * norm_res), 1e-11, eta_max);
+            }
+            prev_eta = rtol_gmres;
             const double local_rtol = std::clamp(0.01 * rtol_gmres, 1e-12, 1e-7);
             const double neg_Rp[3] = { -Rp[0], -Rp[1], -Rp[2] };
             bool prop_filled = false;

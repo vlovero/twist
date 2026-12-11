@@ -17,7 +17,7 @@ namespace TWIST::Krylov
     inline size_t gmres_lwork(size_t n, int restart)
     {
         const size_t m = (size_t)restart;
-        return (2 * m + 4) * n + (m + 1) * m + 5 * m + 4;
+        return (m + 5) * n + (m + 1) * m + 5 * m + 4;
     }
 
     namespace detail
@@ -57,8 +57,7 @@ namespace TWIST::Krylov
         const size_t m = (size_t)restart;
         const size_t ldh = m + 1;
         double *V = work;             // (m + 1) * n
-        double *Z = V + (m + 1) * n;  // m * n
-        double *H = Z + m * n;        // (m + 1) * m
+        double *H = V + (m + 1) * n;  // (m + 1) * m
         double *cs = H + (m + 1) * m; // m
         double *sn = cs + m;          // m
         double *g = sn + m;           // m + 1
@@ -67,6 +66,7 @@ namespace TWIST::Krylov
         double *r = h_corr + m;       // n
         double *w = r + n;            // n
         double *w_w = w + n;          // n
+        double *z_tmp = w_w + n;      // n (reused for M(v_j) and end-of-cycle M(V * y))
 
         auto w_dot = [n, weights](const RP(double) u, const RP(double) v) -> double {
             double acc = 0.0;
@@ -146,11 +146,10 @@ namespace TWIST::Krylov
 
             for (int j = 0; j < restart && total_iters < maxiter; j++) {
                 double *vj = &V[(size_t)j * n];
-                double *zj = &Z[(size_t)j * n];
                 double *hj = &H[(size_t)j * ldh];
                 memset(hj, 0, ldh * sizeof(double));
 
-                if (detail::invoke_with_tol(M, vj, zj, n, -1.0) != 0) {
+                if (detail::invoke_with_tol(M, vj, z_tmp, n, -1.0) != 0) {
                     if (niters) {
                         *niters = total_iters;
                     }
@@ -159,7 +158,7 @@ namespace TWIST::Krylov
                     }
                     return -2;
                 }
-                if (detail::invoke_with_tol(A, zj, w, n, -1.0) != 0) {
+                if (detail::invoke_with_tol(A, z_tmp, w, n, -1.0) != 0) {
                     if (niters) {
                         *niters = total_iters;
                     }
@@ -256,7 +255,19 @@ namespace TWIST::Krylov
             }
 
             if (k_used > 0) {
-                dgemv("N", (int)n, k_used, 1.0, Z, (int)n, y, 1, 1.0, x, 1);
+                dgemv("N", (int)n, k_used, 1.0, V, (int)n, y, 1, 0.0, w, 1);
+                if (detail::invoke_with_tol(M, w, z_tmp, n, -1.0) != 0) {
+                    if (niters) {
+                        *niters = total_iters;
+                    }
+                    if (own_work) {
+                        free(work);
+                    }
+                    return -2;
+                }
+                for (size_t q = 0; q < n; q++) {
+                    x[q] += z_tmp[q];
+                }
             }
 
             if (!verify_residual && converged && total_iters <= restart && rtol >= 1e-8) {
@@ -278,7 +289,7 @@ namespace TWIST::Krylov
                 r[q] = b[q] - w[q];
             }
             beta = w_norm(r);
-            if (beta <= target_tol || (converged && beta <= 10.0 * target_tol)) {
+            if (beta <= target_tol || (converged && beta <= 2.0 * target_tol)) {
                 status = 0;
                 break;
             }
@@ -621,6 +632,8 @@ namespace TWIST::Krylov
 
             int k_used = 0;
             bool converged = false;
+            bool used_inexact = false;
+            const double max_iter_tol = std::max(base_local_rtol, std::min(1e-5, 0.1 * rtol));
 
             for (int j = 0; j < cycle_dim && total_iters < maxiter; j++) {
                 double *vj = &V[(size_t)j * n];
@@ -630,10 +643,13 @@ namespace TWIST::Krylov
                 memset(hj, 0, ldh * sizeof(double));
                 memset(hj_o, 0, ldh * sizeof(double));
 
-                // Inexact Krylov tolerance relaxation (Simoncini & Szyld)
+                // Conservative inexact Krylov tolerance relaxation (Simoncini & Szyld)
                 const double prev_res = std::abs(g[j]);
                 const double cur_ratio = std::max(1e-15, prev_res / std::max(1e-30, beta0));
-                const double iter_tol = std::clamp(base_local_rtol / cur_ratio, base_local_rtol, 1e-4);
+                const double iter_tol = std::clamp(0.1 * base_local_rtol / cur_ratio, base_local_rtol, max_iter_tol);
+                if (iter_tol > base_local_rtol) {
+                    used_inexact = true;
+                }
 
                 if (method == KrylovMethod::LGMRES && k_lgm > 0 && j >= m_arn) {
                     const size_t l_idx = (size_t)(j - m_arn);
@@ -965,7 +981,7 @@ namespace TWIST::Krylov
                 }
             }
 
-            if (!verify_residual && converged && total_iters <= restart && rtol >= 1e-8) {
+            if (!verify_residual && !used_inexact && converged && total_iters <= restart && rtol >= 1e-8) {
                 status = 0;
                 break;
             }
@@ -984,7 +1000,7 @@ namespace TWIST::Krylov
                 r[q] = b[q] - w[q];
             }
             beta = w_norm(r);
-            if (beta <= target_tol || (converged && beta <= 10.0 * target_tol)) {
+            if (beta <= target_tol || (converged && beta <= 2.0 * target_tol)) {
                 status = 0;
                 break;
             }

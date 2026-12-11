@@ -50,8 +50,8 @@ struct HopfArgs : public argparse::Args
 
     std::optional<int> &nthreads = kwarg("nthreads", "number of OpenMP threads");
     HopfPrecondOption &precond = kwarg("precond", "space-time preconditioner mode").set_default(HopfPrecondOption::direct_lagged);
-    TWIST::Krylov::KrylovMethod &outer_solver = kwarg("outer-solver", "outer Krylov solver for bordered system").set_default(TWIST::Krylov::KrylovMethod::FGMRES);
-    HopfLocalSolverOption &local_solver = kwarg("local-solver", "per-element Radau stage linear solver").set_default(HopfLocalSolverOption::hw);
+    TWIST::Krylov::KrylovMethod &outer_solver = kwarg("outer-solver", "outer Krylov solver for bordered system").set_default(TWIST::Krylov::KrylovMethod::GMRES);
+    HopfLocalSolverOption &local_solver = kwarg("local-solver", "per-element Radau stage linear solver").set_default(HopfLocalSolverOption::hybrid_umf);
     int &gmres_dim = kwarg("gmres-dim", "outer Krylov subspace / restart dimension").set_default(100);
     std::optional<int> &windows = kwarg("windows", "number of multiple-shooting windows (auto-selected if omitted)");
     int &direct_lag = kwarg("direct-lag", "max solves before refreshing direct_lagged preconditioner").set_default(16);

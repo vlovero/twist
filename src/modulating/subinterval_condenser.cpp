@@ -16,7 +16,7 @@ namespace TWIST::Modulating
 
     LocalStageSolverMode default_local_stage_solver_mode()
     {
-        return LocalStageSolverMode::HairerWanner;
+        return LocalStageSolverMode::HybridUmfpack;
     }
 
     const char *local_stage_solver_mode_name(LocalStageSolverMode mode)
@@ -389,7 +389,8 @@ namespace TWIST::Modulating
                     }
                 }
             }
-            const double thresh = read_nonneg_double_env("TWIST_HOPF_HYBRID_UMF_THRESH", 1e9);
+            const double default_thresh = (st <= 4) ? 25.0 : 1000.0;
+            const double thresh = read_nonneg_double_env("TWIST_HOPF_HYBRID_UMF_THRESH", default_thresh);
             if (m_triggered_local_gmres || dtau_T * max_dj >= thresh) {
                 m_active_umf = true;
                 m_triggered_local_gmres = false;
@@ -1530,7 +1531,7 @@ namespace TWIST::Modulating
             return 0;
         };
         int local_nit = 0;
-        const int maxiter = std::max(32, restart);
+        const int maxiter = std::max(64, 4 * restart);
         m_stat_gmres_fallbacks++;
         m_triggered_local_gmres = true;
         const bool use_wts = m_active_bgs;
