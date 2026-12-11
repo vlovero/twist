@@ -17,9 +17,17 @@
 
 namespace TWIST::Modulating
 {
-    // Maximum Krylov subspace dimension (restart) for outer bordered GMRES.
-    // Initialized from TWIST_HOPF_OUTER_GMRES_DIM (default 100).
-    extern int hopf_outer_gmres_subspace_dim;
+    /// @brief Solver and preconditioner configuration for HopfBranchSolver.
+    struct HopfSolverConfig
+    {
+        PrecondMode precond_mode = PrecondMode::DirectLagged;
+        TWIST::Krylov::KrylovMethod outer_solver = TWIST::Krylov::KrylovMethod::FGMRES;
+        LocalStageSolverMode local_solver = LocalStageSolverMode::HairerWanner;
+        int outer_gmres_dim = 100;
+        int direct_lag_max = 16;
+        int outer_recycle_k = 6;
+        size_t user_win_M = 0; // 0 = auto-select window count
+    };
 
     struct HopfTimingStats
     {
@@ -117,6 +125,11 @@ namespace TWIST::Modulating
 
         void setSerializationFileAndIndex(H5::H5File &file, int index);
         void setSerializationTarget(H5::H5File &file, const std::string &branch_group_path, int index);
+
+        /**
+         * @brief Apply linear solver and preconditioner configuration to this solver instance.
+         */
+        void setSolverConfig(const HopfSolverConfig &cfg);
 
         // Accessors
         size_t nt() const
@@ -273,8 +286,9 @@ namespace TWIST::Modulating
         RealSchurSpaceTimePrecond m_precond;
         TwoLevelTreePrecond m_two_level_precond;
         DirectTreePrecond m_direct_precond;
-        PrecondMode m_precond_mode = (getenv("TWIST_HOPF_PRECOND") != nullptr) ? parse_precond_mode(getenv("TWIST_HOPF_PRECOND")) : PrecondMode::DirectLagged;
-        int m_direct_lag_max = read_positive_int_env("TWIST_HOPF_DIRECT_LAG", 16);
+        PrecondMode m_precond_mode = PrecondMode::DirectLagged;
+        LocalStageSolverMode m_local_solver_mode = LocalStageSolverMode::HairerWanner;
+        int m_direct_lag_max = 16;
         mutable int m_direct_lag_count = 0;
 
         size_t *m_end_offsets = nullptr;   // length m_nt + 1
@@ -318,8 +332,9 @@ namespace TWIST::Modulating
         double *m_Minv_U = nullptr;        // 3 * m_total_end (P_ST^(-1) * J_Yp)
         double *m_bord_rhs = nullptr;      // m_total_end + 3
         double *m_bord_sol = nullptr;      // m_total_end + 3
-        double *m_gmres_work = nullptr;    // gmres_lwork(m_total_end + 3, hopf_outer_gmres_subspace_dim)
+        double *m_gmres_work = nullptr;    // gmres_lwork(m_total_end + 3, m_outer_gmres_dim)
         size_t m_gmres_work_cap = 0;
+        int m_outer_gmres_dim = 100;
 
         double *m_stage_scratch = nullptr; // per-thread/general scratch
         size_t m_stage_scratch_cap = 0;
@@ -333,12 +348,13 @@ namespace TWIST::Modulating
         size_t m_direct_work_cap = 0;
         int *m_direct_ipiv = nullptr;
         size_t m_direct_ipiv_cap = 0;
+        size_t m_user_win_M = 0;
         mutable size_t m_win_M = 0;
         mutable size_t m_gmres_calls = 0;
         mutable size_t m_win_J_cached_M = 0;
         mutable bool m_win_J_cache_valid = false;
-        TWIST::Krylov::KrylovMethod m_outer_krylov_method = (getenv("TWIST_HOPF_OUTER_SOLVER") != nullptr) ? TWIST::Krylov::parse_krylov_method(getenv("TWIST_HOPF_OUTER_SOLVER")) : TWIST::Krylov::KrylovMethod::FGMRES;
-        int m_outer_recycle_k = read_positive_int_env("TWIST_HOPF_RECYCLE_K", 6);
+        TWIST::Krylov::KrylovMethod m_outer_krylov_method = TWIST::Krylov::KrylovMethod::FGMRES;
+        int m_outer_recycle_k = 6;
         mutable TWIST::Krylov::GmresRecycleState m_krylov_rec;
         mutable bool m_rec_c_stale = true;
         mutable const double *m_last_rec_row3 = nullptr;

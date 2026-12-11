@@ -43,6 +43,7 @@ int ContinuationArgs::run()
     else {
         collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib, standing_wave);
     }
+    collocator.setLinearSolver(linear_solver);
 
     {
         simdjson::dom::parser parser;

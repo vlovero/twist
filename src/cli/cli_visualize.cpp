@@ -24,6 +24,10 @@ int VisualizeArgs::run()
         fmt::println("Only {} labels specified but provided {} files", dispersion_labels.value().size(), files.size());
         return 1;
     }
+    if (apd_sample <= 1) {
+        fmt::println("--apd-sample must be greater than 1");
+        return 1;
+    }
     for (const auto &file : files) {
         verify_hdf5_file(file);
         cmd.emplace_back(file);
@@ -104,6 +108,10 @@ int VisualizeArgs::run()
         cmd.emplace_back(fmt::format("--starting-extents {}", fmt::join(starting_extents.value(), " ")));
     }
     cmd.emplace_back(fmt::format("--apd-value {}", apd_value));
+    if (apd_thresh) {
+        cmd.emplace_back(fmt::format("--apd-thresh {:.15g}", apd_thresh.value()));
+    }
+    cmd.emplace_back(fmt::format("--apd-sample {}", apd_sample));
     cmd.emplace_back(fmt::format("--dispersion-mode {}", dispersion_mode));
     cmd.emplace_back(fmt::format("--stable-color {}", stable_color));
     cmd.emplace_back(fmt::format("--unstable-color {}", unstable_color));

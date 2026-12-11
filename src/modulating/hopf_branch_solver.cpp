@@ -19,8 +19,6 @@
 
 namespace TWIST::Modulating
 {
-    int hopf_outer_gmres_subspace_dim = read_positive_int_env("TWIST_HOPF_OUTER_GMRES_DIM", 100);
-
     namespace
     {
         void eval_slice_spatial_deriv(const SpatialSlice &slice, const double *Y, double *dY_dxi)
@@ -168,6 +166,13 @@ namespace TWIST::Modulating
         m_T_prev = other.m_T_prev;
         m_T_scale = other.m_T_scale;
         m_alpha_prev = other.m_alpha_prev;
+        m_precond_mode = other.m_precond_mode;
+        m_local_solver_mode = other.m_local_solver_mode;
+        m_direct_lag_max = other.m_direct_lag_max;
+        m_outer_krylov_method = other.m_outer_krylov_method;
+        m_outer_recycle_k = other.m_outer_recycle_k;
+        m_outer_gmres_dim = other.m_outer_gmres_dim;
+        m_user_win_M = other.m_user_win_M;
         m_win_M = other.m_win_M;
         m_serialization_index = other.m_serialization_index;
         m_serialization_file = other.m_serialization_file;
@@ -394,6 +399,31 @@ namespace TWIST::Modulating
         m_total_stages = 0;
     }
 
+    void HopfBranchSolver::setSolverConfig(const HopfSolverConfig &cfg)
+    {
+        const bool precond_changed = (m_precond_mode != cfg.precond_mode);
+        m_precond_mode = cfg.precond_mode;
+        m_outer_krylov_method = cfg.outer_solver;
+        m_local_solver_mode = cfg.local_solver;
+        m_outer_gmres_dim = std::max(1, cfg.outer_gmres_dim);
+        m_direct_lag_max = std::max(1, cfg.direct_lag_max);
+        m_outer_recycle_k = std::max(1, cfg.outer_recycle_k);
+        m_user_win_M = cfg.user_win_M;
+        m_win_M = 0;
+        m_win_J_cache_valid = false;
+        if (precond_changed) {
+            m_precond.invalidate();
+            m_two_level_precond.invalidate();
+            m_direct_precond.invalidate();
+            m_direct_lag_count = 0;
+        }
+        if (m_condensers != nullptr) {
+            for (size_t n = 0; n < m_nt; n++) {
+                m_condensers[n].setMode(m_local_solver_mode);
+            }
+        }
+    }
+
     void HopfBranchSolver::allocateForGrid(size_t nt, size_t st, const size_t *slice_nnodes, bool preserve_direct_precond)
     {
         if (m_nt != nt) {
@@ -403,6 +433,9 @@ namespace TWIST::Modulating
             m_slices = new SpatialSlice[nt];
             m_transfers = new SparseDenseOutputOp[nt];
             m_condensers = new SubintervalCondenser[nt];
+            for (size_t n = 0; n < nt; n++) {
+                m_condensers[n].setMode(m_local_solver_mode);
+            }
             m_tau = (double *)realloc(m_tau, (nt + 1) * sizeof(double));
             m_dtau = (double *)realloc(m_dtau, nt * sizeof(double));
             m_end_offsets = (size_t *)realloc(m_end_offsets, (nt + 1) * sizeof(size_t));
@@ -449,7 +482,7 @@ namespace TWIST::Modulating
         m_bord_rhs = (double *)realloc(m_bord_rhs, (total_end + 3) * sizeof(double));
         m_bord_sol = (double *)realloc(m_bord_sol, (total_end + 3) * sizeof(double));
 
-        ensureGmresWorkspace(total_end + 3, hopf_outer_gmres_subspace_dim);
+        ensureGmresWorkspace(total_end + 3, m_outer_gmres_dim);
 
         size_t max_ns = 0;
         for (size_t n = 0; n < nt; n++) {
@@ -1091,11 +1124,8 @@ namespace TWIST::Modulating
         if (m_nt <= 4) {
             return m_nt;
         }
-        if (const char *env_m = getenv("TWIST_WIN_M")) {
-            const long val = std::atol(env_m);
-            if (val > 0) {
-                return std::clamp<size_t>((size_t)val, 1, m_nt);
-            }
+        if (m_user_win_M > 0) {
+            return std::clamp<size_t>(m_user_win_M, 1, m_nt);
         }
         size_t max_ns = 0;
         for (size_t n = 0; n < m_nt; n++) {
@@ -1743,7 +1773,7 @@ namespace TWIST::Modulating
 
             int niters = 0;
             const int try_max = (M == 1 && W_end <= 1024) ? std::min(maxiter, 60) : maxiter;
-            const int restart = ensureGmresWorkspace(W_tot, hopf_outer_gmres_subspace_dim);
+            const int restart = ensureGmresWorkspace(W_tot, m_outer_gmres_dim);
             const bool need_rec_recompute = m_rec_c_stale || (m_last_rec_row3 != row3_Y);
             const int status = TWIST::Krylov::fgmres(A_win_op, M_win_op, W_tot, m_bord_sol, m_bord_rhs, w_weights, m_gmres_work, restart, try_max, rtol_win, 1e-13, &niters, m_outer_krylov_method, &m_krylov_rec, m_outer_recycle_k, need_rec_recompute, local_rtol, verbose, verify_res);
             m_rec_c_stale = false;
@@ -1915,7 +1945,7 @@ namespace TWIST::Modulating
         memset(m_bord_sol, 0, N_tot * sizeof(double));
 
         int niters = 0;
-        const int restart = ensureGmresWorkspace(N_tot, hopf_outer_gmres_subspace_dim);
+        const int restart = ensureGmresWorkspace(N_tot, m_outer_gmres_dim);
         const int status = TWIST::Krylov::gmres(A_op, M_op, N_tot, m_bord_sol, m_bord_rhs, m_weights_bord, m_gmres_work, restart, maxiter, rtol, 1e-13, &niters, verbose, verify_res);
         m_timing.n_gmres_iters += (size_t)niters;
 

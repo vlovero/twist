@@ -16,22 +16,6 @@ namespace TWIST::Modulating
 
     LocalStageSolverMode default_local_stage_solver_mode()
     {
-        const char *env = getenv("TWIST_HOPF_LOCAL_SOLVER");
-        if (!env || env[0] == '\0') {
-            return LocalStageSolverMode::HairerWanner;
-        }
-        if (strcasecmp(env, "bgs") == 0) {
-            return LocalStageSolverMode::BlockGaussSeidel;
-        }
-        if (strcasecmp(env, "hybrid") == 0) {
-            return LocalStageSolverMode::Hybrid;
-        }
-        if (strcasecmp(env, "umfpack") == 0) {
-            return LocalStageSolverMode::Umfpack;
-        }
-        if (strcasecmp(env, "hybrid_umf") == 0) {
-            return LocalStageSolverMode::HybridUmfpack;
-        }
         return LocalStageSolverMode::HairerWanner;
     }
 

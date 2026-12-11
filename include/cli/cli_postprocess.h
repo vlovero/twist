@@ -24,6 +24,8 @@ struct PostprocessArgs : public argparse::Args
     bool &get_length = flag("l,length", "compute how many solutions are stored in the given file(s)").set_default(false);
     TWIST::SpectrumStrategy &strategy = kwarg("spectrum-strategy", "Which algorithm to compute the spectrum").set_default(TWIST::SpectrumStrategy::shiftAndInvert);
     bool &use_less_memory = flag("less-memory", "Compute one spectrum or Floquet set at a time instead of many at once (assumes -s/--spectrum or -f/--floquet flag)").set_default(false);
+    bool &force = flag("force", "recompute existing spectra or Floquet multipliers without prompting").set_default(false);
+    bool &skip_existing = flag("skip-existing", "skip files/branches that already have spectra or Floquet multipliers without prompting").set_default(false);
 
     int run() override;
     void welcome() override;

@@ -90,6 +90,7 @@ int SolveArgs::run()
     else {
         collocator = load_collocator_from_spec_and_init(ncol, model, parameter_set, &lib, standing_wave);
     }
+    collocator.setLinearSolver(linear_solver);
     node = collocator.getNode();
 
     if (solve_init) {
@@ -328,10 +329,3 @@ void SolveArgs::welcome()
 {
     fmt::println("Refine traveling wave, compute spectrum, simulate");
 }
-
-// [N] MAKE_EQUISPACED: after last solve finished, resolve on uniformt grid using same num of grid points that solver finished with
-// [N] DUMP_COL_MAT: dump colmat into plain text file .dev/coo_tmp.dat
-// [N] DUMP_PENCIL: dump matrix pencil into hdf5 file, .dev/csc_tmp.h5
-// [Y] NO_USE_COL_MAT: do not use col_mat (falls back to UMFPack)
-// [Y] NO_USE_TREE_MAT: do not use tree mat (falls back to col_mat)
-// [N] SHOW_MONITOR_FUNCTION: show the monitor function every time the grid is adapted

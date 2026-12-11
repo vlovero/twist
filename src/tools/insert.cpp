@@ -2,6 +2,7 @@
 #include "collocator.h"
 #include "fmt/core.h"
 #include "indicators/progress_bar.hpp"
+#include "postprocess.h"
 #include "serialize.h"
 #include "tools/helpers.h"
 
@@ -91,8 +92,6 @@ auto create_ordering(const int noriginal, const std::vector<int> where)
 void insert_data(H5::H5File &main_file, H5::H5File &other_file)
 {
     using namespace indicators;
-    extern void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy);
-
 
     ptrdiff_t i, nsolutions_main, nsolutions_other;
     auto indices = get_insertion_indices(main_file, other_file, nsolutions_main, nsolutions_other);

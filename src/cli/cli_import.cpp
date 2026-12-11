@@ -122,28 +122,35 @@ std::tuple<ptrdiff_t, double *, double *> load_profiles_from_delimited(const std
 
     total_read = 0;
     line_num = 0;
-    while (true) {
-        // find next newline char
-        line_num++;
-        line_length = 0;
-        while (total_read < ntext) {
+    while (total_read < ntext) {
+        const int line_start = total_read;
+        while ((total_read < ntext) && (text[total_read] != '\n') && (text[total_read] != '\0')) {
             total_read++;
-            if ((text[total_read] == '\0') || (text[total_read] == '\n')) {
-                break;
-            }
-            line_length++;
         }
+        line_length = total_read - line_start;
+        if ((total_read < ntext) && (text[total_read] == '\n')) {
+            total_read++;
+        }
+        // Strip optional trailing '\r' for CRLF files
+        if ((line_length > 0) && (text[line_start + line_length - 1] == '\r')) {
+            line_length--;
+        }
+        line_num++;
 
-
-        buff.reserve(total_read + 1);
+        buff.reserve((size_t)line_length + 1);
         buff.clear();
         row.clear();
 
-        // loop over row and generate doubles
+        // Loop over row and parse doubles
         for (i = 0; i < line_length; i++) {
-            tmp = text[total_read - line_length + i];
+            tmp = text[line_start + i];
             if (tmp == delimiter) {
-                // convert to double and clear buffer
+                if constexpr (delimiter == ' ') {
+                    // Coalesce consecutive/leading spaces in whitespace-delimited .dat files
+                    if (buff.empty()) {
+                        continue;
+                    }
+                }
                 buff.emplace_back('\0');
                 row.emplace_back(atof(buff.data()));
                 buff.clear();
@@ -151,23 +158,26 @@ std::tuple<ptrdiff_t, double *, double *> load_profiles_from_delimited(const std
             }
             buff.emplace_back(tmp);
         }
-        // don't forget last value before new line
-        if (buff.size() != 0) {
-            // convert to double and clear buffer
+        // Parse final token on the line
+        if (!buff.empty()) {
             buff.emplace_back('\0');
             row.emplace_back(atof(buff.data()));
             buff.clear();
         }
-        else {
-            break;
+        // Skip empty / blank lines
+        if (row.empty()) {
+            continue;
         }
 
-        // make sure row matches expected dims
+        // Make sure row matches expected dimensions
         if (row.size() != (size_t)(nstates + 1)) {
-            throw std::runtime_error(fmt::format("on line {} there were only {} entries (expected {})", line_num, row.size(), nstates + 1));
+            free(text);
+            free(x);
+            free(y);
+            throw std::runtime_error(fmt::format("on line {} there were {} entries (expected {})", line_num, row.size(), nstates + 1));
         }
 
-        // add data to x and y;
+        // Add data to x and y
         nx++;
         if (nxcap < nx) {
             nxcap = std::max(nx, 2 * nxcap);
@@ -178,12 +188,8 @@ std::tuple<ptrdiff_t, double *, double *> load_profiles_from_delimited(const std
         memcpy(&y[(nx - 1) * nstates], &row[1], nstates * sizeof(double));
     }
 
+    free(text);
     fmt::println("loaded {} data points", nx);
-
-    // make sure x goes from 0 to L
-    for (i = 0; i < nx; i++) {
-        x[i] -= x[0];
-    }
 
     return { nx, x, y };
 }
@@ -284,69 +290,125 @@ void store_initial_wave(const std::string &name, const std::string &parameter_se
     serialize<double, 1>(group, "t", t, { Nx });
 }
 
-double estimate_wave_speed(func_t func, const ptrdiff_t nx, const ptrdiff_t ny, const double *x, const double *y, const double *p, const diffusion_t &diffusion)
+/**
+ * @brief Estimate the traveling wave speed c via L2 projection of c * U_x = D * U_xx + f(U; p).
+ *
+ * Resamples the periodic profile onto a uniform grid of (nx - 1) unique periodic points.
+ * When @p derivatives_included is true, @p y uses TWIST's interleaved layout (each diffusive
+ * variable immediately followed by its physical spatial derivative dU/dx); those derivatives
+ * are used directly for U_x and differentiated once for U_xx.
+ */
+double estimate_wave_speed(func_t func, const ptrdiff_t nx, const ptrdiff_t n_ode, const double *x, const double *y, const double *p, const diffusion_t &diffusion, const bool derivatives_included)
 {
+    const ptrdiff_t n_cols = derivatives_included ? (n_ode + (ptrdiff_t)diffusion.size()) : n_ode;
+    const ptrdiff_t n_per = nx - 1;
     double wave_speed, num, den, L, dx;
     double *x_interp, *y_interp, *G;
-    double first[ny];
-    ptrdiff_t i, j, nx_interp, jl, jc, jr;
+    double first[n_ode];
+    double state_i[n_ode];
+    ptrdiff_t state_col[n_ode];
+    double diff_coeff[n_ode];
+    bool is_diff[n_ode];
+    ptrdiff_t i, j, jl, jc, jr;
 
     fmt::println(COLOR_YELLOW "[Warning]: estimating the wave speed from only data can lead to bad initial approximations" COLOR_RESET);
 
+    for (j = 0; j < n_ode; j++) {
+        is_diff[j] = false;
+        diff_coeff[j] = 0.0;
+    }
+    for (const auto &[index, coeff] : diffusion) {
+        is_diff[index] = true;
+        diff_coeff[index] = coeff;
+    }
+    {
+        ptrdiff_t col = 0;
+        for (j = 0; j < n_ode; j++) {
+            state_col[j] = col;
+            col += (derivatives_included && is_diff[j]) ? 2 : 1;
+        }
+    }
+
     L = x[nx - 1] - x[0];
-    nx_interp = nx;
-    x_interp = (double *)malloc(nx_interp * sizeof(double));
-    y_interp = (double *)malloc(nx_interp * ny * sizeof(double));
-    G = (double *)malloc(nx_interp * ny * sizeof(double));
+    x_interp = (double *)malloc(n_per * sizeof(double));
+    y_interp = (double *)malloc(n_per * n_cols * sizeof(double));
+    G = (double *)malloc(n_per * n_ode * sizeof(double));
 
-    dx = L / (nx_interp - 1);
-    for (i = 0; i < nx_interp; i++) {
-        x_interp[i] = i * dx;
+    // Uniform periodic grid excluding the duplicated right endpoint x = L
+    dx = L / (double)n_per;
+    for (i = 0; i < n_per; i++) {
+        x_interp[i] = x[0] + (double)i * dx;
     }
-    interp(y_interp, nx_interp, x_interp, x, y, nx, ny);
-    for (i = 0; i < nx_interp; i++) {
-        func(&y_interp[i * ny], p, &G[i * ny]);
+    interp(y_interp, n_per, x_interp, x, y, nx, n_cols);
+
+    for (i = 0; i < n_per; i++) {
+        if (derivatives_included) {
+            for (j = 0; j < n_ode; j++) {
+                state_i[j] = y_interp[i * n_cols + state_col[j]];
+            }
+            func(state_i, p, &G[i * n_ode]);
+        }
+        else {
+            func(&y_interp[i * n_ode], p, &G[i * n_ode]);
+        }
     }
 
-    num = 0;
-    den = 0;
-    for (i = 0; i < nx_interp; i++) {
-        jl = ((i - 1) + nx_interp) % nx_interp;
+    num = 0.0;
+    den = 0.0;
+    for (i = 0; i < n_per; i++) {
+        jl = (i - 1 + n_per) % n_per;
         jc = i;
-        jr = (i + 1) % nx_interp;
+        jr = (i + 1) % n_per;
 
-        // get first derivative
-        for (j = 0; j < ny; j++) {
-            first[j] = (y[jr * ny + j] - y[jl * ny + j]) / (2 * dx);
+        if (derivatives_included) {
+            for (j = 0; j < n_ode; j++) {
+                const ptrdiff_t scol = state_col[j];
+                if (is_diff[j]) {
+                    const ptrdiff_t dcol = scol + 1;
+                    first[j] = y_interp[jc * n_cols + dcol];
+                    G[jc * n_ode + j] += diff_coeff[j] * (y_interp[jr * n_cols + dcol] - y_interp[jl * n_cols + dcol]) / (2.0 * dx);
+                }
+                else {
+                    first[j] = (y_interp[jr * n_cols + scol] - y_interp[jl * n_cols + scol]) / (2.0 * dx);
+                }
+            }
+        }
+        else {
+            // Centered first derivative on uniform periodic grid
+            for (j = 0; j < n_ode; j++) {
+                first[j] = (y_interp[jr * n_ode + j] - y_interp[jl * n_ode + j]) / (2.0 * dx);
+            }
+            // Centered second derivative for diffusive variables
+            for (const auto &[index, coeff] : diffusion) {
+                G[jc * n_ode + index] += coeff * (y_interp[jl * n_ode + index] - 2.0 * y_interp[jc * n_ode + index] + y_interp[jr * n_ode + index]) / (dx * dx);
+            }
         }
 
-        // get second derivative
-        for (auto &[index, coeff] : diffusion) {
-            G[jc * ny + index] += coeff * (y[jl * ny + index] - 2 * y[jc * ny + index] + y[jr * ny + index]) / (dx * dx);
-        }
-        num += inner(&G[jc * ny], first, ny);
-        den += inner(first, first, ny);
+        num += inner(&G[jc * n_ode], first, n_ode);
+        den += inner(first, first, n_ode);
     }
-    wave_speed = num / den;
 
     free(x_interp);
     free(y_interp);
+    free(G);
 
+    if (den <= 0.0 || !std::isfinite(den)) {
+        throw std::runtime_error("Cannot estimate wave speed from a spatially constant profile; pass -c/--wave-speed explicitly");
+    }
+
+    wave_speed = num / den;
     return wave_speed;
 }
 
 int ImportArgs::run()
 {
-    // TODO: wave speed, flag for already including derivatives
     double *x, *y, *u;
     ptrdiff_t i, nx;
     std::tuple<long, double *, double *> res;
 
     // get needed info from spec file (name, diffusion, num states)
-    auto [name, node, diffusion, L, func_ode, p, lib_handle] = load_needed_data(spec_path, parameter_set, wave_speed);
-    if (derivatives_included) {
-        node += diffusion.size();
-    }
+    auto [name, n_ode, diffusion, L, func_ode, p, lib_handle] = load_needed_data(spec_path, parameter_set, wave_speed);
+    const size_t n_cols = derivatives_included ? (n_ode + diffusion.size()) : n_ode;
 
     if (!std::filesystem::exists(data_path)) {
         throw std::runtime_error(fmt::format("{} does not exist", data_path));
@@ -354,19 +416,19 @@ int ImportArgs::run()
 
     switch (file_type) {
     case TWIST::TextFileTypes::csv:
-        res = load_profiles_from_delimited<','>(data_path, node);
+        res = load_profiles_from_delimited<','>(data_path, (int)n_cols);
         break;
     case TWIST::TextFileTypes::tsv:
-        res = load_profiles_from_delimited<'\t'>(data_path, node);
+        res = load_profiles_from_delimited<'\t'>(data_path, (int)n_cols);
         break;
     case TWIST::TextFileTypes::dat:
-        res = load_profiles_from_delimited<' '>(data_path, node);
+        res = load_profiles_from_delimited<' '>(data_path, (int)n_cols);
         break;
     case TWIST::TextFileTypes::npy:
-        res = load_profiles_from_npy(data_path, node);
+        res = load_profiles_from_npy(data_path, (int)n_cols);
         break;
     case TWIST::TextFileTypes::h5:
-        res = load_profiles_from_hdf5(data_path, node);
+        res = load_profiles_from_hdf5(data_path, (int)n_cols);
         break;
     default:
         throw std::runtime_error("Unsupported import file type");
@@ -376,40 +438,52 @@ int ImportArgs::run()
     x = std::get<1>(res);
     y = std::get<2>(res);
 
-    // make sure spatial periods match
-    if (x[nx - 1] != L) {
-        throw std::runtime_error("Domain length in data file does not match spatial period in JSON file");
+    if (nx < 2) {
+        free(x);
+        free(y);
+        throw std::runtime_error(fmt::format("Imported data file '{}' must contain at least 2 spatial points (found {})", data_path, nx));
     }
 
-    // wave speed estimate here
+    // Shift spatial grid so x[0] == 0 across all import formats
+    const double x0 = x[0];
+    for (i = 0; i < nx; i++) {
+        x[i] -= x0;
+    }
+
+    // Verify domain length matches JSON spatial_period within floating-point text tolerance
+    const double domain_len = x[nx - 1];
+    const double domain_tol = 1e-6 * std::max(1.0, std::abs(L));
+    if (domain_len <= 0.0 || std::abs(domain_len - L) > domain_tol) {
+        free(x);
+        free(y);
+        throw std::runtime_error(fmt::format("Domain length in data file ({:.12g}) does not match spatial period in JSON file ({:.12g})", domain_len, L));
+    }
+
+    // Estimate wave speed if not supplied on CLI
     if (!std::isfinite(wave_speed)) {
-        wave_speed = estimate_wave_speed(func_ode, nx, node, x, y, p.data(), diffusion);
+        wave_speed = estimate_wave_speed(func_ode, nx, (ptrdiff_t)n_ode, x, y, p.data(), diffusion, derivatives_included);
         fmt::println("estimated wave speed: {:.8e}", wave_speed);
-        if (derivatives_included) {
-            throw std::runtime_error("wave speed estimation not implemented when derivatives are included");
-        }
     }
 
-    // generate profile to store
+    // Generate profile to store (interleaved with diffusive derivatives)
     if (derivatives_included) {
         u = y;
     }
     else {
-        u = add_velocities(2, x, y, nx, node, diffusion);
+        u = add_velocities(2, x, y, nx, (ptrdiff_t)n_ode, diffusion);
     }
     for (i = 0; i < nx; i++) {
-        x[i] /= L;
+        x[i] /= domain_len;
     }
+    x[0] = 0.0;
+    x[nx - 1] = 1.0;
 
-    if (derivatives_included) {
-        node -= diffusion.size();
-    }
-    store_initial_wave(name, parameter_set, x, u, node, nx, wave_speed, diffusion);
+    store_initial_wave(name, parameter_set, x, u, n_ode, (size_t)nx, wave_speed, diffusion);
 
     free(x);
     free(y);
     if (!derivatives_included) {
-        free(u);
+        delete[] u;
     }
 
     return 0;

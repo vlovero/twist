@@ -20,7 +20,9 @@ struct VisualizeArgs : public argparse::Args
     bool &apply_transforms = flag("apply-transforms", "Apply specified transforms to any potentially transformed states");
     bool &stability_legend = flag("stability-legend", "Show a legend for the stability (if stability data available)");
 
-    int &apd_value = kwarg("apd-value", "(if --apd set) What precentage of APD to use").set_default(90);
+    int &apd_value = kwarg("apd-value", "(if --apd set) What percentage of APD to use").set_default(90);
+    std::optional<double> &apd_thresh = kwarg("apd-thresh", "(if --apd set) Absolute threshold value for APD calculation (overrides --apd-value)");
+    int &apd_sample = kwarg("apd-sample", "(if --apd set) Number of dense sample points for APD calculation").set_default(10000);
     std::string &dispersion_mode = kwarg("dispersion-mode", "Display mode for the dispersion curve. Usage: ('default' | 'multi:color1,color2,...' | 'cmap:name_of_color_map')").set_default("default");
     std::optional<std::string> &rc_file = kwarg("rc-file", "Path to an rc or mplstyle file for plot settings");
     std::optional<std::string> &save = kwarg("save", "Save figures to specified path if set");

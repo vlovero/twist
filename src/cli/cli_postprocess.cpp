@@ -12,6 +12,11 @@ int PostprocessArgs::run()
     std::vector<double> alphar, alphai, beta;
     std::string spectrum_file_path;
 
+    if (force && skip_existing) {
+        throw std::runtime_error("--force and --skip-existing are mutually exclusive");
+    }
+    const TWIST::ExistingDataPolicy existing_policy = force ? TWIST::ExistingDataPolicy::force : (skip_existing ? TWIST::ExistingDataPolicy::skip_existing : TWIST::ExistingDataPolicy::prompt);
+
     const std::string prefix = ".cache/spectrum_data";
     std::filesystem::create_directories(prefix);
 
@@ -60,11 +65,11 @@ int PostprocessArgs::run()
     if (spectrum) {
         if (!steady_files.empty()) {
             if (use_less_memory) {
-                evaluate_spectrum_for_each_solution_inplace(steady_files, strategy);
+                evaluate_spectrum_for_each_solution_inplace(steady_files, strategy, existing_policy);
             }
             else {
                 OpenBLASThreadContext __openblas_context(1);
-                evaluate_spectrum_for_each_solution_inplace_distributed(steady_files, strategy);
+                evaluate_spectrum_for_each_solution_inplace_distributed(steady_files, strategy, existing_policy);
             }
         }
     }
@@ -72,11 +77,11 @@ int PostprocessArgs::run()
     if (floquet) {
         if (!hopf_targets.empty()) {
             if (use_less_memory) {
-                evaluate_floquet_for_each_solution_inplace(hopf_targets);
+                evaluate_floquet_for_each_solution_inplace(hopf_targets, existing_policy);
             }
             else {
                 OpenBLASThreadContext __openblas_context(1);
-                evaluate_floquet_for_each_solution_inplace_distributed(hopf_targets);
+                evaluate_floquet_for_each_solution_inplace_distributed(hopf_targets, existing_policy);
             }
         }
     }

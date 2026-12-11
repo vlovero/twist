@@ -20,6 +20,7 @@ TWIST aims to be both fast and easy to use, automating most steps in computing d
 - Simulate computed traveling wave solutions in time
 - Interactively plot dispersion curves, wave profiles, spectra, modulating wave kymographs, and simulations
 - *(Optional)* Continue local ODE equilibria and limit cycles (`--with-local-continuation`)
+- *(Optional / Experimental)* Initialize, refine, and continue traveling pulses (`--with-traveling-pulse`)
 
 ### CLI Overview
 
@@ -37,6 +38,8 @@ TWIST aims to be both fast and easy to use, automating most steps in computing d
 | `info` | Inspect metadata, parameters, spectra, and Hopf branches in HDF5 outputs |
 | `tools` | Prune, reverse, merge, refine, or export continuation files |
 | `local-continuation` | *(Optional)* Local ODE equilibrium and limit-cycle continuation |
+| `initialize-pulse` | *(Optional / Experimental)* Generate an initial traveling pulse via simulation or periodic data |
+| `pulse` | *(Optional / Experimental)* Refine and continue traveling pulses |
 
 ---
 
@@ -73,7 +76,7 @@ python3 build.py --optimized --local-install
 
 #### Common Build Options
 - **Build mode** (one required): `--optimized`, `--debug`, `--profiling` (enables Caliper), `--small`
-- **Optional features**: `--with-local-continuation`, `--with-wave-number`, `--with-tests`, `--with-benchmarks`
+- **Optional features**: `--with-local-continuation`, `--with-traveling-pulse`, `--with-wave-number`, `--use-better-aux`, `--with-tests`, `--with-benchmarks`
 - **Other flags**: `--local-openmp`, `--remove-git-dependencies`, `--clean-bin-folder`, `--verbose`
 
 ### Dependencies Built Automatically
@@ -103,6 +106,7 @@ source .twistrc
 - Initial wave data: `.cache/models/init_data`
 - Continuation & Hopf data: `.cache/continuation_data`
 - Local continuation data: `.cache/local_continuation`
+- Traveling pulse init & continuation data: `.cache/models/pulse_init`, `.cache/pulse_continuation`
 
 ### Windows & Troubleshooting
 

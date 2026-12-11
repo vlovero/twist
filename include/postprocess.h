@@ -7,6 +7,17 @@
 #include <utility>
 #include <vector>
 
+namespace TWIST
+{
+    /// @brief Policy for handling pre-existing spectrum/Floquet datasets during postprocessing.
+    enum class ExistingDataPolicy
+    {
+        prompt = 0,
+        force,
+        skip_existing
+    };
+} // namespace TWIST
+
 struct StandardBifurcationBracket
 {
     int index_left = -1;
@@ -34,8 +45,8 @@ struct SpatialFloquetPDInfo
 void locate_all_branch_points(const std::string &file, TWIST::Collocator &collocator_cache);
 
 // NEW
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy);
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy);
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
 void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &collocator_cache);
 void locate_all_hopf_points_inplace_new(const std::string &file);
 void locate_all_branch_points_inplace_new(const std::string &file);
@@ -50,8 +61,8 @@ bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::
 std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file);
 
 // Modulating wave (Floquet) postprocessing
-void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files);
-void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets);
-void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::string> &files);
-void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets);
+void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
 void locate_all_floquet_bifurcations_inplace(const std::string &file, const std::string &branch_group_path = "");

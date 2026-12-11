@@ -33,10 +33,11 @@ struct ContinuationArgs : public argparse::Args
     int &solve_max_nodes = kwarg("solve-max-nodes", "maximum number of nodes required when adapting the mesh").set_default(-1);
     bool &quiet = flag("q,solve-quietly", "don't show solver information").set_default(false);
     std::optional<int> &nthreads = kwarg("nthreads", "set the number of OpenMP threads to be used for the solver");
+    TWIST::LinearSolver &linear_solver = kwarg("linear-solver", "linear solver backend for collocation Newton steps").set_default(TWIST::LinearSolver::tree);
 
     // output options
     std::string &tag = kwarg("t,tag", "tag for output file").set_default("latest");
-    std::string &prefix = kwarg("prefix", "tag for output file").set_default(".cache/continuation_data");
+    std::string &prefix = kwarg("prefix", "output directory prefix").set_default(".cache/continuation_data");
 
     // experimental
     int &add_bumps = kwarg("add-bumps", "[EXPERIMENTAL] repeat wave").set_default(0);

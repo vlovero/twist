@@ -1,6 +1,26 @@
 #pragma once
 
 #include "cli/cli_common.h"
+#include "krylov/gmres.h"
+
+/// @brief CLI-facing preconditioner options for modulating wave continuation.
+enum class HopfPrecondOption
+{
+    direct_lagged = 0,
+    two_level,
+    schur_bdf2,
+    schur_be
+};
+
+/// @brief CLI-facing per-element Radau stage solver options for modulating wave continuation.
+enum class HopfLocalSolverOption
+{
+    hw = 0,
+    bgs,
+    hybrid,
+    umfpack,
+    hybrid_umf
+};
 
 struct HopfArgs : public argparse::Args
 {
@@ -29,6 +49,13 @@ struct HopfArgs : public argparse::Args
     int &max_steps = kwarg("max-steps", "maximum number of continuation steps").set_default(5000);
 
     std::optional<int> &nthreads = kwarg("nthreads", "number of OpenMP threads");
+    HopfPrecondOption &precond = kwarg("precond", "space-time preconditioner mode").set_default(HopfPrecondOption::direct_lagged);
+    TWIST::Krylov::KrylovMethod &outer_solver = kwarg("outer-solver", "outer Krylov solver for bordered system").set_default(TWIST::Krylov::KrylovMethod::FGMRES);
+    HopfLocalSolverOption &local_solver = kwarg("local-solver", "per-element Radau stage linear solver").set_default(HopfLocalSolverOption::hw);
+    int &gmres_dim = kwarg("gmres-dim", "outer Krylov subspace / restart dimension").set_default(100);
+    std::optional<int> &windows = kwarg("windows", "number of multiple-shooting windows (auto-selected if omitted)");
+    int &direct_lag = kwarg("direct-lag", "max solves before refreshing direct_lagged preconditioner").set_default(16);
+    int &recycle_k = kwarg("recycle-k", "recycled Krylov subspace size for lgmres/gcrodr").set_default(6);
     bool &verbose = flag("v,verbose", "print Newton/GMRES/adaptation diagnostics").set_default(false);
 
     std::string &tag = kwarg("t,tag", "tag for output file").set_default("latest");

@@ -30,7 +30,7 @@ namespace TWIST::Modulating
         HybridUmfpack
     };
 
-    // Default mode initialized from TWIST_HOPF_LOCAL_SOLVER ({hw, bgs, hybrid, umfpack, hybrid_umf}).
+    /// @brief Default local stage solver mode (Hairer-Wanner).
     LocalStageSolverMode default_local_stage_solver_mode();
     const char *local_stage_solver_mode_name(LocalStageSolverMode mode);
 

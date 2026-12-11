@@ -28,25 +28,25 @@ _twist_completions() {
             opts="-h --help -p --parameter-set --time-ode --time-pde --stim-time --stim-dur --stim-amp --num-space -m --method -d --display-start-and-end -r --refine-rest-state -o --stop-at-ode --ncol --geps --steady-tol --rtol --atol --min-nodes --max-nodes --no-adapt -c --center-wave --max-steps --max-time --init-speed --nthreads -v --verbose -q --quiet"
             ;;
         solve)
-            opts="-h --help --parameter-set --from-data --solve-init --standing-wave --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly --plot-after-solve-init --plot-dense --spectrum --essential-spectrum --essential-spectrum-filter --spectrum-strategy --subspace --subspace-size --subspace-sigma --simulate --simulate-adaptive-mesh --simulate-nspace --simulate-nsample --simulate-nloops --simulate-time --simulate-xeps --simulate-animate --simulate-method --simulate-save-path --add-bumps --simulate-vscale --replace-existing-initial-guess"
+            opts="-h --help --parameter-set --from-data --solve-init --standing-wave --ncol --nthreads --linear-solver --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly --plot-after-solve-init --plot-dense --spectrum --essential-spectrum --essential-spectrum-filter --spectrum-strategy --subspace --subspace-size --subspace-sigma --simulate --simulate-adaptive-mesh --simulate-nspace --simulate-nsample --simulate-nloops --simulate-time --simulate-xeps --simulate-animate --simulate-method --simulate-save-path --add-bumps --simulate-vscale --replace-existing-initial-guess"
             ;;
         continuation)
-            opts="-h --help --parameter-set --from-data -f --forward -b --backward --standing-wave --allow-speed-sign-change -p --parameter --ds --dsmin --dsmax --parmin --parmax --solve-init --ncol --nthreads --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly -t --tag --prefix --add-bumps"
+            opts="-h --help --parameter-set --from-data -f --forward -b --backward --standing-wave --allow-speed-sign-change -p --parameter --ds --dsmin --dsmax --parmin --parmax --solve-init --ncol --nthreads --linear-solver --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly -t --tag --prefix --add-bumps"
             ;;
         hopf)
-            opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads -v --verbose -t --tag --prefix"
+            opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads --precond --outer-solver --local-solver --gmres-dim --windows --direct-lag --recycle-k -v --verbose -t --tag --prefix"
             ;;
         postprocess)
-            opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory"
+            opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory --force --skip-existing"
             ;;
         visualize)
-            opts="-h --help --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
+            opts="-h --help --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --apd-thresh --apd-sample --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
             ;;
         info)
             opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --hopf-branch --floquet"
             ;;
         tools)
-            opts="-h --help -i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --import-initial-wave --refine-between --refine-ds"
+            opts="-h --help -i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --refine-between --refine-ds"
             ;;
         import)
             opts="-h --help -p --parameter-set -f --file-type -c --wave-speed --derivatives-included"

@@ -17,19 +17,6 @@
 
 extern void dggev5(const char *jobvl, const char *jobvr, const int n, double *A, const int ldA, double *B, const int ldB, double *alphar, double *alphai, double *beta, double *vl, const int ldvl, double *vr, const int ldvr, double *work, const int lwork, int *jpvt, int *info);
 
-static const char *__no_use_col_mat = getenv("NO_USE_COL_MAT");
-static const char *__no_use_tree_mat = getenv("NO_USE_TREE_MAT");
-
-inline bool use_tree_mat()
-{
-    return (__no_use_tree_mat == nullptr) || (*__no_use_tree_mat == '0');
-}
-
-inline bool use_col_mat()
-{
-    return (__no_use_col_mat == nullptr) || (*__no_use_col_mat == '0');
-}
-
 namespace TWIST
 {
     size_t Collocator::maxNParam() const
@@ -59,7 +46,22 @@ namespace TWIST
 
     bool Collocator::useTreeMat() const
     {
-        return use_tree_mat();
+        return m_linear_solver == LinearSolver::tree;
+    }
+
+    bool Collocator::useColMat() const
+    {
+        return m_linear_solver == LinearSolver::colmat;
+    }
+
+    void Collocator::setLinearSolver(LinearSolver solver)
+    {
+        m_linear_solver = solver;
+    }
+
+    LinearSolver Collocator::linearSolver() const
+    {
+        return m_linear_solver;
     }
 
     bool Collocator::onParametersUpdated(const RP(T))
@@ -80,7 +82,7 @@ namespace TWIST
         g(Y, Yold, Ypold, out);
     }
 
-    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle), m_standing_wave(collocator.m_standing_wave), m_sw_ctx(collocator.m_sw_ctx)
+    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle), m_standing_wave(collocator.m_standing_wave), m_sw_ctx(collocator.m_sw_ctx), m_linear_solver(collocator.m_linear_solver)
     {
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = collocator.m_pmask[i];
@@ -129,6 +131,7 @@ namespace TWIST
         m_handle = other.m_handle;
         m_standing_wave = other.m_standing_wave;
         m_sw_ctx = other.m_sw_ctx;
+        m_linear_solver = other.m_linear_solver;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -1373,7 +1376,7 @@ namespace TWIST
         // );
         m_jac_csc.Control[UMFPACK_BLOCK_SIZE] = m_node * (c_nstages + 1);
 
-        if (use_col_mat()) {
+        if (useColMat()) {
             m_collocation_matrix.update(&m_jac_csc, m_nnodes, c_nstages, m_node, m_nparam);
         }
     }
@@ -1892,6 +1895,7 @@ namespace TWIST
         m_handle = other.m_handle;
         m_standing_wave = other.m_standing_wave;
         m_sw_ctx = other.m_sw_ctx;
+        m_linear_solver = other.m_linear_solver;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -1936,6 +1940,7 @@ namespace TWIST
         denseOutput(tmid, nnodes_mid, ymid);
         Collocator doubled(c_nstages, m_func, m_fjac, m_pjac, m_node, nnodes_mid, tmid, ymid, m_np, m_p, m_diffusion, m_spatial_period);
         doubled.setLibHandle(m_handle);
+        doubled.setLinearSolver(m_linear_solver);
         if (m_standing_wave) {
             doubled.enableStandingWaveMode(m_sw_ctx.func_ode, m_sw_ctx.fjac_ode, m_sw_ctx.pjac_ode);
         }
@@ -2439,7 +2444,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(rhs, delta);
                 }
-                else if (use_col_mat()) {
+                else if (useColMat()) {
                     m_collocation_matrix.solve(rhs, delta);
                 }
                 else {
@@ -2466,7 +2471,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
-                else if (use_col_mat()) {
+                else if (useColMat()) {
                     m_collocation_matrix.solve(Rk, dV);
                 }
                 else {
@@ -2518,7 +2523,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(rhs1, deltab);
                 }
-                else if (use_col_mat()) {
+                else if (useColMat()) {
                     m_collocation_matrix.solve(rhs1, deltab);
                 }
                 else {
@@ -2631,7 +2636,7 @@ namespace TWIST
                 if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
-                else if (use_col_mat()) {
+                else if (useColMat()) {
                     m_collocation_matrix.solve(Rk, dV);
                 }
                 else {
@@ -3361,7 +3366,7 @@ namespace TWIST
         if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
-        else if (use_col_mat()) {
+        else if (useColMat()) {
             m_collocation_matrix.solve(r, m_nullspacev);
         }
         else {
@@ -3381,7 +3386,7 @@ namespace TWIST
         if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
-        else if (use_col_mat()) {
+        else if (useColMat()) {
             m_collocation_matrix.solve(r, m_nullspacev);
         }
         else {

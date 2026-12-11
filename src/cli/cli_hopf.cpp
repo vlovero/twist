@@ -16,6 +16,38 @@
 
 namespace
 {
+    TWIST::Modulating::PrecondMode to_precond_mode(HopfPrecondOption opt)
+    {
+        switch (opt) {
+        case HopfPrecondOption::direct_lagged:
+            return TWIST::Modulating::PrecondMode::DirectLagged;
+        case HopfPrecondOption::two_level:
+            return TWIST::Modulating::PrecondMode::TwoLevel;
+        case HopfPrecondOption::schur_bdf2:
+            return TWIST::Modulating::PrecondMode::SchurBDF2;
+        case HopfPrecondOption::schur_be:
+            return TWIST::Modulating::PrecondMode::SchurBE;
+        }
+        return TWIST::Modulating::PrecondMode::DirectLagged;
+    }
+
+    TWIST::Modulating::LocalStageSolverMode to_local_solver_mode(HopfLocalSolverOption opt)
+    {
+        switch (opt) {
+        case HopfLocalSolverOption::hw:
+            return TWIST::Modulating::LocalStageSolverMode::HairerWanner;
+        case HopfLocalSolverOption::bgs:
+            return TWIST::Modulating::LocalStageSolverMode::BlockGaussSeidel;
+        case HopfLocalSolverOption::hybrid:
+            return TWIST::Modulating::LocalStageSolverMode::Hybrid;
+        case HopfLocalSolverOption::umfpack:
+            return TWIST::Modulating::LocalStageSolverMode::Umfpack;
+        case HopfLocalSolverOption::hybrid_umf:
+            return TWIST::Modulating::LocalStageSolverMode::HybridUmfpack;
+        }
+        return TWIST::Modulating::LocalStageSolverMode::HairerWanner;
+    }
+
     std::string infer_parameter_name(const std::vector<std::string> &params, int parnum, size_t np)
     {
         if (parnum == (int)(np - 1)) {
@@ -126,7 +158,29 @@ int HopfArgs::run()
     const std::string name = std::string(get_json_string(doc, "name"));
     const std::vector<std::string> params = entry_to_list<std::string>("params", doc, false);
 
+    if (gmres_dim <= 0) {
+        throw std::runtime_error("--gmres-dim must be positive");
+    }
+    if (direct_lag <= 0) {
+        throw std::runtime_error("--direct-lag must be positive");
+    }
+    if (recycle_k <= 0) {
+        throw std::runtime_error("--recycle-k must be positive");
+    }
+    if (windows && windows.value() <= 0) {
+        throw std::runtime_error("--windows must be positive");
+    }
+
     TWIST::Modulating::HopfBranchSolver solver;
+    TWIST::Modulating::HopfSolverConfig solver_cfg;
+    solver_cfg.precond_mode = to_precond_mode(precond);
+    solver_cfg.outer_solver = outer_solver;
+    solver_cfg.local_solver = to_local_solver_mode(local_solver);
+    solver_cfg.outer_gmres_dim = gmres_dim;
+    solver_cfg.direct_lag_max = direct_lag;
+    solver_cfg.outer_recycle_k = recycle_k;
+    solver_cfg.user_win_M = windows ? (size_t)windows.value() : 0;
+    solver.setSolverConfig(solver_cfg);
     std::string param_name;
     std::string target_h5_path;
     std::string branch_name;

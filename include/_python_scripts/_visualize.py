@@ -215,7 +215,7 @@ def get_floquet_multipliers(file, solution_id):
     return mr, mi
 
 
-def gen_hopf_apds(data, apd_value):
+def gen_hopf_apds(data, apd_value, apd_thresh=None):
     n = count_solutions(data)
     L0 = 2 * data["basic_info/spatial_period"][0]
     r = 1.0 - apd_value * 1e-2
@@ -230,8 +230,11 @@ def gen_hopf_apds(data, apd_value):
         x = np.linspace(0, L, kymo.shape[1])
         vals = []
         for row in kymo:
-            vmin, vmax = row.min(), row.max()
-            thresh = vmin * (1 - r) + vmax * r
+            if apd_thresh is None:
+                vmin, vmax = row.min(), row.max()
+                thresh = vmin * (1 - r) + vmax * r
+            else:
+                thresh = float(apd_thresh)
             mask = row >= thresh
             if mask.any() and not mask.all():
                 ishift = mask.argmin()
@@ -642,15 +645,14 @@ def compute_apd_t(v, x, t, min_slope=0):
     return x1s - x0s
 
 
-def compute_apd(v, vp, x, r, _index, _cs):
-    thresh = os.environ.get("APD_THRESH", None)
-    N = int(os.environ.get("APD_SAMPLE", 10000))
-    if thresh is None:
+def compute_apd(v, vp, x, r, _index, _cs, apd_thresh=None, apd_sample=10000):
+    N = int(apd_sample)
+    if apd_thresh is None:
         vmin = v.min()
         vmax = v.max()
         thresh = vmin * (1 - r) + vmax * r
     else:
-        thresh = float(thresh)
+        thresh = float(apd_thresh)
 
     xdense = np.linspace(*x[[0, -1]], N)
     vdense = _cs(xdense)
@@ -667,7 +669,7 @@ def compute_apd(v, vp, x, r, _index, _cs):
     return xdense[istop] - xdense[istart]
 
 
-def gen_apds(data, apd_value):
+def gen_apds(data, apd_value, apd_thresh=None, apd_sample=10000):
     n = count_solutions(data)
     ncol = int(data["basic_info/nstages"][0])
     node = int(data["basic_info/node"][0])
@@ -696,7 +698,16 @@ def gen_apds(data, apd_value):
         )
         sp = CollocatorSpline(sol["t"][...], y, sol["ypold"][: N * node].reshape(y.shape), P)
         _cs = lambda x: sp(x / L)[..., 0]
-        APD = compute_apd(y[:, 0], y[:, 1], t, 1 - apd_value * 1e-2, _index=i, _cs=_cs)
+        APD = compute_apd(
+            y[:, 0],
+            y[:, 1],
+            t,
+            1 - apd_value * 1e-2,
+            _index=i,
+            _cs=_cs,
+            apd_thresh=apd_thresh,
+            apd_sample=apd_sample,
+        )
         # print(f"{i:4d} : {APD:.8f}")
         APDs.append(APD / sol["p"][0])
 
@@ -733,6 +744,8 @@ class DispersionCurve:
         do_period=False,
         do_speed_extrema=False,
         apd_value=90,
+        apd_thresh=None,
+        apd_sample=10000,
         individual=False,
         no_stability=False,
         dispersion_mode="default",
@@ -866,6 +879,8 @@ class DispersionCurve:
         self.do_period = do_period
         self.do_speed_extrema = do_speed_extrema
         self.apd_value = apd_value
+        self.apd_thresh = apd_thresh
+        self.apd_sample = apd_sample
         self.kymo_im = None
         self.kymo_hline = None
         self.hopf_tau = 0.5
@@ -1235,7 +1250,7 @@ class DispersionCurve:
                 elif self.do_speed_extrema:
                     c, c_upper = gen_hopf_speed_extrema(file)
                 elif self.do_apds:
-                    c, apd_min, apd_max = gen_hopf_apds(file, self.apd_value)
+                    c, apd_min, apd_max = gen_hopf_apds(file, self.apd_value, apd_thresh=self.apd_thresh)
                     ax.plot(alpha, apd_min, "--", lw=1, alpha=0.6, color="gray")
                     ax.plot(alpha, apd_max, "--", lw=1, alpha=0.6, color="gray")
                     if self.wave_speed_units is not None:
@@ -1247,7 +1262,12 @@ class DispersionCurve:
                     c = gen_l2_norms(file)
                     ax.set_ylabel(r"$\|u(\xi)\|_2$")
                 elif self.do_apds:
-                    c = gen_apds(file, self.apd_value)
+                    c = gen_apds(
+                        file,
+                        self.apd_value,
+                        apd_thresh=self.apd_thresh,
+                        apd_sample=self.apd_sample,
+                    )
                     if self.wave_speed_units is not None:
                         ax.set_ylabel(f"APD{self.apd_value} ({self.wave_speed_units})")
                     else:
@@ -1763,6 +1783,8 @@ if __name__ == "__main__":
     parser.add_argument("--individual", default=False, action="store_true")
     parser.add_argument("--no-stability", default=False, action="store_true")
     parser.add_argument("--apd-value", default=90, type=int)
+    parser.add_argument("--apd-thresh", default=None, type=float)
+    parser.add_argument("--apd-sample", default=10000, type=int)
     parser.add_argument("--actual-spatial-period", default=False, action="store_true")
     parser.add_argument("--center-wave", default=False, action="store_true")
     parser.add_argument("--spatial-period-units", default=None)
@@ -1797,6 +1819,8 @@ if __name__ == "__main__":
         do_period=args.period,
         do_speed_extrema=args.speed_extrema,
         apd_value=args.apd_value,
+        apd_thresh=args.apd_thresh,
+        apd_sample=args.apd_sample,
         individual=args.individual,
         no_stability=args.no_stability,
         dispersion_mode=args.dispersion_mode,

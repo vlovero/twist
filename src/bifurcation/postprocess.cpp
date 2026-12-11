@@ -203,49 +203,68 @@ void locate_all_branch_points(const std::string &file, TWIST::Collocator &colloc
 }
 
 
+namespace
+{
+    /// @brief Check each steady continuation file for pre-existing spectra and apply @p policy.
+    /// @return false if interactive prompting failed on EOF/invalid stdin.
+    bool prepare_spectrum_files(const std::vector<std::string> &files, std::vector<bool> &computing_spectra, const TWIST::ExistingDataPolicy policy)
+    {
+        computing_spectra.assign(files.size(), true);
+        for (size_t i = 0; i < files.size(); i++) {
+            H5::H5File file(files[i], H5F_ACC_RDWR);
+            if (!file.nameExists("0/spectrum")) {
+                continue;
+            }
+
+            if (policy == TWIST::ExistingDataPolicy::skip_existing) {
+                fmt::println("Skipping '{}' (spectra already computed)", files[i]);
+                computing_spectra[i] = false;
+                continue;
+            }
+
+            if (policy == TWIST::ExistingDataPolicy::prompt) {
+                fmt::println("The spectra have already been computed for the file '{}'", files[i]);
+                fflush(stdin);
+                fmt::print("Recompute spectra? [y/n] ");
+                fflush(stdout);
+                char answer = 'n';
+                if (scanf(" %c", &answer) != 1) {
+                    fmt::println("invalid input...");
+                    return false;
+                }
+                if ((answer != 'y') && (answer != 'Y')) {
+                    computing_spectra[i] = false;
+                    continue;
+                }
+            }
+
+            const ptrdiff_t nsolutions = get_number_of_solutions(file);
+            for (ptrdiff_t jj = 0; jj < nsolutions; jj++) {
+                const auto dset = fmt::format("{}/spectrum", jj);
+                if (file.exists(dset)) {
+                    file.unlink(dset);
+                }
+            }
+        }
+        return true;
+    }
+} // namespace
+
 // NEW "INPLACE" versions of functions above
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy)
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
     ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
     MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
 
-    ptrdiff_t i, j, jj, nsolutions;
+    ptrdiff_t i, j, nsolutions;
     H5::Group solution_group, spectrum_group;
     std::vector<double> alphar, alphai, beta;
-    char answer;
-    bool computing_spectra[files.size()];
+    std::vector<bool> computing_spectra;
 
-    // first check for existing spectra
-    for (i = 0; i < (ptrdiff_t)files.size(); i++) {
-        H5::H5File file(files[i], H5F_ACC_RDWR);
-        computing_spectra[i] = true;
-        if (!file.nameExists("0/spectrum")) {
-            continue;
-        }
-
-        fmt::println("The spectra have already been computed for the file '{}'", files[i]);
-        fflush(stdin);
-        fmt::print("Recompute spectra? [y/n] ");
-        fflush(stdout);
-        if (scanf(" %c", &answer) != 1) {
-            fmt::println("invaid input...");
-            return;
-        }
-
-        if ((answer != 'y') && (answer != 'Y')) {
-            computing_spectra[i] = false;
-            continue;
-        }
-
-        nsolutions = get_number_of_solutions(file);
-        for (jj = 0; jj < nsolutions; jj++) {
-            const auto dset = fmt::format("{}/spectrum", jj);
-            if (file.exists(dset)) {
-                file.unlink(dset);
-            }
-        }
+    if (!prepare_spectrum_files(files, computing_spectra, policy)) {
+        return;
     }
 
     for (i = 0; i < (ptrdiff_t)files.size(); i++) {
@@ -281,56 +300,28 @@ void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> 
     }
 }
 
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy)
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing]    " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
     ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
     MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
 
-    ptrdiff_t i, j, jj, nsolutions;
+    ptrdiff_t i, j, nsolutions = 0;
     int count;
-    char answer;
-    bool computing_spectra[files.size()];
+    std::vector<bool> computing_spectra;
     // don't use multithreading inside openblas
     OpenBLASThreadContext __openblas_context(1);
     // incase openblas using openmp make sure multithreading
     // limited to this scope
     omp_set_max_active_levels(1);
 
-    // first check for existing spectra
-    for (i = 0; i < (ptrdiff_t)files.size(); i++) {
-        H5::H5File file(files[i], H5F_ACC_RDWR);
-        computing_spectra[i] = true;
-        if (!file.nameExists("0/spectrum")) {
-            continue;
-        }
-
-        fmt::println("The spectra have already been computed for the file '{}'", files[i]);
-        fflush(stdin);
-        fmt::print("Recompute spectra? [y/n] ");
-        fflush(stdout);
-        if (scanf(" %c", &answer) != 1) {
-            fmt::println("invaid input...");
-            return;
-        }
-
-        if ((answer != 'y') && (answer != 'Y')) {
-            computing_spectra[i] = false;
-            continue;
-        }
-
-        nsolutions = get_number_of_solutions(file);
-        for (jj = 0; jj < nsolutions; jj++) {
-            const auto dset = fmt::format("{}/spectrum", jj);
-            if (file.exists(dset)) {
-                file.unlink(dset);
-            }
-        }
+    if (!prepare_spectrum_files(files, computing_spectra, policy)) {
+        return;
     }
 
     pbar1.set_option(option::MaxProgress{ files.size() });
-    pbar2.set_option(option::PrefixText{ fmt::format("[computing spectra] ", nsolutions, nsolutions) });
+    pbar2.set_option(option::PrefixText{ "[computing spectra] " });
     for (i = 0; i < (ptrdiff_t)files.size(); i++) {
         pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", files[i]) });
         if (!computing_spectra[i]) {
@@ -1913,7 +1904,7 @@ namespace
         return branch_group_path.empty() ? file : fmt::format("{}:/{}", file, branch_group_path);
     }
 
-    bool prepare_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, std::vector<bool> &compute_target)
+    bool prepare_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, std::vector<bool> &compute_target, const TWIST::ExistingDataPolicy policy)
     {
         compute_target.assign(targets.size(), true);
         for (size_t i = 0; i < targets.size(); i++) {
@@ -1923,17 +1914,26 @@ namespace
             if (!root.nameExists("0/floquet")) {
                 continue;
             }
-            fmt::println("The Floquet spectra have already been computed for '{}'", format_target_label(file_path, branch_path));
-            fflush(stdin);
-            fmt::print("Recompute Floquet spectra? [y/n] ");
-            fflush(stdout);
-            char answer = 'n';
-            if (scanf(" %c", &answer) != 1) {
-                return false;
-            }
-            if (answer != 'y' && answer != 'Y') {
+            const std::string label = format_target_label(file_path, branch_path);
+            if (policy == TWIST::ExistingDataPolicy::skip_existing) {
+                fmt::println("Skipping '{}' (Floquet spectra already computed)", label);
                 compute_target[i] = false;
                 continue;
+            }
+            if (policy == TWIST::ExistingDataPolicy::prompt) {
+                fmt::println("The Floquet spectra have already been computed for '{}'", label);
+                fflush(stdin);
+                fmt::print("Recompute Floquet spectra? [y/n] ");
+                fflush(stdout);
+                char answer = 'n';
+                if (scanf(" %c", &answer) != 1) {
+                    fmt::println("invalid input...");
+                    return false;
+                }
+                if (answer != 'y' && answer != 'Y') {
+                    compute_target[i] = false;
+                    continue;
+                }
             }
             const int nsol = get_number_of_solutions(root);
             for (int j = 0; j < nsol; j++) {
@@ -1957,7 +1957,7 @@ namespace
         serialize<int, 1>(fl_group, "trivial_idx", spec.trivial_idx, { (hsize_t)2 });
     }
 
-    void evaluate_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, bool distributed)
+    void evaluate_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, bool distributed, const TWIST::ExistingDataPolicy policy)
     {
         using namespace indicators;
         ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ distributed ? "[postprocessing]    " : "[floquet] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
@@ -1971,7 +1971,7 @@ namespace
         }
 
         std::vector<bool> compute_target;
-        if (!prepare_floquet_targets(targets, compute_target)) {
+        if (!prepare_floquet_targets(targets, compute_target, policy)) {
             return;
         }
 
@@ -2050,24 +2050,24 @@ namespace
     }
 } // namespace
 
-void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets)
+void evaluate_floquet_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::ExistingDataPolicy policy)
 {
-    evaluate_floquet_targets(targets, false);
+    evaluate_floquet_targets(targets, false, policy);
 }
 
-void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files)
+void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::ExistingDataPolicy policy)
 {
-    evaluate_floquet_targets(files_to_floquet_targets(files), false);
+    evaluate_floquet_targets(files_to_floquet_targets(files), false, policy);
 }
 
-void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets)
+void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::ExistingDataPolicy policy)
 {
-    evaluate_floquet_targets(targets, true);
+    evaluate_floquet_targets(targets, true, policy);
 }
 
-void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::string> &files)
+void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::ExistingDataPolicy policy)
 {
-    evaluate_floquet_targets(files_to_floquet_targets(files), true);
+    evaluate_floquet_targets(files_to_floquet_targets(files), true, policy);
 }
 
 void locate_all_floquet_bifurcations_inplace(const std::string &file, const std::string &branch_group_path)

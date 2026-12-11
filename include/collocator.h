@@ -67,6 +67,7 @@ namespace TWIST
         TWIST::ColMat::BoundaryConditions m_bc;
         bool m_standing_wave = false;
         StandingWaveContext m_sw_ctx;
+        LinearSolver m_linear_solver = LinearSolver::tree;
 
     public:
         Collocator() = default;
@@ -104,6 +105,7 @@ namespace TWIST
         virtual bool hasIntegralPhaseCondition() const;
         virtual bool isPeriodicDomain() const;
         virtual bool useTreeMat() const;
+        virtual bool useColMat() const;
         virtual bool onParametersUpdated(const RP(T) p);
         virtual void onStepAccepted();
         virtual void onGridAdapted(size_t nnodes_new);
@@ -218,5 +220,15 @@ namespace TWIST
          * @brief Access the standing-wave DAE context.
          */
         const StandingWaveContext &standingWaveContext() const;
+
+        /**
+         * @brief Set the linear solver backend used for collocation Newton solves.
+         */
+        void setLinearSolver(LinearSolver solver);
+
+        /**
+         * @brief Get the currently configured linear solver backend.
+         */
+        LinearSolver linearSolver() const;
     };
 } // namespace TWIST

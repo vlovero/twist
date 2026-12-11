@@ -81,6 +81,14 @@ namespace TWIST
         ggev5
     };
 
+    /// @brief Linear solver backend for steady-wave collocation Newton systems.
+    enum class LinearSolver
+    {
+        tree = 0,
+        colmat,
+        umfpack
+    };
+
     template <typename T>
     T sign(const T x)
     {

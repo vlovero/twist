@@ -20,6 +20,7 @@ struct SolveArgs : public argparse::Args
     int &solve_max_nodes = kwarg("solve-max-nodes", "maximum number of nodes required when adapting the mesh").set_default(-1);
     bool &solve_quietly = flag("q,solve-quietly", "don't show solver information").set_default(false);
     std::optional<int> &nthreads = kwarg("nthreads", "set the number of OpenMP threads to be used for the solver");
+    TWIST::LinearSolver &linear_solver = kwarg("linear-solver", "linear solver backend for collocation Newton steps").set_default(TWIST::LinearSolver::tree);
 
     // plotting options
     bool &plot_after_solve_init = flag("plot-after-solve-init", "Plot the computed traveling wave").set_default(false);

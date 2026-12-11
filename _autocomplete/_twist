@@ -80,6 +80,7 @@ _twist() {
                         '--standing-wave[solve for a standing wave (c = 0)]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
+                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree colmat umfpack)' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
                         '--solve-geps=[global tolerance for traveling wave solution]:geps:' \
                         '--solve-min-damp=[minimum damping factor]:min_damp:' \
@@ -128,9 +129,9 @@ _twist() {
                         '--parmin=[min parameter value]:parmin:' \
                         '--parmax=[max parameter value]:parmax:' \
                         '--solve-init[solve for initial traveling wave]' \
-                        '--standing-wave[solve for a standing wave (c = 0)]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
+                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree colmat umfpack)' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
                         '--solve-geps=[global tolerance for traveling wave solution]:geps:' \
                         '--solve-min-damp=[minimum damping factor]:min_damp:' \
@@ -167,6 +168,13 @@ _twist() {
                         '--no-adapt[disable adaptive space-time mesh refinement]' \
                         '--max-steps=[maximum number of continuation steps]:max_steps:' \
                         '--nthreads=[number of OpenMP threads]:nthreads:' \
+                        '--precond=[space-time preconditioner mode]:precond:(direct_lagged two_level schur_bdf2 schur_be)' \
+                        '--outer-solver=[outer Krylov solver for bordered system]:outer_solver:(fgmres gmres lgmres gcrodr)' \
+                        '--local-solver=[per-element Radau stage linear solver]:local_solver:(hw bgs hybrid umfpack hybrid_umf)' \
+                        '--gmres-dim=[outer Krylov subspace / restart dimension]:gmres_dim:' \
+                        '--windows=[number of multiple-shooting windows]:windows:' \
+                        '--direct-lag=[max solves before refreshing direct_lagged preconditioner]:direct_lag:' \
+                        '--recycle-k=[recycled Krylov subspace size for lgmres/gcrodr]:recycle_k:' \
                         '(-v --verbose)'{-v,--verbose}'[print Newton/GMRES/adaptation diagnostics]' \
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
                         '--prefix=[output directory prefix]:prefix:_files -/' \
@@ -182,6 +190,8 @@ _twist() {
                         '(-l --length)'{-l,--length}'[compute how many solutions are stored]' \
                         '--spectrum-strategy=[Which algorithm to compute the spectrum]:strategy:(ggev4 shiftAndInvert ggev3 ggev5)' \
                         '--less-memory[Compute one spectrum or Floquet set at a time]' \
+                        '--force[recompute existing spectra or Floquet multipliers without prompting]' \
+                        '--skip-existing[skip files/branches that already have spectra or Floquet multipliers without prompting]' \
                         '*:file:_files'
                     ;;
                 visualize)
@@ -202,6 +212,8 @@ _twist() {
                         '--apply-transforms[Apply specified transforms]' \
                         '--stability-legend[Show a legend for the stability]' \
                         '--apd-value=[What percentage of APD to use]:apd_value:' \
+                        '--apd-thresh=[Absolute threshold value for APD calculation (overrides --apd-value)]:apd_thresh:' \
+                        '--apd-sample=[Number of dense sample points for APD calculation]:apd_sample:' \
                         '--dispersion-mode=[Display mode for the dispersion curve]:mode:' \
                         '--rc-file=[Path to an rc or mplstyle file]:rc_file:_files' \
                         '--save=[Save figures to specified path]:save_path:_files' \
@@ -236,12 +248,11 @@ _twist() {
                         '(-p --prune)'{-p,--prune}'[Prune the specified solutions]' \
                         '(-r --reverse)'{-r,--reverse}'[Reverse the order of solutions]' \
                         '*'{-a,--append}'=[append the following]:append_file:_files' \
-                        '(-n --insert)'{-n,--insert}'=[insert the following]:insert_file:_files' \
+                        '(-n --insert)'{-n,--insert}'=[insert solutions from the specified continuation file]:insert_file:_files' \
                         '(-f --flip-direction)'{-f,--flip-direction}'[flip the direction of the nullspace vector]' \
                         '(-x --export-to)'{-x,--export-to}'=[export the selected solutions in specified format]:format:(csv tsv dat)' \
                         '(-s --solution-to-export)'{-s,--solution-to-export}'=[index of the desired solution to be exported]:index:' \
                         '(-o --export-path)'{-o,--export-path}'=[path to export the data]:export_path:_files' \
-                        '*--import-initial-wave=[Generate an initial wave from an existing CSV file]:csv_file:_files' \
                         '*--refine-between=[Take smaller continuation steps between solutions]:solutions:' \
                         '--refine-ds=[step size to use during refinement]:step_size:' \
                         '1:file:_files'
