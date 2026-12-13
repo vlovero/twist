@@ -115,7 +115,35 @@ std::pair<double, size_t> aargmin_and_shift(RP(double) alphar, RP(double) alphai
     return { dmin, imin };
 }
 
-void print_spectrum_info(const H5::H5File &file, const std::vector<int> &indices, const int ngroups, const std::optional<std::vector<TWIST::SolutionTypes>> &stype_filter)
+static uint64_t read_sol_stype_u64(const H5::Group &sol_group)
+{
+    uint64_t stype = 0;
+    if (sol_group.attrExists("solution_type_id")) {
+        read_attr<uint64_t>(sol_group, "solution_type_id", stype);
+    }
+    else if (sol_group.nameExists("stype")) {
+        H5::Group g = sol_group;
+        deserialize(g, "stype", stype);
+    }
+    return stype;
+}
+
+template <typename T>
+static bool read_sol_scalar(const H5::Group &sol_group, const std::string &name, T &out)
+{
+    if (sol_group.attrExists(name)) {
+        read_attr<T>(sol_group, name, out);
+        return true;
+    }
+    if (sol_group.nameExists(name)) {
+        H5::Group g = sol_group;
+        deserialize(g, name, out);
+        return true;
+    }
+    return false;
+}
+
+void print_spectrum_info(const H5::Group &sols_root, const std::vector<int> &indices, const int ngroups, const std::optional<std::vector<TWIST::SolutionTypes>> &stype_filter)
 {
     size_t dim;
     size_t i;
@@ -127,16 +155,22 @@ void print_spectrum_info(const H5::H5File &file, const std::vector<int> &indices
         if (index < 0 || (ngroups <= index)) {
             continue;
         }
-        // load data from h5 file
-        H5::Group group = file.openGroup(fmt::format("{}", index));
-        deserialize(group, "stype", stype);
+        H5::Group sol_group = sols_root.openGroup(fmt::format("{}", index));
+        stype = read_sol_stype_u64(sol_group);
         if (stype_filter) {
             const auto &filters = stype_filter.value();
-            if (std::find(filters.begin(), filters.end(), stype) == filters.end()) {
+            if (std::find(filters.begin(), filters.end(), (TWIST::SolutionTypes)stype) == filters.end()) {
                 continue;
             }
         }
-        group = file.openGroup(fmt::format("{}/spectrum", index));
+        if (!sol_group.nameExists("spectrum")) {
+            fmt::println(COLOR_BLUE "[{:4d}]" COLOR_RESET COLOR_GREEN, index);
+            fmt::println("{:<25s}: {}", "type", magic_enum::enum_name((TWIST::SolutionTypes)stype));
+            fmt::println("{:<25s}: not computed", "spectrum");
+            puts(COLOR_RESET);
+            continue;
+        }
+        H5::Group group = sol_group.openGroup("spectrum");
         deserialize(group, "alphar", alphar, dim);
         deserialize(group, "alphai", alphai, dim);
         deserialize(group, "beta", beta, dim);
@@ -177,25 +211,19 @@ void print_floquet_info(const H5::Group &root, const std::vector<int> &indices, 
             continue;
         }
         H5::Group sol_group = root.openGroup(fmt::format("{}", index));
-        deserialize(sol_group, "stype", stype);
+        stype = read_sol_stype_u64(sol_group);
         if (stype_filter) {
             const auto &filters = stype_filter.value();
-            if (std::find(filters.begin(), filters.end(), stype) == filters.end()) {
+            if (std::find(filters.begin(), filters.end(), (TWIST::SolutionTypes)stype) == filters.end()) {
                 continue;
             }
         }
 
         double T = 0.0, amp = 0.0;
         size_t nt = 0;
-        if (sol_group.nameExists("T")) {
-            deserialize(sol_group, "T", T);
-        }
-        if (sol_group.nameExists("amplitude")) {
-            deserialize(sol_group, "amplitude", amp);
-        }
-        if (sol_group.nameExists("nt")) {
-            deserialize(sol_group, "nt", nt);
-        }
+        read_sol_scalar(sol_group, "T", T);
+        read_sol_scalar(sol_group, "amplitude", amp);
+        read_sol_scalar(sol_group, "nt", nt);
 
         fmt::println(COLOR_BLUE "[{:4d}]" COLOR_RESET COLOR_GREEN, index);
         fmt::println("{:<25s}: {}", "type", magic_enum::enum_name((TWIST::SolutionTypes)stype));
@@ -216,8 +244,8 @@ void print_floquet_info(const H5::Group &root, const std::vector<int> &indices, 
         int n_unstable = 0;
         double trivial_err = 0.0;
         int trivial_idx[2] = { -1, -1 };
-        deserialize(fg, "n_unstable", n_unstable);
-        deserialize(fg, "trivial_err", trivial_err);
+        read_sol_scalar(fg, "n_unstable", n_unstable);
+        read_sol_scalar(fg, "trivial_err", trivial_err);
         deserialize(fg, "trivial_idx", trivial_idx);
 
         unst_entries.clear();
@@ -259,23 +287,21 @@ void print_floquet_info(const H5::Group &root, const std::vector<int> &indices, 
     free(mu_imag);
 }
 
-void print_parameter_values(const H5::H5File &file, const std::vector<int> &indices, const int ngroups, const std::vector<std::string> &param_names, const std::vector<int> &param_indices, const std::optional<std::vector<TWIST::SolutionTypes>> &stype_filter)
+void print_parameter_values(const H5::Group &sols_root, const std::vector<int> &indices, const int ngroups, const std::vector<std::string> &param_names, const std::vector<int> &param_indices, const std::optional<std::vector<TWIST::SolutionTypes>> &stype_filter)
 {
     size_t dim;
     uint64_t stype;
     double *p = nullptr;
-    const size_t nspace = std::max<size_t>(6, std::max_element(param_names.begin(), param_names.end(), [](const std::string &a, const std::string &b) { return a.size() < b.size(); })->size());
-    std::vector<std::string> gz;
+    const size_t nspace = param_names.empty() ? 6 : std::max<size_t>(6, std::max_element(param_names.begin(), param_names.end(), [](const std::string &a, const std::string &b) { return a.size() < b.size(); })->size());
     for (const int index : indices) {
         if (index < 0 || (ngroups <= index)) {
             continue;
         }
-        // load data from h5 file
-        H5::Group group = file.openGroup(fmt::format("{}", index));
-        deserialize(group, "stype", stype);
+        H5::Group group = sols_root.openGroup(fmt::format("{}", index));
+        stype = read_sol_stype_u64(group);
         if (stype_filter) {
             const auto &filters = stype_filter.value();
-            if (std::find(filters.begin(), filters.end(), stype) == filters.end()) {
+            if (std::find(filters.begin(), filters.end(), (TWIST::SolutionTypes)stype) == filters.end()) {
                 continue;
             }
         }
@@ -284,7 +310,9 @@ void print_parameter_values(const H5::H5File &file, const std::vector<int> &indi
         fmt::println(COLOR_BLUE "[{:4d}]" COLOR_RESET COLOR_GREEN, index);
         fmt::println("{:>{}s} : {}", "type", nspace, magic_enum::enum_name((TWIST::SolutionTypes)stype));
         for (size_t j = 0; j < param_names.size(); j++) {
-            fmt::println("{:>{}s} : {}", param_names[j], nspace, p[param_indices[j]]);
+            if (param_indices[j] >= 0 && (size_t)param_indices[j] < dim) {
+                fmt::println("{:>{}s} : {}", param_names[j], nspace, p[param_indices[j]]);
+            }
         }
         puts(COLOR_RESET);
     }
@@ -309,10 +337,10 @@ void print_hopf_parameter_values(const H5::Group &root, const std::vector<int> &
             continue;
         }
         H5::Group group = root.openGroup(fmt::format("{}", index));
-        deserialize(group, "stype", stype);
+        stype = read_sol_stype_u64(group);
         if (stype_filter) {
             const auto &filters = stype_filter.value();
-            if (std::find(filters.begin(), filters.end(), stype) == filters.end()) {
+            if (std::find(filters.begin(), filters.end(), (TWIST::SolutionTypes)stype) == filters.end()) {
                 continue;
             }
         }
@@ -327,49 +355,56 @@ void print_hopf_parameter_values(const H5::Group &root, const std::vector<int> &
         }
 
         for (const auto &hf : hopf_fields) {
-            if (hf == "T" && group.nameExists("T")) {
+            if (hf == "T") {
                 double T = 0.0;
-                deserialize(group, "T", T);
-                fmt::println("{:>{}s} : {}", "T", nspace, T);
-            }
-            else if (hf == "amplitude" && group.nameExists("amplitude")) {
-                double amp = 0.0;
-                deserialize(group, "amplitude", amp);
-                fmt::println("{:>{}s} : {}", "amplitude", nspace, amp);
-            }
-            else if (hf == "norm_l2" && group.nameExists("norm_l2")) {
-                double l2 = 0.0;
-                deserialize(group, "norm_l2", l2);
-                fmt::println("{:>{}s} : {}", "norm_l2", nspace, l2);
-            }
-            else if (hf == "nt" && group.nameExists("nt")) {
-                size_t nt = 0;
-                deserialize(group, "nt", nt);
-                fmt::println("{:>{}s} : {}", "nt", nspace, nt);
-            }
-            else if (hf == "spatial_nodes" && group.nameExists("nt") && group.nameExists("elements")) {
-                size_t nt = 0;
-                deserialize(group, "nt", nt);
-                H5::Group elems = group.openGroup("elements");
-                size_t nn_min = std::numeric_limits<size_t>::max();
-                size_t nn_max = 0;
-                for (size_t e = 0; e < nt; e++) {
-                    const std::string ename = fmt::format("{}", e);
-                    if (!elems.nameExists(ename)) {
-                        continue;
-                    }
-                    H5::Group el = elems.openGroup(ename);
-                    size_t nn = 0;
-                    deserialize(el, "nnodes", nn);
-                    nn_min = std::min(nn_min, nn);
-                    nn_max = std::max(nn_max, nn);
+                if (read_sol_scalar(group, "T", T)) {
+                    fmt::println("{:>{}s} : {}", "T", nspace, T);
                 }
-                if (nn_min <= nn_max) {
-                    if (nn_min == nn_max) {
-                        fmt::println("{:>{}s} : {}", "spatial_nodes", nspace, nn_min);
+            }
+            else if (hf == "amplitude") {
+                double amp = 0.0;
+                if (read_sol_scalar(group, "amplitude", amp)) {
+                    fmt::println("{:>{}s} : {}", "amplitude", nspace, amp);
+                }
+            }
+            else if (hf == "norm_l2") {
+                double l2 = 0.0;
+                if (read_sol_scalar(group, "norm_l2", l2)) {
+                    fmt::println("{:>{}s} : {}", "norm_l2", nspace, l2);
+                }
+            }
+            else if (hf == "nt") {
+                size_t nt = 0;
+                if (read_sol_scalar(group, "nt", nt)) {
+                    fmt::println("{:>{}s} : {}", "nt", nspace, nt);
+                }
+            }
+            else if (hf == "spatial_nodes") {
+                size_t nt = 0;
+                const bool has_solver_el = group.nameExists("solver") && group.openGroup("solver").nameExists("elements");
+                const bool has_el = group.nameExists("elements") || has_solver_el;
+                if (read_sol_scalar(group, "nt", nt) && has_el) {
+                    H5::Group elems = has_solver_el ? group.openGroup("solver/elements") : group.openGroup("elements");
+                    size_t nn_min = std::numeric_limits<size_t>::max();
+                    size_t nn_max = 0;
+                    for (size_t e = 0; e < nt; e++) {
+                        const std::string ename = fmt::format("{}", e);
+                        if (!elems.nameExists(ename)) {
+                            continue;
+                        }
+                        H5::Group el = elems.openGroup(ename);
+                        size_t nn = 0;
+                        deserialize(el, "nnodes", nn);
+                        nn_min = std::min(nn_min, nn);
+                        nn_max = std::max(nn_max, nn);
                     }
-                    else {
-                        fmt::println("{:>{}s} : {}..{}", "spatial_nodes", nspace, nn_min, nn_max);
+                    if (nn_min <= nn_max) {
+                        if (nn_min == nn_max) {
+                            fmt::println("{:>{}s} : {}", "spatial_nodes", nspace, nn_min);
+                        }
+                        else {
+                            fmt::println("{:>{}s} : {}..{}", "spatial_nodes", nspace, nn_min, nn_max);
+                        }
                     }
                 }
             }

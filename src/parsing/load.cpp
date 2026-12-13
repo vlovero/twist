@@ -270,12 +270,13 @@ void replace_existing_starting_solution(TWIST::Collocator &collocator, const std
 
 TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data, const int solution_index, const size_t ncol_wanted, TWIST::LibHandle *handle)
 {
-    size_t ncol;
-    {
-        H5::Group group = h5data.openGroup("basic_info");
-        deserialize(group, "nstages", ncol);
-    }
-    TWIST::Collocator collocator(h5data, solution_index);
+    return load_collocator_from_h5data_and_index(h5data, "", solution_index, ncol_wanted, handle);
+}
+
+TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data, const std::string &branch_path, const int solution_index, const size_t ncol_wanted, TWIST::LibHandle *handle)
+{
+    const size_t ncol = extract_nstages(h5data, branch_path);
+    TWIST::Collocator collocator(h5data, branch_path, solution_index);
 
     if ((ncol == ncol_wanted) || (ncol_wanted == (size_t)(-1))) {
         if (handle != nullptr) {

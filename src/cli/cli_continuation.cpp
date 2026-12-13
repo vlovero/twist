@@ -25,16 +25,16 @@ int ContinuationArgs::run()
     }
 
     if (from_data.size() != 0) {
-        if (from_data.size() != 2) {
-            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> <index>'");
+        if (from_data.size() < 2 || from_data.size() > 3) {
+            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> [branch] <index>' or '--from-data <path> <branch>:<index>'");
         }
         verify_hdf5_file(from_data[0]);
 
         H5::H5File h5data(from_data[0], H5F_ACC_RDONLY);
-        int solution_index = atoi(from_data[1].c_str());
-        int nsolutions = get_number_of_solutions(h5data);
-        solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
-        collocator = load_collocator_from_h5data_and_index(h5data, solution_index, ncol, &lib);
+        TWIST::BranchInfo br;
+        int solution_index = 0;
+        TWIST::resolve_branch_and_index(h5data, from_data, false, 0, br, solution_index);
+        collocator = load_collocator_from_h5data_and_index(h5data, br.group_path, solution_index, ncol, &lib);
         h5data.close();
         if (standing_wave && (!collocator.isStandingWave())) {
             collocator.enableStandingWaveMode();
@@ -67,6 +67,9 @@ int ContinuationArgs::run()
             parnum = 1 + (loc - params.begin());
         }
     }
+
+    collocator.setModelMetadata(TWIST::load_model_metadata_from_spec(model, parameter_set, parameter, collocator.getDiffusion(), collocator.getNParam()));
+    collocator.setSerializationBranchName(branch_name);
 
     collocator.solveWithAdaptation(solve_nadapt, solve_geps, solve_min_nodes, solve_max_nodes, solve_tol, solve_min_damp, solve_max_iter, !quiet);
     if (add_bumps > 0) {

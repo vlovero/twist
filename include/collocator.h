@@ -6,6 +6,7 @@
 #include "H5Cpp.h"
 #include "collocation_matrix.h"
 #include "colmat/tcolmat.h"
+#include "h5_archive.h"
 #include "libloader.h"
 #include "shared.h"
 #include "sparse_matrix.h"
@@ -13,7 +14,9 @@
 
 
 size_t extract_nstages(const H5::H5File &file);
+size_t extract_nstages(const H5::H5File &file, const std::string &branch_path);
 size_t extract_nstages(const std::string &h5data_path);
+size_t extract_nstages(const std::string &h5data_path, const std::string &branch_path);
 
 
 namespace TWIST
@@ -61,6 +64,11 @@ namespace TWIST
         TWIST::Sparse::COOMatrix m_jac_coo;
         int m_serialization_index = -1;
         H5::H5File m_serialization_file;
+        ModelMetadata m_model_meta;
+        std::string m_serialization_branch = "branch_0";
+        std::string m_serialization_branch_path;
+        bool m_serialization_v1_compat = false;
+        bool m_serialization_append_summary = true;
         LibHandle m_handle;
         TWIST::Sparse::CollocationMatrix m_collocation_matrix;
         TWIST::ColMat::Matrix m_colmat;
@@ -75,7 +83,9 @@ namespace TWIST
         Collocator(const Collocator &collocator);
         Collocator(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period);
         Collocator(const std::string &h5data_path, const int solution_index);
+        Collocator(const std::string &h5data_path, const std::string &branch_path, const int solution_index);
         Collocator(const H5::H5File &file, const int solution_index);
+        Collocator(const H5::H5File &file, const std::string &branch_path, const int solution_index);
         virtual ~Collocator();
         std::vector<T> generatePlottablePoints(const RP(T) tref, size_t nt, const RP(T) href) const;
         std::vector<T> plottablePoints() const;
@@ -99,6 +109,7 @@ namespace TWIST
         static size_t searchsorted(const T *arr, size_t size, T key);
 
     protected:
+        void loadFromH5(const H5::H5File &file, const std::string &branch_path, const int solution_index);
         virtual size_t maxNParam() const;
         virtual int solveNParam() const;
         virtual int contNParam() const;
@@ -194,6 +205,11 @@ namespace TWIST
         void dumpEig(const std::string &path);
         void setupSparsePencilB(TWIST::Sparse::COOMatrix &B);
         void setSerializationFileAndIndex(H5::H5File &file, const int index);
+        void setSerializationTarget(H5::H5File &file, const std::string &branch_path, const int index, const bool append_summary = false);
+        void setModelMetadata(const ModelMetadata &meta);
+        void setSerializationBranchName(const std::string &branch_name);
+        const ModelMetadata &modelMetadata() const;
+        const std::string &serializationBranchName() const;
 
         bool locateSaddleNode();
         bool locateTorusPoint(ContinuationBounds &bounds, std::vector<std::complex<double>> &unstable_modes, const ptrdiff_t index, double *out_omega = nullptr, std::complex<double> *out_psi = nullptr, size_t *out_psi_len = nullptr);

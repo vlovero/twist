@@ -188,6 +188,7 @@ _twist() {
                         '*'{-w,--which}'=[which bifurcation points to look for]:bifurcation_points:(all saddle branch periodDoubling hopf standingWave)' \
                         '(-b --bifurcations)'{-b,--bifurcations}'[Locate bifurcation points]' \
                         '(-l --length)'{-l,--length}'[compute how many solutions are stored]' \
+                        '--branch=[select specific branch(es) to postprocess]:branch:' \
                         '--spectrum-strategy=[Which algorithm to compute the spectrum]:strategy:(ggev4 shiftAndInvert ggev3 ggev5)' \
                         '--less-memory[Compute one spectrum or Floquet set at a time]' \
                         '--force[recompute existing spectra or Floquet multipliers without prompting]' \
@@ -197,6 +198,7 @@ _twist() {
                 visualize)
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
+                        '*'{-b,--branch}'=[select specific branch(es) to visualize]:branch:' \
                         '--l2[Plot the L2 norm on the y-axis]' \
                         '--apd[Plot the APD on the y-axis]' \
                         '--amplitude[Plot oscillation amplitude A on the y-axis for modulating waves]' \
@@ -237,13 +239,19 @@ _twist() {
                         '(-m --print-meta-data)'{-m,--print-meta-data}'[Print meta data]' \
                         '*'{-w,--which-params}'=[Only show specified parameter(s)]:param:' \
                         '*'{-f,--filter-solution-types}'=[Only show specified solution type(s)]:stype:(regular saddleNode branchPoint torusPoint foldPeriodic periodDoubling neimarkSacker standingWave)' \
-                        '(-b --hopf-branch)'{-b,--hopf-branch}'=[inspect embedded Hopf branch in steady file]:branch:' \
+                        '(-b --branch --hopf-branch)'{-b,--branch,--hopf-branch}'=[inspect specific branch (or all) in HDF5 archive]:branch:' \
                         '--floquet[print Floquet multiplier info for Hopf branch solutions]' \
                         '1:file:_files'
                     ;;
                 tools)
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
+                        '(-b --branch)'{-b,--branch}'=[target branch name in a multi-branch HDF5 file]:branch:' \
+                        '--add-branch=[add branch(es) from another continuation HDF5 file]:branch_file:_files' \
+                        '--branch-name=[name for newly added branch (used with --add-branch)]:branch_name:' \
+                        '--remove-branch=[remove the named branch from a v2 HDF5 archive]:branch_name:' \
+                        '--rename-branch=[rename a branch (old_name new_name)]:branch_names:' \
+                        '--upgrade[upgrade a legacy v1 HDF5 archive to v2 multi-branch format]' \
                         '*'{-i,--indices}'=[which indices to apply tools to]:index:' \
                         '(-p --prune)'{-p,--prune}'[Prune the specified solutions]' \
                         '(-r --reverse)'{-r,--reverse}'[Reverse the order of solutions]' \
@@ -270,6 +278,7 @@ _twist() {
                 simulate)
                     _arguments \
                         '(-h --help)'{-h,--help}'[Show help message]' \
+                        '(-b --branch)'{-b,--branch}'=[select branch in a multi-branch HDF5 file]:branch:' \
                         '--adaptive-mesh[Enable adaptive mesh for PDE simulation]' \
                         '--nspace=[number of spatial grid points]:nspace:' \
                         '--nsample=[number of temporal points]:nsample:' \

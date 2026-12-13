@@ -29,7 +29,8 @@ struct VisualizeArgs : public argparse::Args
     std::optional<std::string> &spatial_period_units = kwarg("spatial-period-units", "(if --actual-spatial-period) add units to axes");
     std::optional<std::string> &wave_speed_units = kwarg("wave-speed-units", "Add units to wave speed axis");
     std::optional<std::string> &wave_profile_units = kwarg("wave-profile-units", "Add units to wave profile axis");
-    std::optional<std::vector<std::string>> &dispersion_labels = kwarg("dispersion-labels", "Add a legend with the specified labels for each dipsersion curve file").multi_argument();
+    std::optional<std::vector<std::string>> &dispersion_labels = kwarg("dispersion-labels", "Add a legend with the specified labels for each dispersion curve file or branch").multi_argument();
+    std::optional<std::vector<std::string>> &branches = kwarg("b,branch", "Only visualize the specified branch name(s) from the input file(s)").multi_argument();
     std::optional<std::vector<int>> &fixed_solutions = kwarg("fixed-solutions", "Disable interactive mode and only show the specified solutions (can be empty to only show dispersion curve)").multi_argument();
     std::optional<std::vector<std::string>> &starting_extents = kwarg("starting-extents", "Set the extents of each axes. Usage ('<index>:xlo,xhi,ylo,yhi')").multi_argument();
     std::string &stable_color = kwarg("stable-color", "Color to indicate stable solutions").set_default("red");

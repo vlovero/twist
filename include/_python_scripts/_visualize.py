@@ -23,14 +23,142 @@ FILETYPE_HOPF_CONTINUATION = 5
 FILETYPE_PULSE_CONTINUATION = 6
 
 
+def is_v2_file(h5f):
+    if int(h5f.attrs.get("format_version", 1)) >= 2:
+        return True
+    return ("branches" in h5f) and ("model" in h5f)
+
+
 def is_hopf_file(data):
+    if isinstance(data, BranchEntry):
+        return data.is_hopf
     return ("meta_data/file_type" in data) and (
         int(data["meta_data/file_type"][0]) == FILETYPE_HOPF_CONTINUATION
     )
 
 
 def count_solutions(group):
+    if isinstance(group, BranchEntry):
+        return group.nsolutions
+    if "solutions" in group:
+        return sum(1 for key in group["solutions"].keys() if key.isdigit())
     return sum(1 for key in group.keys() if key.isdigit())
+
+
+class BranchEntry:
+    """Unified wrapper over a v2 /branches/<name> group or a legacy v1 root / /hopf_branches/<name> group."""
+
+    def __init__(self, h5f, path, branch_name, group, is_v2):
+        self.h5f = h5f
+        self.path = path
+        self.branch_name = branch_name
+        self.group = group
+        self.is_v2 = is_v2
+
+        if is_v2:
+            self.sols = group["solutions"]
+            self.nsolutions = sum(1 for k in self.sols.keys() if k.isdigit())
+            bt = group.attrs.get("branch_type", "periodic")
+            self.branch_type = bt.decode("utf-8") if isinstance(bt, bytes) else str(bt)
+            self.is_hopf = self.branch_type == "modulating"
+            self.node = int(h5f["model"].attrs["node"])
+            self.np_count = int(h5f["model"].attrs["np"])
+            self.L0 = float(h5f["model"].attrs["base_spatial_period"])
+            self.nstages = int(group.attrs["nstages"])
+            self.ncol_time = int(group.attrs.get("ncol_time", 3))
+            self.pmask = np.asarray(group["discretization/pmask"][...], dtype=int)
+            self.P = np.asarray(group["discretization/P"][...], dtype=np.float64) if "discretization/P" in group else None
+            self.diffusion_indices = np.asarray(h5f["model/diffusion_indices"][...], dtype=int).ravel()
+            self.label = f"{path}:{branch_name}"
+        else:
+            self.sols = group
+            self.nsolutions = sum(1 for k in self.sols.keys() if k.isdigit())
+            ft = int(group["meta_data/file_type"][0]) if "meta_data/file_type" in group else 0
+            sw = int(group["basic_info/standing_wave"][0]) if "basic_info/standing_wave" in group else 0
+            if ft == FILETYPE_HOPF_CONTINUATION:
+                self.branch_type = "modulating"
+            elif ft == FILETYPE_PULSE_CONTINUATION:
+                self.branch_type = "pulse"
+            elif sw != 0:
+                self.branch_type = "standing"
+            else:
+                self.branch_type = "periodic"
+            self.is_hopf = self.branch_type == "modulating"
+            self.node = int(group["basic_info/node"][0])
+            self.np_count = int(group["basic_info/np"][0])
+            self.L0 = 2.0 * float(group["basic_info/spatial_period"][0])
+            self.nstages = int(group["basic_info/nstages"][0])
+            self.ncol_time = int(group["basic_info/ncol_time"][0]) if "basic_info/ncol_time" in group else 3
+            self.pmask = np.asarray(group["basic_info/pmask"][...], dtype=int)
+            self.P = np.asarray(group["basic_info/P"][...], dtype=np.float64) if "basic_info/P" in group else None
+            self.diffusion_indices = np.asarray(group["basic_info/diffusion_indices"][...], dtype=int).ravel()
+            self.label = path if branch_name == "(root)" else f"{path}:/hopf_branches/{branch_name}"
+
+    def sol(self, idx):
+        return self.sols[str(idx)]
+
+    def has_spectrum(self):
+        return self.nsolutions > 0 and ("0/spectrum" in self.sols)
+
+    def has_floquet(self):
+        return self.nsolutions > 0 and ("0/floquet" in self.sols)
+
+    def read_scalar(self, sol_idx, name, default=0.0):
+        s = self.sol(sol_idx)
+        if name in s.attrs:
+            return float(s.attrs[name])
+        if name in s:
+            return float(s[name][0])
+        return float(default)
+
+    def read_int(self, sol_idx, name, default=0):
+        s = self.sol(sol_idx)
+        if name in s.attrs:
+            return int(s.attrs[name])
+        if name in s:
+            return int(s[name][0])
+        return int(default)
+
+    def elements_group(self, sol_idx):
+        s = self.sol(sol_idx)
+        if "solver" in s and "elements" in s["solver"]:
+            return s["solver/elements"]
+        if "elements" in s:
+            return s["elements"]
+        return None
+
+    def domain_length(self, sol_idx):
+        s = self.sol(sol_idx)
+        if "domain_length" in s.attrs:
+            return float(s.attrs["domain_length"])
+        if "domain_length" in s:
+            return float(s["domain_length"][0])
+        return float(s["p"][-1]) * self.L0
+
+    def read_profile(self, sol_idx, profile_index, actual_spatial_period, center_wave):
+        s = self.sol(sol_idx)
+        if self.is_v2 and ("x" in s) and ("u" in s):
+            x = np.asarray(s["x"][...], dtype=np.float64)
+            y = np.asarray(s["u"][:, profile_index], dtype=np.float64)
+            if not actual_spatial_period:
+                L = float(x[-1]) if len(x) > 0 and x[-1] > 0.0 else 1.0
+                x = x / L
+            elif center_wave:
+                x = x - 0.5 * x[-1]
+            return x, y
+
+        gauss = 0.5 * (leggauss(self.nstages)[0] + 1.0)
+        t = np.asarray(s["t"][...], dtype=np.float64)
+        t = np.append(
+            np.append(t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * gauss, axis=1).ravel(),
+            t[-1],
+        )
+        if actual_spatial_period:
+            t = t * self.domain_length(sol_idx)
+            if center_wave:
+                t = t - 0.5 * t[-1]
+        y = np.asarray(s["state_curr"][profile_index :: self.node][: len(t)], dtype=np.float64)
+        return t, y
 
 
 _RADAU_C = {
@@ -115,18 +243,18 @@ def _eval_spatial_element(t_el, h_el, y_el, gl_nodes, xi_eval):
     return out
 
 
-def _reconstruct_hopf_data(file, sol_index, profile_index, nx_kymo=384, nt_kymo=256):
+def _reconstruct_hopf_data(entry, sol_index, profile_index, nx_kymo=384, nt_kymo=256):
     """Reconstruct uniform high-res kymograph and element data from serialized Radau/GL elements."""
-    sol = file[f"{sol_index}"]
-    node = int(file["basic_info/node"][0])
-    nstages = int(file["basic_info/nstages"][0])
-    st = int(file["basic_info/ncol_time"][0]) if "basic_info/ncol_time" in file else 3
-    if ("elements" not in sol) or (st not in _RADAU_C):
+    sol = entry.sol(sol_index)
+    node = entry.node
+    nstages = entry.nstages
+    st = entry.ncol_time
+    els = entry.elements_group(sol_index)
+    if (els is None) or (st not in _RADAU_C):
         return None
 
-    nt = int(sol["nt"][0])
+    nt = entry.read_int(sol_index, "nt", 0)
     tau = sol["tau"][...].astype(np.float64, copy=False)
-    els = sol["elements"]
     gl_c = 0.5 * (leggauss(nstages)[0] + 1.0)
     gl_nodes = np.concatenate(([0.0], gl_c))
     n_basis = nstages + 1
@@ -215,17 +343,16 @@ def get_floquet_multipliers(file, solution_id):
     return mr, mi
 
 
-def gen_hopf_apds(data, apd_value, apd_thresh=None):
-    n = count_solutions(data)
-    L0 = 2 * data["basic_info/spatial_period"][0]
+def gen_hopf_apds(entry, apd_value, apd_thresh=None):
+    n = entry.nsolutions
     r = 1.0 - apd_value * 1e-2
     apds_mean = []
     apds_min = []
     apds_max = []
     for k in range(n):
-        sol = data[f"{k}"]
-        L = sol["p"][-1] * L0
-        c = sol["c"][0]
+        sol = entry.sol(k)
+        L = entry.domain_length(k)
+        c = entry.read_scalar(k, "wave_speed", entry.read_scalar(k, "c", sol["p"][0]))
         kymo = sol["kymograph"][:, :, 0]
         x = np.linspace(0, L, kymo.shape[1])
         vals = []
@@ -254,7 +381,7 @@ def gen_hopf_apds(data, apd_value, apd_thresh=None):
     return np.array(apds_mean), np.array(apds_min), np.array(apds_max)
 
 
-def gen_hopf_speed_extrema(data, n_tau_sub=8):
+def gen_hopf_speed_extrema(entry, n_tau_sub=8):
     """Compute min and max instantaneous wave speed over one modulation period.
 
     Uses the freezing-frame L2 projection in co-moving/rescaled coordinates:
@@ -262,15 +389,12 @@ def gen_hopf_speed_extrema(data, n_tau_sub=8):
     evaluated on the serialized Radau IIA / Gauss-Legendre space-time collocation basis
     over the physical state variables u = (v, w).
     """
-    n = count_solutions(data)
-    node = int(data["basic_info/node"][0])
-    nstages = int(data["basic_info/nstages"][0])
-    st = int(data["basic_info/ncol_time"][0]) if "basic_info/ncol_time" in data else 3
-    L0 = 2.0 * float(data["basic_info/spatial_period"][0])
+    n = entry.nsolutions
+    node = entry.node
+    nstages = entry.nstages
+    st = entry.ncol_time
 
-    diff_idx = np.sort(
-        np.asarray(data["basic_info/diffusion_indices"][...], dtype=int).ravel()
-    )
+    diff_idx = np.sort(entry.diffusion_indices)
     aux_idx = diff_idx + 1 + np.arange(len(diff_idx), dtype=int)
     phys_mask = np.ones(node, dtype=bool)
     phys_mask[aux_idx] = False
@@ -297,20 +421,20 @@ def gen_hopf_speed_extrema(data, n_tau_sub=8):
     c_max = np.empty(n, dtype=np.float64)
 
     for k in range(n):
-        sol = data[f"{k}"]
-        c_mean = float(sol["c"][0])
-        T_val = float(sol["T"][0])
-        L = float(sol["p"][-1]) * L0
+        sol = entry.sol(k)
+        c_mean = entry.read_scalar(k, "wave_speed", entry.read_scalar(k, "c", sol["p"][0]))
+        T_val = entry.read_scalar(k, "T", 0.0)
+        L = entry.domain_length(k)
 
         if T_val <= 0.0:
             c_min[k] = c_mean
             c_max[k] = c_mean
             continue
 
-        if ("elements" in sol) and (Wt_val is not None):
-            nt = int(sol["nt"][0])
+        els = entry.elements_group(k)
+        if (els is not None) and (Wt_val is not None):
+            nt = entry.read_int(k, "nt", 0)
             tau = sol["tau"][...].astype(np.float64, copy=False)
-            els = sol["elements"]
             elem_list = []
             for e in range(nt):
                 el = els[str(e)]
@@ -486,29 +610,38 @@ def print_rcparams():
             print(f"{key}: {value}")
 
 
-def gen_l2_norms(data):
-    n = count_solutions(data)
-    ncol = int(data["basic_info/nstages"][0])
-    node = int(data["basic_info/node"][0])
-    L0 = 2 * data["basic_info/spatial_period"][0]
+def gen_l2_norms(entry):
+    if entry.is_v2 and "summary/norm_l2" in entry.group:
+        return np.asarray(entry.group["summary/norm_l2"][...], dtype=np.float64)
+
+    n = entry.nsolutions
+    ncol = entry.nstages
+    node = entry.node
     gauss, weights = leggauss(ncol)
     gauss = 0.5 * (gauss + 1)
     norms = []
 
     for i in range(n):
-        sol = data[f"{i}"]
+        sol = entry.sol(i)
+        if "norm_l2" in sol.attrs:
+            norms.append(float(sol.attrs["norm_l2"]))
+            continue
         if "norm_nv" in sol:
-            norms.append(sol["norm_nv"][0])
+            norms.append(float(sol["norm_nv"][0]))
             continue
 
-        ngrid = int(sol["nnodes"][0])
-        L = sol["domain_length"][0] if "domain_length" in sol else (sol["p"][-1] * L0)
+        ngrid = entry.read_int(i, "nnodes", 0)
+        L = entry.domain_length(i)
         N = (ngrid - 1) * (ncol + 1) + 1
         indices = np.array(sorted(list(set(range(N)) - set(range(0, N, ncol + 1)))))
 
-        h2 = (0.5 * L) * sol["h"][:]
+        h_arr = sol["solver/h"][:] if ("solver" in sol and "h" in sol["solver"]) else sol["h"][:]
+        h2 = (0.5 * L) * h_arr
         h2 = h2[:, None]
-        y = sol["state_curr"][: N * node].reshape(N, node)
+        if "u" in sol:
+            y = sol["u"][...]
+        else:
+            y = sol["state_curr"][: N * node].reshape(N, node)
         y = np.delete(y, 1, axis=1)
 
         integrand = (y[indices] * y[indices]).sum(axis=1)
@@ -519,10 +652,13 @@ def gen_l2_norms(data):
     return np.array(norms)
 
 
-def get_eigenvalues(file, solution_id):
-    alphar = file[f"{solution_id}/alphar"][...]
-    alphai = file[f"{solution_id}/alphai"][...]
-    beta = file[f"{solution_id}/beta"][...]
+def get_eigenvalues(sols_group, solution_id):
+    sg = sols_group[solution_id]
+    if ("lambda_real" in sg) and ("lambda_imag" in sg):
+        return np.asarray(sg["lambda_real"][...], dtype=np.float64), np.asarray(sg["lambda_imag"][...], dtype=np.float64)
+    alphar = sg["alphar"][...]
+    alphai = sg["alphai"][...]
+    beta = sg["beta"][...]
     where = abs(beta) > (len(beta) * pow(2, -52))
     x = alphar[where] / beta[where]
     y = alphai[where] / beta[where]
@@ -669,34 +805,38 @@ def compute_apd(v, vp, x, r, _index, _cs, apd_thresh=None, apd_sample=10000):
     return xdense[istop] - xdense[istart]
 
 
-def gen_apds(data, apd_value, apd_thresh=None, apd_sample=10000):
-    n = count_solutions(data)
-    ncol = int(data["basic_info/nstages"][0])
-    node = int(data["basic_info/node"][0])
-    L0 = 2 * data["basic_info/spatial_period"][0]
-    P = data["basic_info/P"][...]
+def gen_apds(entry, apd_value, apd_thresh=None, apd_sample=10000):
+    n = entry.nsolutions
+    ncol = entry.nstages
+    node = entry.node
+    P = entry.P
     gauss, _ = leggauss(ncol)
     gauss = 0.5 * (gauss + 1)
     APDs = []
 
     for i in range(n):
-        sol = data[f"{i}"]
-        ngrid = int(sol["nnodes"][0])
-        L = sol["domain_length"][0] if "domain_length" in sol else (sol["p"][-1] * L0)
+        sol = entry.sol(i)
+        ngrid = entry.read_int(i, "nnodes", 0)
+        L = entry.domain_length(i)
         N = (ngrid - 1) * (ncol + 1) + 1
 
-        h2 = (0.5 * L) * sol["h"][:]
-        h2 = h2[:, None]
-        y = sol["state_curr"][: N * node].reshape(N, node)
+        if "u" in sol:
+            y = np.asarray(sol["u"][...], dtype=np.float64)
+            t_nodes = np.asarray(sol["solver/t"][...], dtype=np.float64)
+            yp_arr = np.asarray(sol["solver/ypold"][: N * node], dtype=np.float64).reshape(y.shape)
+        else:
+            y = sol["state_curr"][: N * node].reshape(N, node)
+            t_nodes = sol["t"][...]
+            yp_arr = sol["ypold"][: N * node].reshape(y.shape)
 
-        t = sol["t"][...] * L
+        t = t_nodes * L
         t = np.append(
             np.append(
                 t[:-1, None], t[:-1, None] + np.diff(t)[:, None] * gauss, axis=1
             ).ravel(),
             t[-1],
         )
-        sp = CollocatorSpline(sol["t"][...], y, sol["ypold"][: N * node].reshape(y.shape), P)
+        sp = CollocatorSpline(t_nodes, y, yp_arr, P)
         _cs = lambda x: sp(x / L)[..., 0]
         APD = compute_apd(
             y[:, 0],
@@ -708,7 +848,6 @@ def gen_apds(data, apd_value, apd_thresh=None, apd_sample=10000):
             apd_thresh=apd_thresh,
             apd_sample=apd_sample,
         )
-        # print(f"{i:4d} : {APD:.8f}")
         APDs.append(APD / sol["p"][0])
 
     return np.array(APDs)
@@ -763,57 +902,104 @@ class DispersionCurve:
         unstable_color="black",
         stable_color="red",
         stability_legend=False,
+        branches=None,
     ):
         self.cpaths = np.array([continuation_data], dtype=object).ravel()
-        self._open_files = tuple(h5py.File(file) for file in self.cpaths)
+        self._open_files = tuple(h5py.File(file, "r") for file in self.cpaths)
+        branch_filter = set(branches) if branches else None
         entries = []
         entry_labels = []
         for path, h5f in zip(self.cpaths, self._open_files):
-            if count_solutions(h5f) > 0:
-                entries.append(h5f)
-                entry_labels.append(path)
-            if "hopf_branches" in h5f:
-                hb_group = h5f["hopf_branches"]
-                for bname in sorted(hb_group.keys()):
-                    bgrp = hb_group[bname]
-                    if count_solutions(bgrp) > 0:
-                        entries.append(bgrp)
-                        entry_labels.append(f"{path}:/hopf_branches/{bname}")
+            if is_v2_file(h5f):
+                bgrp = h5f["branches"]
+                for bname in sorted(bgrp.keys()):
+                    if branch_filter is not None and bname not in branch_filter:
+                        continue
+                    be = BranchEntry(h5f, path, bname, bgrp[bname], is_v2=True)
+                    if be.nsolutions > 0:
+                        entries.append(be)
+                        entry_labels.append(be.label)
+            else:
+                if count_solutions(h5f) > 0:
+                    if branch_filter is None or "(root)" in branch_filter or "branch_0" in branch_filter:
+                        be = BranchEntry(h5f, path, "(root)", h5f, is_v2=False)
+                        entries.append(be)
+                        entry_labels.append(be.label)
+                if "hopf_branches" in h5f:
+                    hb_group = h5f["hopf_branches"]
+                    for bname in sorted(hb_group.keys()):
+                        if branch_filter is not None and bname not in branch_filter:
+                            continue
+                        be = BranchEntry(h5f, path, bname, hb_group[bname], is_v2=False)
+                        if be.nsolutions > 0:
+                            entries.append(be)
+                            entry_labels.append(be.label)
+
+        if not entries:
+            raise RuntimeError("No matching solution branches found in the provided HDF5 file(s).")
+
         self.continuation_data = tuple(entries)
         self.entry_labels = tuple(entry_labels)
         self.fip = FileIndexPartition(self.continuation_data)
-        cmdline = "".join(map(chr, self._open_files[0]["meta_data/cmdline"][:]))
         self.profile_index = 0
-        spec_path = None
-        for tok in cmdline.split():
-            if tok.endswith(".json") and os.path.exists(tok):
-                spec_path = tok
-                break
-        if spec_path is None:
-            spec_path = cmdline.split()[2]
-        with open(spec_path) as spec_file:
+
+        first_file = self._open_files[0]
+        if is_v2_file(first_file) and "model" in first_file:
+            mod = first_file["model"]
+            raw_names = list(mod["state_names"].asstr()[:]) if "state_names" in mod else [f"u{i}" for i in range(int(mod.attrs["node"]))]
             partial = r"\frac{\partial}{\partial \xi} "
-            spec = json.load(spec_file)
-            names = np.array(list(spec["system"].keys()), object)
-            diff_idx = self.continuation_data[0]["basic_info/diffusion_indices"][:]
-            names = np.insert(
-                names, diff_idx + 1, [partial + name for name in names[diff_idx]]
-            )
-            self.names = tuple(f"${{{name.replace('_', '}_{')}}}$" for name in names)
+            fmt_names = []
+            for nm in raw_names:
+                if nm.startswith("d") and nm.endswith("/dxi"):
+                    base = nm[1:-4]
+                    fmt_names.append(f"${{{partial}{base.replace('_', '}_{')}}}$")
+                else:
+                    fmt_names.append(f"${{{nm.replace('_', '}_{')}}}$")
+            self.names = tuple(fmt_names)
 
-            if apply_transforms and ("transforms" in spec):
-                transforms = []
-                transforms_dict = spec["transforms"]
-                sysvars = list(spec["system"].keys())
-                for varname, (shift, scale) in transforms_dict.items():
-                    transforms.append((sysvars.index(varname), shift, scale))
+            if apply_transforms and ("transforms" in mod):
+                tg = mod["transforms"]
+                sidx = tg["state_indices"][...]
+                shifts = tg["shifts"][...]
+                scales = tg["scales"][...]
+                self.transforms = [
+                    (int(i), float(sh), float(sc))
+                    for i, sh, sc in zip(sidx, shifts, scales)
+                ]
             else:
-                transforms = None
-            self.transforms = transforms
+                self.transforms = None
+        else:
+            cmdline = "".join(map(chr, first_file["meta_data/cmdline"][:]))
+            spec_path = None
+            for tok in cmdline.split():
+                if tok.endswith(".json") and os.path.exists(tok):
+                    spec_path = tok
+                    break
+            if spec_path is None:
+                spec_path = cmdline.split()[2]
+            with open(spec_path) as spec_file:
+                partial = r"\frac{\partial}{\partial \xi} "
+                spec = json.load(spec_file)
+                names = np.array(list(spec["system"].keys()), object)
+                diff_idx = self.continuation_data[0].diffusion_indices
+                names = np.insert(
+                    names, diff_idx + 1, [partial + name for name in names[diff_idx]]
+                )
+                self.names = tuple(f"${{{name.replace('_', '}_{')}}}$" for name in names)
 
-        has_steady_spec = any("0/spectrum" in file for file in self.continuation_data)
-        has_floquet = any("0/floquet" in file for file in self.continuation_data)
-        has_hopf = any(is_hopf_file(file) for file in self.continuation_data)
+                if apply_transforms and ("transforms" in spec):
+                    transforms = []
+                    transforms_dict = spec["transforms"]
+                    sysvars = list(spec["system"].keys())
+                    for varname, (shift, scale) in transforms_dict.items():
+                        transforms.append((sysvars.index(varname), shift, scale))
+                else:
+                    transforms = None
+                self.transforms = transforms
+
+        has_steady_spec = any(e.has_spectrum() for e in self.continuation_data)
+        has_floquet = any(e.has_floquet() for e in self.continuation_data)
+        has_hopf = any(e.is_hopf for e in self.continuation_data)
         if (not has_steady_spec and not has_floquet) or no_stability:
             self.stability_data = None
         else:
@@ -1180,7 +1366,13 @@ class DispersionCurve:
         if ax is None:
             ax = self.ax1
 
-        param = os.path.basename(self.cpaths[0]).split("-")[2]
+        first_file = self._open_files[0]
+        if is_v2_file(first_file) and "continuation_parameter" in first_file.attrs:
+            raw_p = first_file.attrs["continuation_parameter"]
+            param = raw_p.decode("utf-8") if isinstance(raw_p, bytes) else str(raw_p)
+        else:
+            base_parts = os.path.basename(self.cpaths[0]).split("-")
+            param = base_parts[2] if len(base_parts) >= 3 else "param"
         if param == "GNa":
             param = "g_Na"
         elif param == "eps":
@@ -1207,38 +1399,60 @@ class DispersionCurve:
         alpha_all = []
         stability_all = []
         solution_types = []
-        for file in self.continuation_data:
-            nsolutions = count_solutions(file)
-            pmask = file["basic_info/pmask"][...]
-            hopf_mode = is_hopf_file(file)
-
-            stability = []
-            c, alpha = np.empty((2, nsolutions))
+        for entry in self.continuation_data:
+            nsolutions = entry.nsolutions
+            pmask = entry.pmask
+            hopf_mode = entry.is_hopf
             c_upper = np.full(nsolutions, np.nan)
-            for k in range(nsolutions):
-                c[k], alpha[k] = file[f"{k}/p"][...][pmask]
-                solution_types.append(file[f"{k}/stype"][0])
+
+            if entry.is_v2 and "summary" in entry.group:
+                sg = entry.group["summary"]
+                alpha = np.asarray(sg["parameter"][...], dtype=np.float64)
+                c = np.asarray(sg["wave_speed"][...], dtype=np.float64)
+                st_arr = np.asarray(sg["solution_type"][...], dtype=int)
+                solution_types.extend(st_arr.tolist())
+
                 if hopf_mode:
-                    if self.do_amplitude:
-                        c[k] = file[f"{k}/amplitude"][0]
-                    elif self.do_period:
-                        c[k] = file[f"{k}/T"][0]
-                    elif self.do_l2_norms:
-                        c[k] = file[f"{k}/norm_l2"][0]
-                    if self.stability_data and (f"{k}/floquet" in file):
-                        stable = int(file[f"{k}/floquet/n_unstable"][0]) == 0
-                        stability.append(stable)
-                    else:
-                        stability.append(-1)
+                    if self.do_amplitude and "amplitude" in sg:
+                        c = np.asarray(sg["amplitude"][...], dtype=np.float64)
+                    elif self.do_period and "period" in sg:
+                        c = np.asarray(sg["period"][...], dtype=np.float64)
+                    elif self.do_l2_norms and "norm_l2" in sg:
+                        c = np.asarray(sg["norm_l2"][...], dtype=np.float64)
+
+                if self.stability_data and "n_unstable" in sg:
+                    nu_arr = np.asarray(sg["n_unstable"][...], dtype=int)
+                    stability = [(-1 if nu < 0 else (nu == 0)) for nu in nu_arr]
                 else:
-                    if self.stability_data and (f"{k}/spectrum" in file):
-                        evals = get_eigenvalues(file, f"{k}/spectrum")
-                        evals = evals[0] + 1j * evals[1]
-                        evals = evals - evals[abs(evals).argmin()].real
-                        stable = (evals.real <= 0).all()
-                        stability.append(stable)
+                    stability = [-1] * nsolutions
+            else:
+                stability = []
+                c, alpha = np.empty((2, nsolutions))
+                for k in range(nsolutions):
+                    sk = entry.sol(k)
+                    c[k], alpha[k] = sk["p"][...][pmask]
+                    solution_types.append(int(sk["stype"][0]))
+                    if hopf_mode:
+                        if self.do_amplitude:
+                            c[k] = sk["amplitude"][0]
+                        elif self.do_period:
+                            c[k] = sk["T"][0]
+                        elif self.do_l2_norms:
+                            c[k] = sk["norm_l2"][0]
+                        if self.stability_data and ("floquet" in sk):
+                            stable = int(sk["floquet/n_unstable"][0]) == 0
+                            stability.append(stable)
+                        else:
+                            stability.append(-1)
                     else:
-                        stability.append(-1)
+                        if self.stability_data and ("spectrum" in sk):
+                            evals = get_eigenvalues(entry.sols, f"{k}/spectrum")
+                            evals = evals[0] + 1j * evals[1]
+                            evals = evals - evals[abs(evals).argmin()].real
+                            stable = (evals.real <= 0).all()
+                            stability.append(stable)
+                        else:
+                            stability.append(-1)
 
             if hopf_mode:
                 if self.do_amplitude:
@@ -1248,9 +1462,9 @@ class DispersionCurve:
                 elif self.do_l2_norms:
                     ax.set_ylabel(r"$\|u\|_2$")
                 elif self.do_speed_extrema:
-                    c, c_upper = gen_hopf_speed_extrema(file)
+                    c, c_upper = gen_hopf_speed_extrema(entry)
                 elif self.do_apds:
-                    c, apd_min, apd_max = gen_hopf_apds(file, self.apd_value, apd_thresh=self.apd_thresh)
+                    c, apd_min, apd_max = gen_hopf_apds(entry, self.apd_value, apd_thresh=self.apd_thresh)
                     ax.plot(alpha, apd_min, "--", lw=1, alpha=0.6, color="gray")
                     ax.plot(alpha, apd_max, "--", lw=1, alpha=0.6, color="gray")
                     if self.wave_speed_units is not None:
@@ -1259,11 +1473,11 @@ class DispersionCurve:
                         ax.set_ylabel(f"APD{self.apd_value}")
             else:
                 if self.do_l2_norms:
-                    c = gen_l2_norms(file)
+                    c = gen_l2_norms(entry)
                     ax.set_ylabel(r"$\|u(\xi)\|_2$")
                 elif self.do_apds:
                     c = gen_apds(
-                        file,
+                        entry,
                         self.apd_value,
                         apd_thresh=self.apd_thresh,
                         apd_sample=self.apd_sample,
@@ -1291,7 +1505,7 @@ class DispersionCurve:
         c_upper = self.c_upper = np.array(c_upper_all)
         alpha = self.alpha = np.array(alpha_all)
         if (param == "sps") and self.actual_spatial_period:
-            self.alpha *= self._open_files[0]["basic_info/spatial_period"][0] * 2
+            self.alpha *= self.continuation_data[0].L0
         c_finite = c[np.isfinite(c)]
         cu_finite = c_upper[np.isfinite(c_upper)]
         c_min = float(min(c_finite.min(), cu_finite.min())) if cu_finite.size else float(c_finite.min())
@@ -1341,11 +1555,10 @@ class DispersionCurve:
         ax1 = self.ax1
         ax2 = self.ax2
         file_idx = self.fip.index(index)
-        file = self.continuation_data[file_idx]
-        local_idx = index - self.fip.partitions[file_idx][0]
+        entry = self.continuation_data[file_idx]
 
-        s = int(file["basic_info/nstages"][...][0])
-        self.node = int(file["basic_info/node"][...][0])
+        s = entry.nstages
+        self.node = entry.node
         self.gauss = 0.5 * (np.polynomial.legendre.leggauss(s)[0] + 1)
 
         (self.sol_dot,) = ax1.plot(self.alpha[:1], self.c[:1], "o")
@@ -1368,33 +1581,26 @@ class DispersionCurve:
         self._plot_solution_at_index(index)
 
     def _update_inactive_solutions(self):
-        node = self.node
-
         for index, line in zip(self.shown_solutions[:-1], self.ax2.get_lines()):
-            file = self.continuation_data[self.fip.index(index)]
-            if is_hopf_file(file):
+            entry = self.continuation_data[self.fip.index(index)]
+            if entry.is_hopf:
                 continue
             sol_idx = index - self.fip.partitions[self.fip.index(index)][0]
-            t = file[f"{sol_idx}/t"][...]
-            t = np.append(
-                np.append(
-                    t[:-1, None],
-                    t[:-1, None] + np.diff(t)[:, None] * self.gauss,
-                    axis=1,
-                ).ravel(),
-                t[-1],
-            )
-            y = file[f"{sol_idx}/state_curr"][self.profile_index :: node][: len(t)]
+            t, y = entry.read_profile(sol_idx, self.profile_index, self.actual_spatial_period, self.center_wave)
+            if self.transforms is not None:
+                for t_idx, shift, scale in self.transforms:
+                    if t_idx == self.profile_index:
+                        y = y * scale - shift
+                        break
             line.set_data(t, y)
 
     def _plot_solution_at_index(self, index):
         index = ((index % self.nsolutions) + self.nsolutions) % self.nsolutions
         file_idx = self.fip.index(index)
-        file = self.continuation_data[file_idx]
+        entry = self.continuation_data[file_idx]
         sol_index = index - self.fip.partitions[file_idx][0]
-        hopf_mode = is_hopf_file(file)
-        node = int(file["basic_info/node"][...][0])
-        self.node = node
+        hopf_mode = entry.is_hopf
+        self.node = entry.node
 
         if np.isfinite(self.c_upper[index]):
             self.sol_dot.set_data(
@@ -1406,10 +1612,11 @@ class DispersionCurve:
 
         if hopf_mode:
             self._apply_layout(True)
+            sol_grp = entry.sol(sol_index)
             cache_key = (file_idx, sol_index, self.profile_index)
             cached = self._hopf_cache.get(cache_key)
             if cached is None:
-                cached = _reconstruct_hopf_data(file, sol_index, self.profile_index)
+                cached = _reconstruct_hopf_data(entry, sol_index, self.profile_index)
                 if cached is not None:
                     if len(self._hopf_cache) >= 32:
                         self._hopf_cache.pop(next(iter(self._hopf_cache)))
@@ -1419,9 +1626,9 @@ class DispersionCurve:
                 tau_grid = np.linspace(0.0, 1.0, kymo.shape[0])
             else:
                 elem_data = None
-                kymo = file[f"{sol_index}/kymograph"][:, :, self.profile_index]
-                if f"{sol_index}/tau" in file:
-                    tau_grid = file[f"{sol_index}/tau"][...]
+                kymo = sol_grp["kymograph"][:, :, self.profile_index]
+                if "tau" in sol_grp:
+                    tau_grid = sol_grp["tau"][...]
                 else:
                     tau_grid = np.linspace(0.0, 1.0, kymo.shape[0])
 
@@ -1432,16 +1639,10 @@ class DispersionCurve:
                         kymo = kymo * scale - shift
                         xform = (shift, scale)
                         break
-            x_hi = 1.0
-            if self.actual_spatial_period:
-                x_hi = float(
-                    file["basic_info/spatial_period"][0]
-                    * 2
-                    * file[f"{sol_index}/p"][-1]
-                )
-            T_val = float(file[f"{sol_index}/T"][0])
-            c_val = float(file[f"{sol_index}/c"][0])
-            A_val = float(file[f"{sol_index}/amplitude"][0])
+            x_hi = entry.domain_length(sol_index) if self.actual_spatial_period else 1.0
+            T_val = entry.read_scalar(sol_index, "T", 0.0)
+            c_val = entry.read_scalar(sol_index, "wave_speed", entry.read_scalar(sol_index, "c", sol_grp["p"][0]))
+            A_val = entry.read_scalar(sol_index, "amplitude", 0.0)
             x_lo = (
                 -0.5 * x_hi
                 if (self.actual_spatial_period and self.center_wave)
@@ -1519,8 +1720,8 @@ class DispersionCurve:
                     )
                 else:
                     self.unit_circle_line.set_visible(True)
-                if f"{sol_index}/floquet" in file:
-                    x, y = get_floquet_multipliers(file, f"{sol_index}/floquet")
+                if "floquet" in sol_grp:
+                    x, y = get_floquet_multipliers(entry.sols, f"{sol_index}/floquet")
                 else:
                     x, y = [], []
                 self.spectrum_sc.set_offsets(np.c_[x, y])
@@ -1551,27 +1752,7 @@ class DispersionCurve:
             for line in self.ax2.get_lines():
                 line.set_visible(True)
             self.ax2.set_title("")
-            s = int(file["basic_info/nstages"][...][0])
-            self.gauss = 0.5 * (np.polynomial.legendre.leggauss(s)[0] + 1)
-            t = file[f"{sol_index}/t"][...]
-            t = np.append(
-                np.append(
-                    t[:-1, None],
-                    t[:-1, None] + np.diff(t)[:, None] * self.gauss,
-                    axis=1,
-                ).ravel(),
-                t[-1],
-            )
-            if self.actual_spatial_period:
-                if f"{sol_index}/domain_length" in file:
-                    t *= float(file[f"{sol_index}/domain_length"][0])
-                else:
-                    t *= file["basic_info/spatial_period"][0] * 2
-                    if file["basic_info/pmask"][1] == (file["basic_info/np"][0] - 1):
-                        t *= self.alpha[index] / t[-1]
-                if self.center_wave:
-                    t -= t[-1] * 0.5
-            y = file[f"{sol_index}/state_curr"][self.profile_index :: node][: len(t)]
+            t, y = entry.read_profile(sol_index, self.profile_index, self.actual_spatial_period, self.center_wave)
             if self.transforms is not None:
                 for t_idx, shift, scale in self.transforms:
                     if t_idx == self.profile_index:
@@ -1590,8 +1771,8 @@ class DispersionCurve:
                 if self.unit_circle_line is not None:
                     self.unit_circle_line.set_visible(False)
                 self.spectrum_ax.set_aspect("auto")
-                if f"{sol_index}/spectrum" in file:
-                    x, y = get_eigenvalues(file, f"{sol_index}/spectrum")
+                if f"{sol_index}/spectrum" in entry.sols:
+                    x, y = get_eigenvalues(entry.sols, f"{sol_index}/spectrum")
                 else:
                     x, y = np.array([]), np.array([])
                 self.spectrum_sc.set_offsets(np.c_[x, y])
@@ -1691,9 +1872,11 @@ class DispersionCurve:
             self.reset()
         elif event.key == "i":
             file_index = self.fip.index(self.solution_index)
+            entry = self.continuation_data[file_index]
             index = self.solution_index - self.fip.partitions[file_index][0]
             print()
-            print(f"file                   : {self.entry_labels[file_index]}")
+            print(f"file                   : {entry.path}")
+            print(f"branch                 : {entry.branch_name} ({entry.branch_type})")
             print(f"solution index         : {index}")
             print(f"parameter value        : {self.alpha[self.solution_index]}")
             if self.stability_data is not None:
@@ -1791,6 +1974,7 @@ if __name__ == "__main__":
     parser.add_argument("--wave-speed-units", default=None)
     parser.add_argument("--wave-profile-units", default=None)
     parser.add_argument("--dispersion-labels", nargs="*", default=None)
+    parser.add_argument("--branch", nargs="*", default=None)
     parser.add_argument("--hide-bifurcation-points", default=False, action="store_true")
     parser.add_argument("--fixed-solutions", nargs="*", default=None)
     parser.add_argument("--print-rc-file", default=False, action="store_true")
@@ -1838,9 +2022,12 @@ if __name__ == "__main__":
         stable_color=args.stable_color,
         unstable_color=args.unstable_color,
         stability_legend=args.stability_legend,
+        branches=args.branch,
     )
     if args.save is not None:
-        os.makedirs(os.path.dirname(args.save), exist_ok=True)
+        save_dir = os.path.dirname(args.save)
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
         if args.individual and (len(curve.figs) > 1):
             base, ext = os.path.splitext(args.save)
             for i, fig in enumerate(curve.figs):

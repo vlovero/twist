@@ -92,6 +92,7 @@ namespace TWIST::Modulating
         // Loads step `solution_index` from an existing hopf_continuation HDF5 file or branch group (for --resume or postprocessing).
         void loadFromH5(const std::string &h5_path, int solution_index);
         void loadFromH5(const H5::H5File &file, int solution_index);
+        void loadFromH5(const H5::H5File &file, const std::string &branch_group_path, int solution_index);
         void loadFromH5(const H5::Group &root, int solution_index);
 
         // Sets up continuation predictor step: z_curr = z_prev + ds * tangent, updates m_y_stages accordingly.
@@ -125,6 +126,8 @@ namespace TWIST::Modulating
 
         void setSerializationFileAndIndex(H5::H5File &file, int index);
         void setSerializationTarget(H5::H5File &file, const std::string &branch_group_path, int index);
+        void setModelMetadata(const ModelMetadata &meta);
+        void setParentBranch(const std::string &parent_branch);
 
         /**
          * @brief Apply linear solver and preconditioner configuration to this solver instance.
@@ -370,6 +373,9 @@ namespace TWIST::Modulating
         H5::H5File m_serialization_file;
         H5::Group m_serialization_root;
         std::string m_serialization_branch;
+        bool m_serialization_v2 = true;
+        ModelMetadata m_model_meta;
+        std::string m_parent_branch;
 
         mutable HopfTimingStats m_timing;
     };

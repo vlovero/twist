@@ -6,6 +6,7 @@ struct SimulateArgs : public argparse::Args
 {
     std::string &data = arg("data", "path to continuation data");
     int &index = arg("index", "solution index in `data` to start simulation from");
+    std::optional<std::string> &branch = kwarg("b,branch", "branch name in a multi-branch HDF5 archive");
     // std::vec
 
     // simulate options

@@ -59,6 +59,7 @@ struct PulseArgs : public argparse::Args
     // output options
     std::string &tag = kwarg("t,tag", "tag for output file").set_default("latest");
     std::string &prefix = kwarg("prefix", "output directory prefix").set_default(".cache/pulse_continuation");
+    std::string &branch_name = kwarg("branch-name", "name for the pulse branch in the output HDF5 archive").set_default("branch_0");
 
     int run() override;
     void welcome() override;

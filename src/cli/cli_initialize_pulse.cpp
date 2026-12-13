@@ -160,27 +160,19 @@ int InitializePulseArgs::run()
         }
     }
     else {
-        if (from_data.size() > 2) {
-            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> [index]'");
+        if (from_data.size() > 3) {
+            throw std::runtime_error("--from-data keyword must have the form '--from-data <path> [branch] [index]'");
         }
         verify_hdf5_file(from_data[0]);
         H5::H5File h5data(from_data[0], H5F_ACC_RDONLY);
-        int ftype = TWIST::FileType::continuation;
-        if (h5data.nameExists("meta_data/file_type")) {
-            H5::Group mg = h5data.openGroup("meta_data");
-            deserialize(mg, "file_type", ftype);
-        }
-        const int nsolutions = get_number_of_solutions(h5data);
-        if (nsolutions <= 0) {
-            throw std::runtime_error(fmt::format("no solutions found in '{}'", from_data[0]));
-        }
-        int solution_index = (from_data.size() == 2) ? atoi(from_data[1].c_str()) : -1;
-        solution_index = ((solution_index % nsolutions) + nsolutions) % nsolutions;
+        TWIST::BranchInfo br;
+        int solution_index = -1;
+        TWIST::resolve_branch_and_index(h5data, from_data, true, -1, br, solution_index);
 
         if (effective_method == PulseInitMethod::DIRECT) {
-            if (ftype == TWIST::FileType::pulse_continuation) {
+            if (br.type == TWIST::BranchType::pulse) {
                 from_periodic_source = false;
-                pulse = TWIST::Pulse::PulseCollocator(h5data, solution_index);
+                pulse = TWIST::Pulse::PulseCollocator(h5data, br.group_path, solution_index);
                 h5data.close();
                 if (fixed_length) {
                     pulse.setFreeLength(false);
@@ -189,7 +181,7 @@ int InitializePulseArgs::run()
             else {
                 TWIST::LibHandle lib;
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : (size_t)(-1);
-                TWIST::Collocator col = load_collocator_from_h5data_and_index(h5data, solution_index, use_ncol, &lib);
+                TWIST::Collocator col = load_collocator_from_h5data_and_index(h5data, br.group_path, solution_index, use_ncol, &lib);
                 h5data.close();
                 TWIST::Pulse::build_pulse_from_periodic_collocator(col, lib, yhat_init, use_endpoint_avg, use_free_length, eps0_req, eps1_req, !no_center, pulse);
             }
@@ -198,8 +190,8 @@ int InitializePulseArgs::run()
             const TWIST::RadauIVPConfig radau_cfg = build_radau_cfg(*this, effective_method);
             const double L_override = domain_length.has_value() ? domain_length.value() : 0.0;
             const double *yhat_ptr = use_endpoint_avg ? nullptr : yhat_init.data();
-            if (ftype == TWIST::FileType::pulse_continuation) {
-                TWIST::Pulse::PulseCollocator loaded(h5data, solution_index);
+            if (br.type == TWIST::BranchType::pulse) {
+                TWIST::Pulse::PulseCollocator loaded(h5data, br.group_path, solution_index);
                 h5data.close();
                 const TWIST::LibHandle lib = loaded.getLibHandle();
                 const size_t use_ncol = pulse_ncol.has_value() ? (size_t)pulse_ncol.value() : loaded.getNStages();
@@ -210,7 +202,7 @@ int InitializePulseArgs::run()
                 pulse.setLibHandle(lib);
             }
             else {
-                TWIST::Collocator loaded(h5data, solution_index);
+                TWIST::Collocator loaded(h5data, br.group_path, solution_index);
                 h5data.close();
                 const TWIST::LibHandle lib = loaded.getLibHandle();
                 fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
@@ -230,6 +222,7 @@ int InitializePulseArgs::run()
         throw std::runtime_error("Traveling pulse initialization/refinement failed");
     }
 
+    pulse.setModelMetadata(TWIST::load_model_metadata_from_spec(model, parameter_set, "", pulse.getDiffusion(), pulse.getNParam()));
     const std::string out_path = output.value_or(fmt::format(".cache/models/pulse_init/{}-{}.h5", name, parameter_set));
     pulse.serializePulseToFile(out_path, name);
     if (!quiet) {

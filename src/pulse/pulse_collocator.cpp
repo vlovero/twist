@@ -362,96 +362,106 @@ namespace TWIST::Pulse
         m_proj_ws.commitReferenceBases();
     }
 
-    void PulseCollocator::loadPulseFile(const H5::H5File &file, const int solution_index)
+    void PulseCollocator::loadPulseFile(const H5::H5File &file, const std::string &branch_path, const int solution_index)
     {
-        char *model_name = nullptr;
-        int *diffusion_indices = nullptr;
-        double *diffusion_coeffs = nullptr;
-        int ndiff = 0;
-        int free_len_flag = 1;
+        const ArchiveFormat fmt_ver = detect_archive_format(file);
+        const std::optional<std::string> req = branch_path.empty() ? std::nullopt : std::optional<std::string>(branch_path);
+        const BranchInfo br = resolve_branch(file, req);
+        const ArchiveInfo ainfo = read_archive_info(file);
 
-        if (!file.exists("basic_info")) {
-            throw std::runtime_error(fmt::format("basic_info is not present in {}", file.getFileName()));
+        m_node = ainfo.node;
+        m_np = ainfo.np;
+        m_spatial_period = 0.5 * ainfo.base_spatial_period;
+        m_diffusion = ainfo.diffusion;
+        m_free_length = br.free_length;
+        m_eps0 = br.eps0_target;
+        m_eps1 = br.eps1_target;
+        m_sps_idx = (br.sps_idx >= 0) ? br.sps_idx : resolveSpsIndex();
+        m_nparam = solveNParam();
+
+        if (br.pulse_pmask[0] >= 0 && (br.pulse_pmask[1] >= 0 || br.pulse_pmask[2] >= 0)) {
+            m_pmask[0] = br.pulse_pmask[0];
+            m_pmask[1] = br.pulse_pmask[1];
+            m_pmask[2] = br.pulse_pmask[2];
         }
-        {
-            H5::Group group = file.openGroup("basic_info");
-            ::deserialize(group, "node", m_node);
-            ::deserialize(group, "np", m_np);
-            ::deserialize(group, "nparam", m_nparam);
-            ::deserialize(group, "spatial_period", m_spatial_period);
-            ::deserialize(group, "name", model_name);
-            ::deserialize(group, "diffusion_indices", diffusion_indices);
-            ::deserialize(group, "diffusion_coeffs", diffusion_coeffs);
-            ::deserialize(group, "ndiff", ndiff);
-            if (group.nameExists("free_length")) {
-                ::deserialize(group, "free_length", free_len_flag);
-            }
-            m_free_length = (free_len_flag != 0);
-            if (group.nameExists("eps0_target")) {
-                ::deserialize(group, "eps0_target", m_eps0);
-            }
-            if (group.nameExists("eps1_target")) {
-                ::deserialize(group, "eps1_target", m_eps1);
-            }
-            if (group.nameExists("sps_idx")) {
-                ::deserialize(group, "sps_idx", m_sps_idx);
+        else {
+            m_pmask[0] = br.pmask[0];
+            if (m_free_length) {
+                m_pmask[1] = m_sps_idx;
+                m_pmask[2] = br.pmask[1];
             }
             else {
-                m_sps_idx = resolveSpsIndex();
-            }
-            if (group.nameExists("pulse_pmask")) {
-                ::deserialize(group, "pulse_pmask", m_pmask);
-            }
-            else {
-                int tmp_pmask[2] = { 0, -1 };
-                ::deserialize(group, "pmask", tmp_pmask);
-                m_pmask[0] = tmp_pmask[0];
-                if (m_free_length) {
-                    m_pmask[1] = m_sps_idx;
-                    m_pmask[2] = tmp_pmask[1];
-                }
-                else {
-                    m_pmask[1] = tmp_pmask[1];
-                    m_pmask[2] = -1;
-                }
-            }
-
-            std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
-            if (!std::filesystem::exists(lib_path)) {
-                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Run `twist build <path to model spec>`", model_name));
-            }
-            m_handle = open_shared_library(lib_path);
-            m_diffusion.clear();
-            for (int i = 0; i < ndiff; i++) {
-                m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
-            }
-            m_func = load_symbol<func_t>(m_handle, "func");
-            m_fjac = load_symbol<func_t>(m_handle, "fjac");
-            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
-            m_fpjac = load_symbol<fpjac_t>(m_handle, "fpjac", false);
-            m_fhess_vec = load_symbol<fhess_vec_t>(m_handle, "fhess_vec", false);
-
-            int sw_flag = 0;
-            if (group.nameExists("standing_wave")) {
-                ::deserialize(group, "standing_wave", sw_flag);
-            }
-            m_standing_wave = (sw_flag != 0);
-            if (m_standing_wave) {
-                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
-                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
-                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
-                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
-            }
-            free(model_name);
-            free(diffusion_indices);
-            free(diffusion_coeffs);
-
-            if (!m_standing_wave && ((m_fpjac == nullptr) || (m_fhess_vec == nullptr))) {
-                throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
+                m_pmask[1] = br.pmask[1];
+                m_pmask[2] = -1;
             }
         }
-        {
-            H5::Group group = file.openGroup(fmt::format("{}", solution_index));
+
+        const std::string lib_path{ fmt::format(".cache/models/lib/{}{}", ainfo.model_name, TWIST_LIB_EXT) };
+        if (!std::filesystem::exists(lib_path)) {
+            throw std::runtime_error(fmt::format("{} model does not have a compiled library. Run `twist build <path to model spec>`", ainfo.model_name));
+        }
+        m_handle = open_shared_library(lib_path);
+        m_func = load_symbol<func_t>(m_handle, "func");
+        m_fjac = load_symbol<func_t>(m_handle, "fjac");
+        m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+        m_fpjac = load_symbol<fpjac_t>(m_handle, "fpjac", false);
+        m_fhess_vec = load_symbol<fhess_vec_t>(m_handle, "fhess_vec", false);
+
+        m_standing_wave = br.standing_wave;
+        if (m_standing_wave) {
+            func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+            func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+            pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+            m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+        }
+        if (!m_standing_wave && ((m_fpjac == nullptr) || (m_fhess_vec == nullptr))) {
+            throw std::runtime_error("Model library is missing 'fpjac' or 'fhess_vec'. Rebuild it with `twist build <path/to/model.json>`.");
+        }
+
+        m_model_meta.name = ainfo.model_name;
+        m_model_meta.parameter_set = ainfo.parameter_set;
+        m_model_meta.continuation_parameter = ainfo.continuation_parameter;
+        m_model_meta.spec_path = ainfo.spec_path;
+        m_model_meta.state_names = ainfo.state_names;
+        m_model_meta.ode_state_names = ainfo.ode_state_names;
+        m_model_meta.ode_state_indices = ainfo.ode_state_indices;
+        m_model_meta.param_names = ainfo.param_names;
+        m_model_meta.transforms = ainfo.transforms;
+
+        H5::Group sols = open_solutions_group(file, br);
+        H5::Group group = sols.openGroup(fmt::format("{}", solution_index));
+
+        if (fmt_ver == ArchiveFormat::multi_branch_v2) {
+            read_attr<size_t>(group, "nnodes", m_nnodes);
+            ::deserialize(group, "p", m_p);
+
+            const size_t npts = (m_nnodes - 1) * (c_nstages + 1) + 1;
+            const size_t n_state = npts * m_node;
+            const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, maxNParam());
+
+            double *u_buf = nullptr;
+            ::deserialize(group, "u", u_buf);
+            m_state_curr = (T *)calloc(N, sizeof(T));
+            memcpy(m_state_curr, u_buf, n_state * sizeof(T));
+            free(u_buf);
+            for (int k = 0; k < (int)maxNParam(); k++) {
+                if (m_pmask[k] >= 0 && (size_t)m_pmask[k] < m_np) {
+                    m_state_curr[n_state + k] = m_p[m_pmask[k]];
+                }
+            }
+            if (group.nameExists("yhat")) {
+                ::deserialize(group, "yhat", m_yhat);
+            }
+
+            H5::Group solver_grp = group.openGroup("solver");
+            ::deserialize(solver_grp, "t", m_t);
+            ::deserialize(solver_grp, "h", m_h);
+            ::deserialize(solver_grp, "state_prev", m_state_prev);
+            ::deserialize(solver_grp, "state_next", m_state_next);
+            ::deserialize(solver_grp, "nullspacev", m_nullspacev);
+            ::deserialize(solver_grp, "ypold", m_ypold);
+        }
+        else {
             ::deserialize(group, "nnodes", m_nnodes);
             ::deserialize(group, "p", m_p);
             ::deserialize(group, "state_curr", m_state_curr);
@@ -465,6 +475,7 @@ namespace TWIST::Pulse
                 ::deserialize(group, "yhat", m_yhat);
             }
         }
+
         const size_t lwork = getLWork(m_nnodes, c_nstages, m_node, pulse_max_nparam);
         m_work = (T *)malloc(lwork * sizeof(T));
         ensureStateCapacity(pulse_max_nparam);
@@ -488,9 +499,13 @@ namespace TWIST::Pulse
         }
     }
 
-    PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index) : Collocator()
+    PulseCollocator::PulseCollocator(const std::string &h5data_path, const int solution_index) : PulseCollocator(h5data_path, "", solution_index)
     {
-        const size_t nstages = extract_nstages(h5data_path);
+    }
+
+    PulseCollocator::PulseCollocator(const std::string &h5data_path, const std::string &branch_path, const int solution_index) : Collocator()
+    {
+        const size_t nstages = extract_nstages(h5data_path, branch_path);
         *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
         c_A = std::get<1>(GL_methods[c_nstages]);
         c_b = std::get<2>(GL_methods[c_nstages]);
@@ -498,19 +513,23 @@ namespace TWIST::Pulse
         c_P = std::get<4>(GL_methods[c_nstages]);
         c_chat = std::get<5>(GL_methods[c_nstages]);
         H5::H5File file(h5data_path, H5F_ACC_RDONLY);
-        loadPulseFile(file, solution_index);
+        loadPulseFile(file, branch_path, solution_index);
     }
 
-    PulseCollocator::PulseCollocator(const H5::H5File &file, const int solution_index) : Collocator()
+    PulseCollocator::PulseCollocator(const H5::H5File &file, const int solution_index) : PulseCollocator(file, "", solution_index)
     {
-        const size_t nstages = extract_nstages(file);
+    }
+
+    PulseCollocator::PulseCollocator(const H5::H5File &file, const std::string &branch_path, const int solution_index) : Collocator()
+    {
+        const size_t nstages = extract_nstages(file, branch_path);
         *((size_t *)(&c_nstages)) = std::get<0>(GL_methods[nstages]);
         c_A = std::get<1>(GL_methods[c_nstages]);
         c_b = std::get<2>(GL_methods[c_nstages]);
         c_c = std::get<3>(GL_methods[c_nstages]);
         c_P = std::get<4>(GL_methods[c_nstages]);
         c_chat = std::get<5>(GL_methods[c_nstages]);
-        loadPulseFile(file, solution_index);
+        loadPulseFile(file, branch_path, solution_index);
     }
 
     PulseCollocator::~PulseCollocator()
@@ -1812,78 +1831,78 @@ namespace TWIST::Pulse
         free(ode_to_twave);
     }
 
-    void PulseCollocator::writePulseHeader(H5::H5File &file, const std::string &name) const
+    void PulseCollocator::writePulseHeader(H5::H5File &file, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &branch_name) const
     {
-        std::vector<int> diffusion_indices;
-        std::vector<double> diffusion_coeffs;
-        const int ndiff = (int)m_diffusion.size();
-        diffusion_indices.reserve((size_t)ndiff);
-        diffusion_coeffs.reserve((size_t)ndiff);
-        for (const auto &[index, coeff] : m_diffusion) {
-            diffusion_indices.emplace_back(index);
-            diffusion_coeffs.emplace_back(coeff);
-        }
-
-        {
-            H5::Group meta(file.createGroup("meta_data"));
-            const std::string program_argv{ get_program_argv() };
-            const std::string cwd = std::filesystem::current_path().string();
-            ::serialize<int>(meta, "file_type", (int)FileType::pulse_continuation);
-            ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
-            ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
-        }
-        H5::Group basic(file.createGroup("basic_info"));
         const int alpha_idx = (m_pmask[contNParam() - 1] >= 0) ? m_pmask[contNParam() - 1] : m_sps_idx;
         const int vis_pmask[max_nparam] = { 0, alpha_idx };
-        const std::string btype = "projection";
-        const int free_len_flag = m_free_length ? 1 : 0;
+        const ModelMetadata meta = complete_model_metadata(m_model_meta, name, parameter_set, parameter, m_node, m_np, m_diffusion);
 
-        ::serialize<size_t>(basic, "node", m_node);
-        ::serialize<size_t>(basic, "np", m_np);
-        ::serialize<size_t>(basic, "nparam", (size_t)m_nparam);
-        ::serialize<size_t>(basic, "nstages", c_nstages);
-        ::serialize<double>(basic, "spatial_period", m_spatial_period);
-        ::serialize<int, 1>(basic, "pmask", vis_pmask, { (hsize_t)max_nparam });
-        ::serialize<int, 1>(basic, "pulse_pmask", m_pmask, { (hsize_t)pulse_max_nparam });
-        ::serialize<int>(basic, "sps_idx", m_sps_idx);
-        ::serialize<int>(basic, "free_length", free_len_flag);
-        ::serialize<int>(basic, "standing_wave", m_standing_wave ? 1 : 0);
-        ::serialize<double>(basic, "eps0_target", m_eps0);
-        ::serialize<double>(basic, "eps1_target", m_eps1);
-        ::serialize<char, 1>(basic, "boundary_type", btype.c_str(), { btype.size() });
-        ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
-        ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
-        ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
-        ::serialize<int>(basic, "ndiff", ndiff);
-        ::serialize<double, 2>(basic, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
+        init_v2_file_header(file, meta, FileType::pulse_continuation, m_node, m_np, m_diffusion, 2.0 * m_spatial_period, alpha_idx);
+        const std::string use_branch = branch_name.empty() ? "branch_0" : branch_name;
+        init_v2_branch_group(file, use_branch, BranchType::pulse, c_nstages, c_P, vis_pmask, m_np, "", -1, 0, m_standing_wave, m_free_length, m_pmask, m_sps_idx, m_eps0, m_eps1, "projection");
     }
 
-    void PulseCollocator::writePulseSolutionGroup(H5::H5File &file, const int index, const SolutionTypes solution_type) const
+    void PulseCollocator::writePulseSolutionGroup(H5::H5File &file, const std::string &branch_path, const int index, const SolutionTypes solution_type, const bool append_summary) const
     {
         const hsize_t N = (hsize_t)getNumberOfUnknowns(m_nnodes, c_nstages, m_node, maxNParam());
-        H5::Group group = file.createGroup(fmt::format("{}", index));
+        H5::Group branch_grp = file.openGroup(branch_path);
+        H5::Group sols_grp = branch_grp.openGroup("solutions");
+        H5::Group group = sols_grp.createGroup(fmt::format("{}", index));
 
         T d0 = 0.0, d1 = 0.0;
         endpointDistances(d0, d1);
+        const double L = spatialPeriod();
+        const double norm_nv = solutionNorm(false);
+        const double norm_wv = solutionNorm(true);
+        const int alpha_idx = (m_pmask[contNParam() - 1] >= 0) ? m_pmask[contNParam() - 1] : m_sps_idx;
+        const double param_val = (alpha_idx >= 0 && (size_t)alpha_idx < m_np) ? m_p[alpha_idx] : 0.0;
+        const double c_val = waveSpeed();
 
-        ::serialize<size_t>(group, "nnodes", m_nnodes);
+        write_attr_str(group, "solution_type", solution_type_name(solution_type));
+        write_attr<uint64_t>(group, "solution_type_id", (uint64_t)solution_type);
+        write_attr<double>(group, "wave_speed", c_val);
+        write_attr<double>(group, "parameter", param_val);
+        write_attr<double>(group, "domain_length", L);
+        write_attr<double>(group, "norm_l2", norm_nv);
+        write_attr<double>(group, "norm_l2_with_deriv", norm_wv);
+        write_attr<size_t>(group, "nnodes", m_nnodes);
+        write_attr<double>(group, "eps0", d0);
+        write_attr<double>(group, "eps1", d1);
+        write_attr<int>(group, "ns", (int)m_proj_ws.m_ns);
+        write_attr<int>(group, "nu", (int)m_proj_ws.m_nu);
+
+        const size_t npts = (m_nnodes - 1) * (c_nstages + 1) + 1;
+        std::vector<double> x_grid = plottablePoints();
+        for (double &xv : x_grid) {
+            xv *= L;
+        }
+
         ::serialize<double, 1>(group, "p", m_p, { m_np });
-        ::serialize<double, 1>(group, "state_curr", m_state_curr, { N });
-        ::serialize<double, 1>(group, "state_prev", m_state_prev, { N });
-        ::serialize<double, 1>(group, "state_next", m_state_next, { N });
-        ::serialize<double, 1>(group, "nullspacev", m_nullspacev, { N });
-        ::serialize<double, 1>(group, "ypold", m_ypold, { N });
-        ::serialize<double, 1>(group, "t", m_t, { m_nnodes });
-        ::serialize<double, 1>(group, "h", m_h, { m_nnodes - 1 });
-        ::serialize<uint64_t>(group, "stype", solution_type);
-        ::serialize<double>(group, "norm_wv", solutionNorm(true));
-        ::serialize<double>(group, "norm_nv", solutionNorm(false));
+        ::serialize<double, 1>(group, "x", x_grid.data(), { (hsize_t)npts });
+        ::serialize<double, 2>(group, "u", m_state_curr, { (hsize_t)npts, (hsize_t)m_node });
         ::serialize<double, 1>(group, "yhat", m_yhat, { m_node });
-        ::serialize<double>(group, "eps0", d0);
-        ::serialize<double>(group, "eps1", d1);
-        ::serialize<int>(group, "ns", (int)m_proj_ws.m_ns);
-        ::serialize<int>(group, "nu", (int)m_proj_ws.m_nu);
-        ::serialize<double>(group, "domain_length", spatialPeriod());
+
+        H5::Group solver_grp = group.createGroup("solver");
+        ::serialize<double, 1>(solver_grp, "t", m_t, { m_nnodes });
+        ::serialize<double, 1>(solver_grp, "h", m_h, { m_nnodes - 1 });
+        ::serialize<double, 1>(solver_grp, "state_prev", m_state_prev, { N });
+        ::serialize<double, 1>(solver_grp, "state_next", m_state_next, { N });
+        ::serialize<double, 1>(solver_grp, "nullspacev", m_nullspacev, { N });
+        ::serialize<double, 1>(solver_grp, "ypold", m_ypold, { N });
+
+        if (append_summary) {
+            BranchSummaryStep step;
+            step.parameter = param_val;
+            step.wave_speed = c_val;
+            step.domain_length = L;
+            step.norm_l2 = norm_nv;
+            step.solution_type = (int)solution_type;
+            step.n_unstable = -1;
+            step.p = m_p;
+            step.eps0 = d0;
+            step.eps1 = d1;
+            append_v2_branch_summary(branch_grp, BranchType::pulse, step, m_np);
+        }
     }
 
     void PulseCollocator::serializePulse(const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const SolutionTypes solution_type)
@@ -1897,10 +1916,12 @@ namespace TWIST::Pulse
             std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
             std::filesystem::path p_fpath = p_prefix / p_name;
             m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
-            writePulseHeader(m_serialization_file, name);
+            const std::string use_branch = m_serialization_branch.empty() ? "branch_0" : m_serialization_branch;
+            writePulseHeader(m_serialization_file, name, parameter_set, parameter, use_branch);
+            m_serialization_branch_path = fmt::format("branches/{}", use_branch);
         }
 
-        writePulseSolutionGroup(m_serialization_file, m_serialization_index, solution_type);
+        writePulseSolutionGroup(m_serialization_file, m_serialization_branch_path, m_serialization_index, solution_type, true);
         m_serialization_index++;
     }
 
@@ -1911,8 +1932,9 @@ namespace TWIST::Pulse
             std::filesystem::create_directories(out_path.parent_path());
         }
         H5::H5File file(out_path.string(), H5F_ACC_TRUNC);
-        writePulseHeader(file, name);
-        writePulseSolutionGroup(file, 0, solution_type);
+        const std::string use_branch = m_serialization_branch.empty() ? "branch_0" : m_serialization_branch;
+        writePulseHeader(file, name, m_model_meta.parameter_set.empty() ? "default" : m_model_meta.parameter_set, m_model_meta.continuation_parameter, use_branch);
+        writePulseSolutionGroup(file, fmt::format("branches/{}", use_branch), 0, solution_type, true);
     }
 
     PulseCollocator PulseCollocator::initFromRadauResult(const RadauIVPInitializer &init, const RadauIVPResult &res, const size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const size_t node_twave, const size_t np, const T *p_in, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period_unscaled, const T steady_tol, const bool quiet, const T *yhat_init, const bool free_length, const T eps0, const T eps1, const bool center_tail)

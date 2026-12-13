@@ -13,17 +13,6 @@ int VisualizeArgs::run()
         fmt::println("Invalid usage of --dispersion-mode. See --help");
         return 1;
     }
-    if (dispersion_mode.starts_with("multi:")) {
-        auto colors = split(&dispersion_mode[6], ",");
-        if (colors.size() < files.size()) {
-            fmt::println("Only {} colors specified but provided {} files", colors.size(), files.size());
-            return 1;
-        }
-    }
-    if (dispersion_labels && (dispersion_labels.value().size() != files.size())) {
-        fmt::println("Only {} labels specified but provided {} files", dispersion_labels.value().size(), files.size());
-        return 1;
-    }
     if (apd_sample <= 1) {
         fmt::println("--apd-sample must be greater than 1");
         return 1;
@@ -100,6 +89,9 @@ int VisualizeArgs::run()
     }
     if (dispersion_labels) {
         cmd.emplace_back(fmt::format("--dispersion-labels {}", fmt::join(dispersion_labels.value(), " ")));
+    }
+    if (branches) {
+        cmd.emplace_back(fmt::format("--branch {}", fmt::join(branches.value(), " ")));
     }
     if (fixed_solutions) {
         cmd.emplace_back(fmt::format("--fixed-solutions {}", fmt::join(fixed_solutions.value(), " ")));

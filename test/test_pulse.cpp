@@ -1,5 +1,6 @@
 #include "cli/load.h"
 #include "collocator.h"
+#include "h5_archive.h"
 #include "libloader.h"
 #include "numpy_like.h"
 #include "preprocess/radau_ivp_init.h"
@@ -1023,17 +1024,39 @@ namespace
         double max_yhat_err = 0.0;
         double max_c_err = 0.0;
         double max_res = 0.0;
+        H5::Group sols = TWIST::open_solutions_group(h5, TWIST::resolve_branch(h5, std::nullopt));
         for (int i = 0; i < nsol; i++) {
-            H5::Group sg = h5.openGroup(fmt::format("{}", i));
+            H5::Group sg = sols.openGroup(fmt::format("{}", i));
             size_t nnodes_i = 0, pdim = 0, sdim = 0, ydim = 0, tdim = 0;
             double *pv = nullptr, *sv = nullptr, *yv = nullptr, *tv = nullptr;
             double dom_len = 0.0;
-            deserialize(sg, "nnodes", nnodes_i);
+            if (sg.attrExists("nnodes")) {
+                read_attr<size_t>(sg, "nnodes", nnodes_i);
+            }
+            else {
+                deserialize(sg, "nnodes", nnodes_i);
+            }
             deserialize(sg, "p", pv, pdim);
-            deserialize(sg, "state_curr", sv, sdim);
+            if (sg.nameExists("u")) {
+                deserialize(sg, "u", sv, sdim);
+            }
+            else {
+                deserialize(sg, "state_curr", sv, sdim);
+            }
             deserialize(sg, "yhat", yv, ydim);
-            deserialize(sg, "t", tv, tdim);
-            deserialize(sg, "domain_length", dom_len);
+            if (sg.nameExists("solver")) {
+                H5::Group solver_g = sg.openGroup("solver");
+                deserialize(solver_g, "t", tv, tdim);
+            }
+            else {
+                deserialize(sg, "t", tv, tdim);
+            }
+            if (sg.attrExists("domain_length")) {
+                read_attr<double>(sg, "domain_length", dom_len);
+            }
+            else {
+                deserialize(sg, "domain_length", dom_len);
+            }
 
             const double mu = pv[1];
             max_yhat_err = std::max(max_yhat_err, std::abs(yv[0] - m5_r(mu)));
@@ -1041,7 +1064,7 @@ namespace
             max_yhat_err = std::max(max_yhat_err, std::abs(yv[2] + mu));
             max_c_err = std::max(max_c_err, std::abs(pv[0] - (0.7 + 0.15 * mu)));
 
-            // Extract nodal values from state_curr and evaluate residual with exact serialized y_curr
+            // Extract nodal values from u / state_curr and evaluate residual with exact serialized y_curr
             const size_t N_y_i = (nnodes_i - 1) * (ncol + 1) * node + node;
             std::vector<double> y_nodal(nnodes_i * node, 0.0);
             for (size_t k = 0; k < nnodes_i; k++) {
@@ -1081,11 +1104,8 @@ namespace
 
         fmt::println("[Test 4] Compiled FHN solve, Free-L continuation, HDF5 round-trip, and large-L limit...");
         H5::H5File h5_in(fhn_h5, H5F_ACC_RDONLY);
-        size_t np_fhn = 0;
-        {
-            H5::Group basic = h5_in.openGroup("basic_info");
-            deserialize(basic, "np", np_fhn);
-        }
+        const TWIST::ArchiveInfo ainfo_in = TWIST::read_archive_info(h5_in);
+        const size_t np_fhn = ainfo_in.np;
         const int n_in = get_number_of_solutions(h5_in);
         const size_t ncol_in = extract_nstages(h5_in);
         TWIST::LibHandle lib;
@@ -1246,8 +1266,9 @@ namespace
         const int c_nsol = get_number_of_solutions(cf);
         double alpha_max = -1e9;
         double alpha_last = 0.0;
+        H5::Group cf_sols = TWIST::open_solutions_group(cf, TWIST::resolve_branch(cf, std::nullopt));
         for (int i = 0; i < c_nsol; i++) {
-            H5::Group g = cf.openGroup(fmt::format("{}", i));
+            H5::Group g = cf_sols.openGroup(fmt::format("{}", i));
             size_t pdim = 0;
             double *pv = nullptr;
             deserialize(g, "p", pv, pdim);

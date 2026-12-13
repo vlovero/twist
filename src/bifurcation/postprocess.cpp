@@ -8,12 +8,16 @@
 #include "colmat/tcolmat.h"
 #include "fmt/base.h"
 #include "fmt/core.h"
+#include "h5_archive.h"
 #include "indicators/multi_progress.hpp"
 #include "indicators/progress_bar.hpp"
 #include "indicators/setting.hpp"
 #include "krylov/periodic_krylov_schur.h"
 #include "linalg.h"
 #include "modulating/hopf_branch_solver.h"
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+#include "pulse/pulse_collocator.h"
+#endif
 #include "serialize.h"
 #include "tools/helpers.h"
 #include <algorithm>
@@ -24,103 +28,107 @@
 #include <limits>
 #include <omp.h>
 
-void insert_solution_at_index(H5::H5File &file, const int index, const int nsolutions, TWIST::Collocator &collocator, TWIST::SolutionTypes solution_type)
+namespace
 {
-    /*
-        1. shift everything from index:nsolusion up by one
-            ^ do this in reverse order
-            ^ also need to move spectra if they are present
-            ^ set a flag if spectra are present so that this routine
-              knows that the spectrum of the soltion needs to be computed too
-        2. set file and index for collocator
-        3. serialize with solution type
-    */
-
-    int i;
-    bool do_spectra;
-    std::vector<double> alphar, alphai, beta;
-    H5::Group solution_group, spectrum_group;
-
-    do_spectra = file.nameExists("0/spectrum");
-
-    // shift everything from index:nsolusion up by one
-    for (i = nsolutions - 1; index <= i; i--) {
-        file.move(fmt::format("{}", i), fmt::format("{}", i + 1));
-    }
-
-    // set file and index for collocator
-    collocator.setSerializationFileAndIndex(file, index);
-
-    // serialize
-    collocator.serialize("", "", "", "", "", solution_type);
-    if (do_spectra) {
-        // open groups that will be written to
-        solution_group = file.openGroup(fmt::format("{}", index));
-        spectrum_group = solution_group.createGroup("spectrum");
-
-        // compute spectrum
-        collocator.spectrum(alphar, alphai, beta, TWIST::SpectrumStrategy::shiftAndInvert, false, NULL);
-
-        // serialize spectrum
+    void write_spectrum_group(H5::Group &sol_group, const std::vector<double> &alphar, const std::vector<double> &alphai, const std::vector<double> &beta)
+    {
+        H5::Group spectrum_group = sol_group.createGroup("spectrum");
         serialize<double, 1>(spectrum_group, "alphar", alphar.data(), { alphar.size() });
         serialize<double, 1>(spectrum_group, "alphai", alphai.data(), { alphai.size() });
         serialize<double, 1>(spectrum_group, "beta", beta.data(), { beta.size() });
+
+        std::vector<double> lr, li;
+        int n_unst = 0;
+        double min_abs = 0.0;
+        TWIST::compute_filtered_shifted_spectrum(alphar.data(), alphai.data(), beta.data(), beta.size(), lr, li, n_unst, min_abs);
+        serialize<double, 1>(spectrum_group, "lambda_real", lr.data(), { lr.size() });
+        serialize<double, 1>(spectrum_group, "lambda_imag", li.data(), { li.size() });
+        write_attr<int>(spectrum_group, "n_unstable", n_unst);
+        write_attr<double>(spectrum_group, "min_abs_lambda", min_abs);
+    }
+
+    TWIST::SolutionTypes read_solution_stype(const H5::Group &sols_grp, const int index)
+    {
+        H5::Group sg = sols_grp.openGroup(fmt::format("{}", index));
+        uint64_t sid = 0;
+        if (sg.attrExists("solution_type_id")) {
+            read_attr<uint64_t>(sg, "solution_type_id", sid);
+        }
+        else if (sg.nameExists("stype")) {
+            deserialize(sg, "stype", sid);
+        }
+        return (TWIST::SolutionTypes)sid;
+    }
+
+    TWIST::BranchInfo resolve_postprocess_branch(const H5::H5File &file, const std::string &branch_group_path)
+    {
+        const std::optional<std::string> req = branch_group_path.empty() ? std::nullopt : std::optional<std::string>(branch_group_path);
+        return TWIST::resolve_branch(file, req);
+    }
+
+    void sync_v2_branch_summary(H5::H5File &file, const TWIST::BranchInfo &br)
+    {
+        if (br.format != TWIST::ArchiveFormat::multi_branch_v2) {
+            return;
+        }
+        const TWIST::ArchiveInfo ainfo = TWIST::read_archive_info(file);
+        H5::Group bg = TWIST::open_branch_group(file, br);
+        TWIST::rebuild_branch_summary(bg, ainfo.continuation_param_idx, ainfo.np);
+    }
+} // namespace
+
+void insert_solution_at_index(H5::H5File &file, const TWIST::BranchInfo &br, const int index, const int nsolutions, TWIST::Collocator &collocator, TWIST::SolutionTypes solution_type)
+{
+    int i;
+    bool do_spectra;
+    std::vector<double> alphar, alphai, beta;
+    H5::Group sols_grp = TWIST::open_solutions_group(file, br);
+
+    do_spectra = sols_grp.nameExists("0") && sols_grp.openGroup("0").nameExists("spectrum");
+
+    // Shift everything from index..nsolutions-1 up by one
+    for (i = nsolutions - 1; index <= i; i--) {
+        sols_grp.move(fmt::format("{}", i), fmt::format("{}", i + 1));
+    }
+
+    // Set target branch and index for collocator (no summary append; caller/sync rebuilds summary)
+    collocator.setSerializationTarget(file, br.group_path, index, false);
+    collocator.serialize("", "", "", "", "", solution_type);
+
+    if (do_spectra) {
+        H5::Group solution_group = sols_grp.openGroup(fmt::format("{}", index));
+        collocator.spectrum(alphar, alphai, beta, TWIST::SpectrumStrategy::shiftAndInvert, false, NULL);
+        write_spectrum_group(solution_group, alphar, alphai, beta);
+    }
+
+    if (br.format == TWIST::ArchiveFormat::multi_branch_v2) {
+        TWIST::update_child_parent_indices(file, br.name, index);
     }
 }
 
-bool is_saddle_node_solution(H5::H5File &file, const int index)
+bool is_saddle_node_solution(const H5::Group &sols_grp, const int index)
 {
-    H5::Group solution_group;
-    TWIST::SolutionTypes solution_type;
-
-    solution_group = file.openGroup(fmt::format("{}", index));
-    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
-
-    return solution_type == TWIST::SolutionTypes::saddleNode;
+    return read_solution_stype(sols_grp, index) == TWIST::SolutionTypes::saddleNode;
 }
 
-bool is_branch_point_solution(H5::H5File &file, const int index)
+bool is_branch_point_solution(const H5::Group &sols_grp, const int index)
 {
-    H5::Group solution_group;
-    TWIST::SolutionTypes solution_type;
-
-    solution_group = file.openGroup(fmt::format("{}", index));
-    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
-
-    return solution_type == TWIST::SolutionTypes::branchPoint;
+    return read_solution_stype(sols_grp, index) == TWIST::SolutionTypes::branchPoint;
 }
 
-bool is_period_doubling_solution(H5::H5File &file, const int index)
+bool is_period_doubling_solution(const H5::Group &sols_grp, const int index)
 {
-    H5::Group solution_group;
-    TWIST::SolutionTypes solution_type;
-
-    solution_group = file.openGroup(fmt::format("{}", index));
-    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
-
-    return solution_type == TWIST::SolutionTypes::periodDoubling;
+    return read_solution_stype(sols_grp, index) == TWIST::SolutionTypes::periodDoubling;
 }
 
-bool is_torus_point_solution(H5::H5File &file, const int index)
+bool is_torus_point_solution(const H5::Group &sols_grp, const int index)
 {
-    H5::Group solution_group;
-    TWIST::SolutionTypes solution_type;
-
-    solution_group = file.openGroup(fmt::format("{}", index));
-    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
-
-    return solution_type == TWIST::SolutionTypes::torusPoint;
+    return read_solution_stype(sols_grp, index) == TWIST::SolutionTypes::torusPoint;
 }
 
-bool is_standing_wave_solution(H5::H5File &file, const int index)
+bool is_standing_wave_solution(const H5::Group &sols_grp, const int index)
 {
-    H5::Group solution_group;
-    TWIST::SolutionTypes solution_type;
-
-    solution_group = file.openGroup(fmt::format("{}", index));
-    deserialize<TWIST::SolutionTypes>(solution_group, "stype", solution_type);
-
-    return solution_type == TWIST::SolutionTypes::standingWave;
+    return read_solution_stype(sols_grp, index) == TWIST::SolutionTypes::standingWave;
 }
 
 
@@ -130,7 +138,9 @@ void locate_all_branch_points(const std::string &file, TWIST::Collocator &colloc
 
     size_t i;
     H5::H5File h5_file(file, H5F_ACC_RDWR);
-    const size_t nsolutions = get_number_of_solutions(file);
+    const TWIST::BranchInfo br = resolve_postprocess_branch(h5_file, "");
+    H5::Group sols_grp = TWIST::open_solutions_group(h5_file, br);
+    const size_t nsolutions = br.nsolutions;
     std::string file_no_ext{ file };
     replace(file_no_ext, ".h5", "");
     std::vector<std::string_view> split_res{ split(file_no_ext, "-") };
@@ -150,11 +160,11 @@ void locate_all_branch_points(const std::string &file, TWIST::Collocator &colloc
         bool skip = false;
 #pragma omp critical
         {
-            if (is_saddle_node_solution(h5_file, i) || is_saddle_node_solution(h5_file, i + 1)) {
+            if (is_saddle_node_solution(sols_grp, i) || is_saddle_node_solution(sols_grp, i + 1)) {
                 skip = true;
             }
-            collocator1 = TWIST::Collocator(h5_file, i + 0);
-            collocator2 = TWIST::Collocator(h5_file, i + 1);
+            collocator1 = TWIST::Collocator(h5_file, br.group_path, i + 0);
+            collocator2 = TWIST::Collocator(h5_file, br.group_path, i + 1);
         }
         if (skip) {
             continue;
@@ -205,25 +215,48 @@ void locate_all_branch_points(const std::string &file, TWIST::Collocator &colloc
 
 namespace
 {
-    /// @brief Check each steady continuation file for pre-existing spectra and apply @p policy.
-    /// @return false if interactive prompting failed on EOF/invalid stdin.
-    bool prepare_spectrum_files(const std::vector<std::string> &files, std::vector<bool> &computing_spectra, const TWIST::ExistingDataPolicy policy)
+    std::string format_branch_target_label(const std::string &file, const std::string &branch_group_path)
     {
-        computing_spectra.assign(files.size(), true);
-        for (size_t i = 0; i < files.size(); i++) {
-            H5::H5File file(files[i], H5F_ACC_RDWR);
-            if (!file.nameExists("0/spectrum")) {
+        return branch_group_path.empty() ? file : fmt::format("{}:/{}", file, branch_group_path);
+    }
+
+    std::vector<std::pair<std::string, std::string>> files_to_steady_targets(const std::vector<std::string> &files)
+    {
+        std::vector<std::pair<std::string, std::string>> targets;
+        for (const auto &file_path : files) {
+            H5::H5File f(file_path, H5F_ACC_RDONLY);
+            for (const auto &br : TWIST::list_branches(f)) {
+                if (br.type != TWIST::BranchType::modulating) {
+                    targets.emplace_back(file_path, br.group_path);
+                }
+            }
+        }
+        return targets;
+    }
+
+    /// @brief Check each steady/pulse branch target for pre-existing spectra and apply @p policy.
+    /// @return false if interactive prompting failed on EOF/invalid stdin.
+    bool prepare_spectrum_targets(const std::vector<std::pair<std::string, std::string>> &targets, std::vector<bool> &computing_spectra, const TWIST::ExistingDataPolicy policy)
+    {
+        computing_spectra.assign(targets.size(), true);
+        for (size_t i = 0; i < targets.size(); i++) {
+            const auto &[file_path, branch_path] = targets[i];
+            H5::H5File file(file_path, H5F_ACC_RDWR);
+            const TWIST::BranchInfo br = resolve_postprocess_branch(file, branch_path);
+            H5::Group sols = TWIST::open_solutions_group(file, br);
+            if (!sols.nameExists("0") || !sols.openGroup("0").nameExists("spectrum")) {
                 continue;
             }
 
+            const std::string label = format_branch_target_label(file_path, branch_path);
             if (policy == TWIST::ExistingDataPolicy::skip_existing) {
-                fmt::println("Skipping '{}' (spectra already computed)", files[i]);
+                fmt::println("Skipping '{}' (spectra already computed)", label);
                 computing_spectra[i] = false;
                 continue;
             }
 
             if (policy == TWIST::ExistingDataPolicy::prompt) {
-                fmt::println("The spectra have already been computed for the file '{}'", files[i]);
+                fmt::println("The spectra have already been computed for '{}'", label);
                 fflush(stdin);
                 fmt::print("Recompute spectra? [y/n] ");
                 fflush(stdout);
@@ -238,194 +271,208 @@ namespace
                 }
             }
 
-            const ptrdiff_t nsolutions = get_number_of_solutions(file);
-            for (ptrdiff_t jj = 0; jj < nsolutions; jj++) {
+            for (size_t jj = 0; jj < br.nsolutions; jj++) {
                 const auto dset = fmt::format("{}/spectrum", jj);
-                if (file.exists(dset)) {
-                    file.unlink(dset);
+                if (sols.nameExists(dset)) {
+                    sols.unlink(dset);
                 }
             }
         }
         return true;
     }
+
+    void compute_solution_spectrum(const H5::H5File &file, const TWIST::BranchInfo &br, const int sol_idx, const TWIST::SpectrumStrategy strategy, std::vector<double> &alphar, std::vector<double> &alphai, std::vector<double> &beta)
+    {
+        if (br.type == TWIST::BranchType::pulse) {
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+            TWIST::Pulse::PulseCollocator pulse(file, br.group_path, sol_idx);
+            pulse.spectrum(alphar, alphai, beta, strategy, false, NULL);
+#else
+            throw std::runtime_error("Cannot compute pulse spectrum: TWIST was built without -DWITH_TRAVELING_PULSE=ON");
+#endif
+        }
+        else {
+            TWIST::Collocator collocator(file, br.group_path, sol_idx);
+            collocator.spectrum(alphar, alphai, beta, strategy, false, NULL);
+        }
+    }
 } // namespace
 
 // NEW "INPLACE" versions of functions above
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
     ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
     MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
 
-    ptrdiff_t i, j, nsolutions;
-    H5::Group solution_group, spectrum_group;
     std::vector<double> alphar, alphai, beta;
     std::vector<bool> computing_spectra;
 
-    if (!prepare_spectrum_files(files, computing_spectra, policy)) {
+    if (!prepare_spectrum_targets(targets, computing_spectra, policy)) {
         return;
     }
 
-    for (i = 0; i < (ptrdiff_t)files.size(); i++) {
-        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", files[i]) });
+    for (size_t i = 0; i < targets.size(); i++) {
+        const auto &[file_path, branch_path] = targets[i];
+        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
         if (!computing_spectra[i]) {
             continue;
         }
-        H5::H5File file(files[i], H5F_ACC_RDWR);
+        H5::H5File file(file_path, H5F_ACC_RDWR);
+        const TWIST::BranchInfo br = resolve_postprocess_branch(file, branch_path);
+        H5::Group sols = TWIST::open_solutions_group(file, br);
+        const ptrdiff_t nsolutions = (ptrdiff_t)br.nsolutions;
 
-        nsolutions = get_number_of_solutions(file);
-        for (j = 0; j < nsolutions; j++) {
-            pbar2.set_option(option::MaxProgress{ nsolutions });
+        for (ptrdiff_t j = 0; j < nsolutions; j++) {
+            pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
             pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsolutions) });
 
-            // open/create groups
-            solution_group = file.openGroup(fmt::format("{}", j));
-            spectrum_group = solution_group.createGroup("spectrum");
+            compute_solution_spectrum(file, br, (int)j, strategy, alphar, alphai, beta);
 
-            // compute spectrum
-            TWIST::Collocator collocator(file, j);
-            collocator.spectrum(alphar, alphai, beta, strategy, false, NULL);
+            H5::Group solution_group = sols.openGroup(fmt::format("{}", j));
+            write_spectrum_group(solution_group, alphar, alphai, beta);
 
-            // dump data
-            serialize<double, 1>(spectrum_group, "alphar", alphar.data(), { alphar.size() });
-            serialize<double, 1>(spectrum_group, "alphai", alphai.data(), { alphai.size() });
-            serialize<double, 1>(spectrum_group, "beta", beta.data(), { beta.size() });
-
-            // update progress bar
             pbars.set_progress<1lu>((size_t)j + 1);
         }
+        sync_v2_branch_summary(file, br);
         pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", nsolutions, nsolutions) });
-        pbars.set_progress<0lu>((size_t)(100 * (double)(i + 1) / files.size()));
+        pbars.set_progress<0lu>((size_t)(100 * (double)(i + 1) / targets.size()));
     }
 }
 
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+{
+    evaluate_spectrum_for_each_solution_inplace(files_to_steady_targets(files), strategy, policy);
+}
+
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing]    " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
     ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
     MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
 
-    ptrdiff_t i, j, nsolutions = 0;
-    int count;
     std::vector<bool> computing_spectra;
-    // don't use multithreading inside openblas
     OpenBLASThreadContext __openblas_context(1);
-    // incase openblas using openmp make sure multithreading
-    // limited to this scope
     omp_set_max_active_levels(1);
 
-    if (!prepare_spectrum_files(files, computing_spectra, policy)) {
+    if (!prepare_spectrum_targets(targets, computing_spectra, policy)) {
         return;
     }
 
-    pbar1.set_option(option::MaxProgress{ files.size() });
+    pbar1.set_option(option::MaxProgress{ targets.size() });
     pbar2.set_option(option::PrefixText{ "[computing spectra] " });
-    for (i = 0; i < (ptrdiff_t)files.size(); i++) {
-        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", files[i]) });
+    for (size_t i = 0; i < targets.size(); i++) {
+        const auto &[file_path, branch_path] = targets[i];
+        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
         if (!computing_spectra[i]) {
-            continue;
-        }
-        hid_t file_id = H5Fopen(files[i].c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
-        if (file_id < 0) {
+            pbars.tick<0lu>();
             continue;
         }
 
-        {
-            H5::H5File tmp(file_id);
-            nsolutions = get_number_of_solutions(tmp);
-        }
+        H5::H5File file(file_path, H5F_ACC_RDWR);
+        const TWIST::BranchInfo br = resolve_postprocess_branch(file, branch_path);
+        H5::Group sols = TWIST::open_solutions_group(file, br);
+        const ptrdiff_t nsolutions = (ptrdiff_t)br.nsolutions;
 
-        count = 0;
-        pbar2.set_option(option::MaxProgress{ nsolutions });
-        const int ndigits = std::ceil(std::log10(nsolutions));
+        int count = 0;
+        pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
+        const int ndigits = std::max(1, (int)std::ceil(std::log10(std::max<ptrdiff_t>(2, nsolutions))));
+        ptrdiff_t j = 0;
 
 #pragma omp parallel for private(j) schedule(dynamic, 1)
         for (j = 0; j < nsolutions; j++) {
-            std::optional<TWIST::Collocator> collocator;
             std::vector<double> alphar, alphai, beta;
 
+            if (br.type == TWIST::BranchType::pulse) {
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+                std::optional<TWIST::Pulse::PulseCollocator> pulse;
 #pragma omp critical
-            {
-                collocator.emplace(file_id, j);
-            }
-
-            // compute spectrum
-            collocator->spectrum(alphar, alphai, beta, strategy, false, NULL);
-
-#pragma omp critical
-            {
-                std::string sol_name = fmt::format("{}", j);
-                hid_t solution_group_id = H5Gopen2(file_id, sol_name.c_str(), H5P_DEFAULT);
-                hid_t spectrum_group_id = H5Gcreate2(solution_group_id, "spectrum", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-
-                // dump data
                 {
-                    H5::Group spectrum_group(spectrum_group_id);
-                    serialize<double, 1>(spectrum_group, "alphar", alphar.data(), { alphar.size() });
-                    serialize<double, 1>(spectrum_group, "alphai", alphai.data(), { alphai.size() });
-                    serialize<double, 1>(spectrum_group, "beta", beta.data(), { beta.size() });
+                    pulse.emplace(file, br.group_path, (int)j);
                 }
-
-                // close groups
-                H5Gclose(spectrum_group_id);
-                H5Gclose(solution_group_id);
-
-                collocator.reset();
-
-                // update progress bar
-                count += 1;
-                pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
-                pbars.tick<1lu>();
+                pulse->spectrum(alphar, alphai, beta, strategy, false, NULL);
+#pragma omp critical
+                {
+                    H5::Group sol_grp = sols.openGroup(fmt::format("{}", j));
+                    write_spectrum_group(sol_grp, alphar, alphai, beta);
+                    pulse.reset();
+                    count += 1;
+                    pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
+                    pbars.tick<1lu>();
+                }
+#endif
+            }
+            else {
+                std::optional<TWIST::Collocator> collocator;
+#pragma omp critical
+                {
+                    collocator.emplace(file, br.group_path, (int)j);
+                }
+                collocator->spectrum(alphar, alphai, beta, strategy, false, NULL);
+#pragma omp critical
+                {
+                    H5::Group sol_grp = sols.openGroup(fmt::format("{}", j));
+                    write_spectrum_group(sol_grp, alphar, alphai, beta);
+                    collocator.reset();
+                    count += 1;
+                    pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
+                    pbars.tick<1lu>();
+                }
             }
         }
 
-        H5Fclose(file_id);
+        sync_v2_branch_summary(file, br);
         pbars.tick<0lu>();
     }
 }
 
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+{
+    evaluate_spectrum_for_each_solution_inplace_distributed(files_to_steady_targets(files), strategy, policy);
+}
 
-void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &)
+
+void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &, const std::string &branch_group_path)
 {
     size_t i;
     bool converged;
-    size_t nsolutions = get_number_of_solutions(file);
     H5::H5File h5_file(file, H5F_ACC_RDWR);
-    std::string file_no_ext{ file };
-    replace(file_no_ext, ".h5", "");
-    std::vector<std::string_view> split_res{ split(file_no_ext, "-") };
-    std::string model_name = std::string{ split(std::string{ split_res[0] }, "/").back() };
-    fmt::println("name = {}", model_name);
+    const TWIST::BranchInfo br = resolve_postprocess_branch(h5_file, branch_group_path);
+    H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+    size_t nsolutions = br.nsolutions;
+    bool modified = false;
 
-    for (i = 0; i < nsolutions - 1; i++) {
-        if (is_saddle_node_solution(h5_file, i + 0) || (is_saddle_node_solution(h5_file, i + 1))) {
-            // skip already computed saddle nodes
+    for (i = 0; i + 1 < nsolutions; i++) {
+        if (is_saddle_node_solution(sols, (int)i) || is_saddle_node_solution(sols, (int)(i + 1))) {
             continue;
         }
-        TWIST::Collocator collocator1(h5_file, i + 0);
-        TWIST::Collocator collocator2(h5_file, i + 1);
+        TWIST::Collocator collocator1(h5_file, br.group_path, (int)i);
+        TWIST::Collocator collocator2(h5_file, br.group_path, (int)(i + 1));
 
         if (collocator1.getDirection() != collocator2.getDirection()) {
-            fmt::println("Saddle node between solutions {} and {}", i, i + 1);
-            // continue;
+            fmt::println("Saddle node between solutions {} and {} in {}", i, i + 1, br.name);
             converged = collocator1.locateSaddleNode();
             if (converged) {
-                insert_solution_at_index(h5_file, i + 1, nsolutions, collocator1, TWIST::SolutionTypes::saddleNode);
+                insert_solution_at_index(h5_file, br, (int)(i + 1), (int)nsolutions, collocator1, TWIST::SolutionTypes::saddleNode);
                 nsolutions++;
                 i++;
+                modified = true;
                 continue;
             }
-            // first one failed -> try second
             converged = collocator2.locateSaddleNode();
             if (converged) {
-                insert_solution_at_index(h5_file, i + 1, nsolutions, collocator2, TWIST::SolutionTypes::saddleNode);
+                insert_solution_at_index(h5_file, br, (int)(i + 1), (int)nsolutions, collocator2, TWIST::SolutionTypes::saddleNode);
                 nsolutions++;
                 i++;
+                modified = true;
                 continue;
             }
         }
+    }
+    if (modified) {
+        sync_v2_branch_summary(h5_file, br);
     }
 }
 
@@ -434,12 +481,11 @@ bool is_between(double x, double a, double b)
     if (b < a) {
         std::swap(a, b);
     }
-    // fmt::println("checking if {} is between ({}, {})", x, a, b);
     return (a <= x) && (x <= b);
 }
 
 
-void locate_all_hopf_points_inplace_new(const std::string &file)
+void locate_all_hopf_points_inplace_new(const std::string &file, const std::string &branch_group_path)
 {
     size_t nsolutions, i, j, N;
     bool converged;
@@ -449,7 +495,6 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
     std::vector<std::tuple<size_t, double, std::vector<std::complex<double>>, TWIST::Collocator>> all_computed;
     std::vector<std::complex<double>> unstable1, unstable2;
 
-    // the min and max nodes won't be used in the solver so set them to whatever
     TWIST::ContinuationBounds bounds = {
         .ds = 1e-3,
         .dsmin = 1e-12,
@@ -462,23 +507,25 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
         .allow_mesh_adaptation = 0,
     };
 
-    // for now read only until I implement insert function
     H5::H5File solution_data(file, H5F_ACC_RDWR);
-    nsolutions = get_number_of_solutions(solution_data);
+    const TWIST::BranchInfo br = resolve_postprocess_branch(solution_data, branch_group_path);
+    H5::Group sols = TWIST::open_solutions_group(solution_data, br);
+    nsolutions = br.nsolutions;
+    bool modified = false;
 
-    if (!solution_data.nameExists("0/spectrum")) {
-        fmt::println("skipping file '{0}' because no spectrum data was found\n"
-                     "make sure to run `twist postprocess {0} -s` before (or with) bifurcation detection",
-        file);
+    if (!sols.nameExists("0") || !sols.openGroup("0").nameExists("spectrum")) {
+        fmt::println("skipping '{}' because no spectrum data was found\n"
+                     "make sure to run `twist postprocess {} -s` before (or with) bifurcation detection",
+        format_branch_target_label(file, branch_group_path), file);
         return;
     }
 
     for (i = 1; i < nsolutions; i++) {
-        if (is_torus_point_solution(solution_data, i) || is_torus_point_solution(solution_data, i - 1)) {
+        if (is_torus_point_solution(sols, (int)i) || is_torus_point_solution(sols, (int)(i - 1))) {
             continue;
         }
-        H5::Group group1 = solution_data.openGroup(fmt::format("{}/spectrum", i - 0));
-        H5::Group group2 = solution_data.openGroup(fmt::format("{}/spectrum", i - 1));
+        H5::Group group1 = sols.openGroup(fmt::format("{}/spectrum", i - 0));
+        H5::Group group2 = sols.openGroup(fmt::format("{}/spectrum", i - 1));
 
         deserialize(group1, "alphar", alphar, N);
         deserialize(group1, "alphai", alphai, N);
@@ -503,10 +550,10 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
             assert((unstable1.size() & 1) == 0);
             assert((unstable2.size() & 1) == 0);
 
-            fmt::println("Hopf bifurcation detected bettween solutions {} and {}", i - 1, i);
+            fmt::println("Hopf bifurcation detected between solutions {} and {} in {}", i - 1, i, br.name);
             fmt::println("went from {} to {} pairs", npairs2, npairs1);
-            TWIST::Collocator collocator1(solution_data, i - 0);
-            TWIST::Collocator collocator2(solution_data, i - 1);
+            TWIST::Collocator collocator1(solution_data, br.group_path, (int)(i - 0));
+            TWIST::Collocator collocator2(solution_data, br.group_path, (int)(i - 1));
             parmin = collocator1.getContinuationParameterValue();
             parmax = collocator2.getContinuationParameterValue();
             if (parmax < parmin) {
@@ -520,7 +567,7 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
 
             if (npairs2 < npairs1) {
                 for (j = 0; j < unstable1.size(); j += 2) {
-                    TWIST::Collocator collocator(solution_data, i);
+                    TWIST::Collocator collocator(solution_data, br.group_path, (int)i);
                     bounds.ds = 1e-3;
                     double omega_refined = 0.0;
                     size_t psi_len = collocator.NUnknowns();
@@ -540,7 +587,7 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
             }
             else {
                 for (j = 0; j < unstable2.size(); j += 2) {
-                    TWIST::Collocator collocator(solution_data, i - 1);
+                    TWIST::Collocator collocator(solution_data, br.group_path, (int)(i - 1));
                     bounds.ds = 1e-3;
                     double omega_refined = 0.0;
                     size_t psi_len = collocator.NUnknowns();
@@ -559,7 +606,6 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
                 }
             }
 
-            // don't insert yet, sort based on parameter value, reverse if needed, then insert
             std::sort(all_computed.begin(), all_computed.end(), [](const auto &a, const auto &b) { return std::get<3>(a).getContinuationParameterValue() < std::get<3>(b).getContinuationParameterValue(); });
             tmp1 = collocator1.getContinuationParameterValue();
             tmp2 = collocator2.getContinuationParameterValue();
@@ -567,19 +613,22 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
                 std::reverse(all_computed.begin(), all_computed.end());
             }
             for (auto &[_1, omega_val, psi_vec, collocator] : all_computed) {
-                insert_solution_at_index(solution_data, i, nsolutions, collocator, TWIST::SolutionTypes::torusPoint);
-                H5::Group sol_group = solution_data.openGroup(fmt::format("{}", i));
+                insert_solution_at_index(solution_data, br, (int)i, (int)nsolutions, collocator, TWIST::SolutionTypes::torusPoint);
+                H5::Group sol_group = sols.openGroup(fmt::format("{}", i));
                 H5::Group hopf_group = sol_group.createGroup("hopf_info");
                 std::vector<double> psi_real(psi_vec.size()), psi_imag(psi_vec.size());
                 for (size_t q = 0; q < psi_vec.size(); q++) {
                     psi_real[q] = psi_vec[q].real();
                     psi_imag[q] = psi_vec[q].imag();
                 }
+                write_attr<double>(hopf_group, "omega", omega_val);
+                write_attr<double>(hopf_group, "period_0", (omega_val > 0.0) ? (2.0 * M_PI / omega_val) : 0.0);
                 serialize<double>(hopf_group, "omega", omega_val);
                 serialize<double, 1>(hopf_group, "psi_real", psi_real.data(), { psi_real.size() });
                 serialize<double, 1>(hopf_group, "psi_imag", psi_imag.data(), { psi_imag.size() });
                 nsolutions++;
                 i++;
+                modified = true;
             }
             all_computed.clear();
             if (count < std::abs(npairs1 - npairs2)) {
@@ -590,7 +639,9 @@ void locate_all_hopf_points_inplace_new(const std::string &file)
         }
     }
 
-    fmt::println("found {} crossings", all_computed.size());
+    if (modified) {
+        sync_v2_branch_summary(solution_data, br);
+    }
 
     if (alphar) {
         free(alphar);
@@ -1088,15 +1139,20 @@ namespace
         }
     }
 
-    void tag_regular_solution_stype(H5::H5File &h5_file, int tag_idx, TWIST::SolutionTypes new_type)
+    void tag_regular_solution_stype(H5::Group &sols_grp, int tag_idx, TWIST::SolutionTypes new_type)
     {
-        H5::Group sol_tag = h5_file.openGroup(fmt::format("{}", tag_idx));
-        uint64_t existing_st = 0;
-        deserialize(sol_tag, "stype", existing_st);
+        H5::Group sol_tag = sols_grp.openGroup(fmt::format("{}", tag_idx));
+        const TWIST::SolutionTypes existing_st = read_solution_stype(sols_grp, tag_idx);
         if (existing_st == TWIST::SolutionTypes::regular) {
-            H5::DataSet dset = sol_tag.openDataSet("stype");
-            uint64_t val = (uint64_t)new_type;
-            dset.write(&val, H5::PredType::NATIVE_UINT64);
+            if (sol_tag.attrExists("solution_type_id")) {
+                write_attr<uint64_t>(sol_tag, "solution_type_id", (uint64_t)new_type);
+                write_attr_str(sol_tag, "solution_type", TWIST::solution_type_name(new_type));
+            }
+            else if (sol_tag.nameExists("stype")) {
+                H5::DataSet dset = sol_tag.openDataSet("stype");
+                uint64_t val = (uint64_t)new_type;
+                dset.write(&val, H5::PredType::NATIVE_UINT64);
+            }
         }
     }
 } // namespace
@@ -1107,11 +1163,13 @@ SpatialFloquetPDInfo evaluate_spatial_floquet_pd(TWIST::Collocator &col)
     return evaluate_spatial_floquet_pd_impl(col, ws);
 }
 
-std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype)
+std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype, const std::string &branch_group_path)
 {
     std::vector<StandardBifurcationBracket> brackets;
     H5::H5File h5_file(file, tag_stype ? H5F_ACC_RDWR : H5F_ACC_RDONLY);
-    const size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    const TWIST::BranchInfo br_info = resolve_postprocess_branch(h5_file, branch_group_path);
+    H5::Group sols = TWIST::open_solutions_group(h5_file, br_info);
+    const size_t nsolutions = br_info.nsolutions;
     if (nsolutions < 2) {
         return brackets;
     }
@@ -1121,9 +1179,10 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
     int sigma_prev = 0;
     double param_prev = 0.0, speed_prev = 0.0;
     bool have_prev = false;
+    bool modified = false;
 
     for (size_t k = 0; k < nsolutions; k++) {
-        TWIST::Collocator col(h5_file, (int)k);
+        TWIST::Collocator col(h5_file, br_info.group_path, (int)k);
         const ptrdiff_t pindex = col.getContinuationParameterIndex();
         const size_t np = col.getNParam();
         if (pindex <= 0 || (size_t)pindex >= np) {
@@ -1290,15 +1349,11 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
         const int sigma_curr = mesh_sign * flip_t * flip_phi * det_sign;
 
         if (have_prev && sigma_curr != sigma_prev) {
-            const bool already_marked = is_branch_point_solution(h5_file, (int)(k - 1)) || is_branch_point_solution(h5_file, (int)k);
+            const bool already_marked = is_branch_point_solution(sols, (int)(k - 1)) || is_branch_point_solution(sols, (int)k);
             int tag_idx = (int)k;
             if ((k - 1) > 0) {
-                H5::Group gp = h5_file.openGroup(fmt::format("{}", k - 1));
-                uint64_t st_p = 0;
-                deserialize(gp, "stype", st_p);
-                H5::Group gc = h5_file.openGroup(fmt::format("{}", k));
-                uint64_t st_c = 0;
-                deserialize(gc, "stype", st_c);
+                const auto st_p = read_solution_stype(sols, (int)(k - 1));
+                const auto st_c = read_solution_stype(sols, (int)k);
                 if (st_c != TWIST::SolutionTypes::regular && st_p == TWIST::SolutionTypes::regular) {
                     tag_idx = (int)(k - 1);
                 }
@@ -1318,9 +1373,10 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
             brackets.push_back(br);
 
             if (!already_marked) {
-                fmt::println("[BranchPoint] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f})", k - 1, k, param_prev, param_curr, speed_prev, speed_curr);
+                fmt::println("[BranchPoint] detected between solutions {} and {} in {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f})", k - 1, k, br_info.name, param_prev, param_curr, speed_prev, speed_curr);
                 if (tag_stype) {
-                    tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::branchPoint);
+                    tag_regular_solution_stype(sols, tag_idx, TWIST::SolutionTypes::branchPoint);
+                    modified = true;
                 }
             }
         }
@@ -1344,15 +1400,20 @@ std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const s
         have_prev = true;
     }
 
-    fmt::println("Detected {} branch point(s) in '{}'", brackets.size(), file);
+    if (modified) {
+        sync_v2_branch_summary(h5_file, br_info);
+    }
+    fmt::println("Detected {} branch point(s) in '{}'", brackets.size(), format_branch_target_label(file, branch_group_path));
     return brackets;
 }
 
-std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype)
+std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype, const std::string &branch_group_path)
 {
     std::vector<StandardBifurcationBracket> brackets;
     H5::H5File h5_file(file, tag_stype ? H5F_ACC_RDWR : H5F_ACC_RDONLY);
-    const size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    const TWIST::BranchInfo br_info = resolve_postprocess_branch(h5_file, branch_group_path);
+    H5::Group sols = TWIST::open_solutions_group(h5_file, br_info);
+    const size_t nsolutions = br_info.nsolutions;
     if (nsolutions < 2) {
         return brackets;
     }
@@ -1361,9 +1422,10 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
     SpatialFloquetPDInfo prev_info;
     double param_prev = 0.0, speed_prev = 0.0;
     bool have_prev = false;
+    bool modified = false;
 
     for (size_t k = 0; k < nsolutions; k++) {
-        TWIST::Collocator col(h5_file, (int)k);
+        TWIST::Collocator col(h5_file, br_info.group_path, (int)k);
         const SpatialFloquetPDInfo cur_info = evaluate_spatial_floquet_pd_impl(col, ws);
         const double param_curr = col.getContinuationParameterValue();
         const double speed_curr = col.waveSpeed();
@@ -1378,7 +1440,7 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
         }
 
         if (have_prev && cur_info.sigma_pd != prev_info.sigma_pd) {
-            const bool already_marked = is_period_doubling_solution(h5_file, (int)(k - 1)) || is_period_doubling_solution(h5_file, (int)k);
+            const bool already_marked = is_period_doubling_solution(sols, (int)(k - 1)) || is_period_doubling_solution(sols, (int)k);
             int tag_idx = (std::abs(prev_info.closest_neg_log_mag) < std::abs(cur_info.closest_neg_log_mag) && (k - 1) > 0) ? (int)(k - 1) : (int)k;
 
             StandardBifurcationBracket br;
@@ -1395,9 +1457,10 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
             brackets.push_back(br);
 
             if (!already_marked) {
-                fmt::println("[PeriodDoubling] detected between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f}, mu: {:.6e} -> {:.6e}, #mu<-1: {} -> {})", k - 1, k, param_prev, param_curr, speed_prev, speed_curr, prev_info.closest_neg_mu, cur_info.closest_neg_mu, prev_info.n_neg_real_unstable, cur_info.n_neg_real_unstable);
+                fmt::println("[PeriodDoubling] detected between solutions {} and {} in {} (param: {:.6e} -> {:.6e}, c: {:.6f} -> {:.6f}, mu: {:.6e} -> {:.6e}, #mu<-1: {} -> {})", k - 1, k, br_info.name, param_prev, param_curr, speed_prev, speed_curr, prev_info.closest_neg_mu, cur_info.closest_neg_mu, prev_info.n_neg_real_unstable, cur_info.n_neg_real_unstable);
                 if (tag_stype) {
-                    tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::periodDoubling);
+                    tag_regular_solution_stype(sols, tag_idx, TWIST::SolutionTypes::periodDoubling);
+                    modified = true;
                 }
             }
         }
@@ -1408,13 +1471,16 @@ std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const
         have_prev = true;
     }
 
-    fmt::println("Detected {} period-doubling bifurcation(s) in '{}'", brackets.size(), file);
+    if (modified) {
+        sync_v2_branch_summary(h5_file, br_info);
+    }
+    fmt::println("Detected {} period-doubling bifurcation(s) in '{}'", brackets.size(), format_branch_target_label(file, branch_group_path));
     return brackets;
 }
 
-void locate_all_branch_points_inplace_new(const std::string &file)
+void locate_all_branch_points_inplace_new(const std::string &file, const std::string &branch_group_path)
 {
-    detect_all_branch_points_inplace(file, true);
+    detect_all_branch_points_inplace(file, true, branch_group_path);
 }
 
 bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::Collocator &col2, bool is_bracket, TWIST::Collocator &result_out)
@@ -1703,43 +1769,42 @@ bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::
     return false;
 }
 
-std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file)
+std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file, const std::string &branch_group_path)
 {
     std::vector<StandardBifurcationBracket> brackets;
     H5::H5File h5_file(file, H5F_ACC_RDWR);
+    const TWIST::BranchInfo br_info = resolve_postprocess_branch(h5_file, branch_group_path);
 
-    // Skip files that are already standing-wave continuation branches
-    if (h5_file.nameExists("basic_info/standing_wave")) {
-        H5::Group basic = h5_file.openGroup("basic_info");
-        int sw_flag = 0;
-        deserialize(basic, "standing_wave", sw_flag);
-        if (sw_flag != 0) {
-            return brackets;
-        }
+    // Skip branches that are already standing-wave continuation branches
+    if (br_info.standing_wave || br_info.type == TWIST::BranchType::standing) {
+        return brackets;
     }
 
-    size_t nsolutions = (size_t)get_number_of_solutions(h5_file);
+    H5::Group sols = TWIST::open_solutions_group(h5_file, br_info);
+    size_t nsolutions = br_info.nsolutions;
     if (nsolutions == 0) {
         return brackets;
     }
 
     const double zero_tol = 1e-12;
+    bool modified = false;
 
     // Pass 1: Scan interior solution pairs for exact c = 0 or sign changes c_i * c_{i+1} < 0
     for (size_t i = 0; i + 1 < nsolutions; i++) {
-        if (is_standing_wave_solution(h5_file, (int)i) || is_standing_wave_solution(h5_file, (int)(i + 1))) {
+        if (is_standing_wave_solution(sols, (int)i) || is_standing_wave_solution(sols, (int)(i + 1))) {
             continue;
         }
 
-        TWIST::Collocator col1(h5_file, (int)i);
-        TWIST::Collocator col2(h5_file, (int)(i + 1));
+        TWIST::Collocator col1(h5_file, br_info.group_path, (int)i);
+        TWIST::Collocator col2(h5_file, br_info.group_path, (int)(i + 1));
         const double c1 = col1.waveSpeed();
         const double c2 = col2.waveSpeed();
         const double a1 = col1.getContinuationParameterValue();
         const double a2 = col2.getContinuationParameterValue();
 
         if (std::abs(c1) <= zero_tol) {
-            tag_regular_solution_stype(h5_file, (int)i, TWIST::SolutionTypes::standingWave);
+            tag_regular_solution_stype(sols, (int)i, TWIST::SolutionTypes::standingWave);
+            modified = true;
             StandardBifurcationBracket br;
             br.index_left = (int)i;
             br.index_right = (int)i;
@@ -1752,16 +1817,17 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
             br.metric_right = 0.0;
             br.type = TWIST::SolutionTypes::standingWave;
             brackets.push_back(br);
-            fmt::println("[StandingWave] detected at solution {} (param: {:.6e}, c: {:.3e})", i, a1, c1);
+            fmt::println("[StandingWave] detected at solution {} in {} (param: {:.6e}, c: {:.3e})", i, br_info.name, a1, c1);
             continue;
         }
 
         if (c1 * c2 < 0.0) {
-            fmt::println("[StandingWave] sign change between solutions {} and {} (param: {:.6e} -> {:.6e}, c: {:.6e} -> {:.6e})", i, i + 1, a1, a2, c1, c2);
+            fmt::println("[StandingWave] sign change between solutions {} and {} in {} (param: {:.6e} -> {:.6e}, c: {:.6e} -> {:.6e})", i, i + 1, br_info.name, a1, a2, c1, c2);
             TWIST::Collocator sw_sol;
             if (locate_standing_wave_from_pair(col1, col2, true, sw_sol)) {
                 const double a_sw = sw_sol.getContinuationParameterValue();
-                insert_solution_at_index(h5_file, (int)(i + 1), (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                insert_solution_at_index(h5_file, br_info, (int)(i + 1), (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                modified = true;
                 StandardBifurcationBracket br;
                 br.index_left = (int)i;
                 br.index_right = (int)(i + 2);
@@ -1780,7 +1846,8 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
             }
             else {
                 int tag_idx = (std::abs(c1) <= std::abs(c2)) ? (int)i : (int)(i + 1);
-                tag_regular_solution_stype(h5_file, tag_idx, TWIST::SolutionTypes::standingWave);
+                tag_regular_solution_stype(sols, tag_idx, TWIST::SolutionTypes::standingWave);
+                modified = true;
                 StandardBifurcationBracket br;
                 br.index_left = (int)i;
                 br.index_right = (int)(i + 1);
@@ -1799,12 +1866,13 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
     }
 
     // Check final solution for exact c = 0
-    if (!is_standing_wave_solution(h5_file, (int)(nsolutions - 1))) {
-        TWIST::Collocator col_last(h5_file, (int)(nsolutions - 1));
+    if (!is_standing_wave_solution(sols, (int)(nsolutions - 1))) {
+        TWIST::Collocator col_last(h5_file, br_info.group_path, (int)(nsolutions - 1));
         const double c_last = col_last.waveSpeed();
         if (std::abs(c_last) <= zero_tol) {
             const double a_last = col_last.getContinuationParameterValue();
-            tag_regular_solution_stype(h5_file, (int)(nsolutions - 1), TWIST::SolutionTypes::standingWave);
+            tag_regular_solution_stype(sols, (int)(nsolutions - 1), TWIST::SolutionTypes::standingWave);
+            modified = true;
             StandardBifurcationBracket br;
             br.index_left = (int)(nsolutions - 1);
             br.index_right = (int)(nsolutions - 1);
@@ -1823,9 +1891,9 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
 
     // Pass 2: Check endpoints for branches that stopped right before c = 0 (e.g. wave-speed sign-change guard)
     const double max_extrap_steps = 2.5;
-    if (nsolutions >= 2 && !is_standing_wave_solution(h5_file, (int)(nsolutions - 1)) && !is_standing_wave_solution(h5_file, (int)(nsolutions - 2))) {
-        TWIST::Collocator col_prev(h5_file, (int)(nsolutions - 2));
-        TWIST::Collocator col_last(h5_file, (int)(nsolutions - 1));
+    if (nsolutions >= 2 && !is_standing_wave_solution(sols, (int)(nsolutions - 1)) && !is_standing_wave_solution(sols, (int)(nsolutions - 2))) {
+        TWIST::Collocator col_prev(h5_file, br_info.group_path, (int)(nsolutions - 2));
+        TWIST::Collocator col_last(h5_file, br_info.group_path, (int)(nsolutions - 1));
         const double c_prev = col_prev.waveSpeed();
         const double c_last = col_last.waveSpeed();
         if (c_prev * c_last > 0.0 && std::abs(c_last) < std::abs(c_prev)) {
@@ -1834,7 +1902,8 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
                 TWIST::Collocator sw_sol;
                 if (locate_standing_wave_from_pair(col_prev, col_last, false, sw_sol)) {
                     const double a_sw = sw_sol.getContinuationParameterValue();
-                    insert_solution_at_index(h5_file, (int)nsolutions, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    insert_solution_at_index(h5_file, br_info, (int)nsolutions, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    modified = true;
                     StandardBifurcationBracket br;
                     br.index_left = (int)(nsolutions - 1);
                     br.index_right = (int)nsolutions;
@@ -1854,9 +1923,9 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
         }
     }
 
-    if (nsolutions >= 2 && !is_standing_wave_solution(h5_file, 0) && !is_standing_wave_solution(h5_file, 1)) {
-        TWIST::Collocator col0(h5_file, 0);
-        TWIST::Collocator col1(h5_file, 1);
+    if (nsolutions >= 2 && !is_standing_wave_solution(sols, 0) && !is_standing_wave_solution(sols, 1)) {
+        TWIST::Collocator col0(h5_file, br_info.group_path, 0);
+        TWIST::Collocator col1(h5_file, br_info.group_path, 1);
         const double c0 = col0.waveSpeed();
         const double c1 = col1.waveSpeed();
         if (c0 * c1 > 0.0 && std::abs(c0) < std::abs(c1)) {
@@ -1865,7 +1934,8 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
                 TWIST::Collocator sw_sol;
                 if (locate_standing_wave_from_pair(col1, col0, false, sw_sol)) {
                     const double a_sw = sw_sol.getContinuationParameterValue();
-                    insert_solution_at_index(h5_file, 0, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    insert_solution_at_index(h5_file, br_info, 0, (int)nsolutions, sw_sol, TWIST::SolutionTypes::standingWave);
+                    modified = true;
                     StandardBifurcationBracket br;
                     br.index_left = 0;
                     br.index_right = 1;
@@ -1885,18 +1955,19 @@ std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const 
         }
     }
 
-    fmt::println("Located {} standing wave(s) in '{}'", brackets.size(), file);
+    if (modified) {
+        sync_v2_branch_summary(h5_file, br_info);
+    }
+    fmt::println("Located {} standing wave(s) in '{}'", brackets.size(), format_branch_target_label(file, branch_group_path));
     return brackets;
 }
 
 namespace
 {
-    H5::Group open_hopf_target_group(H5::H5File &file, const std::string &branch_group_path)
+    H5::Group open_hopf_target_solutions_group(H5::H5File &file, const std::string &branch_group_path, TWIST::BranchInfo &br_out)
     {
-        if (branch_group_path.empty()) {
-            return file.openGroup("/");
-        }
-        return file.openGroup(branch_group_path);
+        br_out = resolve_postprocess_branch(file, branch_group_path);
+        return TWIST::open_solutions_group(file, br_out);
     }
 
     std::string format_target_label(const std::string &file, const std::string &branch_group_path)
@@ -1910,8 +1981,9 @@ namespace
         for (size_t i = 0; i < targets.size(); i++) {
             const auto &[file_path, branch_path] = targets[i];
             H5::H5File file(file_path, H5F_ACC_RDWR);
-            H5::Group root = open_hopf_target_group(file, branch_path);
-            if (!root.nameExists("0/floquet")) {
+            TWIST::BranchInfo br;
+            H5::Group sols = open_hopf_target_solutions_group(file, branch_path, br);
+            if (!sols.nameExists("0") || !sols.openGroup("0").nameExists("floquet")) {
                 continue;
             }
             const std::string label = format_target_label(file_path, branch_path);
@@ -1935,26 +2007,28 @@ namespace
                     continue;
                 }
             }
-            const int nsol = get_number_of_solutions(root);
+            const int nsol = (int)br.nsolutions;
             for (int j = 0; j < nsol; j++) {
                 const std::string path = fmt::format("{}/floquet", j);
-                if (root.nameExists(path)) {
-                    root.unlink(path);
+                if (sols.nameExists(path)) {
+                    sols.unlink(path);
                 }
             }
         }
         return true;
     }
 
-    void serialize_floquet_spectrum(H5::Group &root, int solution_index, const TWIST::Modulating::FloquetSpectrum &spec)
+    void serialize_floquet_spectrum(H5::Group &sols, int solution_index, const TWIST::Modulating::FloquetSpectrum &spec)
     {
-        H5::Group sol_group = root.openGroup(fmt::format("{}", solution_index));
+        H5::Group sol_group = sols.openGroup(fmt::format("{}", solution_index));
         H5::Group fl_group = sol_group.createGroup("floquet");
         serialize<double, 1>(fl_group, "mu_real", spec.mu_real.data(), { spec.mu_real.size() });
         serialize<double, 1>(fl_group, "mu_imag", spec.mu_imag.data(), { spec.mu_imag.size() });
         serialize<int>(fl_group, "n_unstable", spec.n_unstable);
         serialize<double>(fl_group, "trivial_err", spec.trivial_err);
         serialize<int, 1>(fl_group, "trivial_idx", spec.trivial_idx, { (hsize_t)2 });
+        write_attr<int>(fl_group, "n_unstable", spec.n_unstable);
+        write_attr<double>(fl_group, "trivial_err", spec.trivial_err);
     }
 
     void evaluate_floquet_targets(const std::vector<std::pair<std::string, std::string>> &targets, bool distributed, const TWIST::ExistingDataPolicy policy)
@@ -1989,8 +2063,9 @@ namespace
             }
 
             H5::H5File file(file_path, H5F_ACC_RDWR);
-            H5::Group root = open_hopf_target_group(file, branch_path);
-            const int nsol = get_number_of_solutions(root);
+            TWIST::BranchInfo br;
+            H5::Group sols = open_hopf_target_solutions_group(file, branch_path, br);
+            const int nsol = (int)br.nsolutions;
             pbar2.set_option(option::MaxProgress{ (size_t)std::max(1, nsol) });
 
             if (!distributed) {
@@ -1998,10 +2073,10 @@ namespace
                     pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsol) });
 
                     TWIST::Modulating::HopfBranchSolver solver;
-                    solver.loadFromH5(root, j);
+                    solver.loadFromH5(file, br.group_path, j);
                     TWIST::Modulating::FloquetSpectrum spec = solver.computeFloquet(12, 24, 1e-10, false);
 
-                    serialize_floquet_spectrum(root, j, spec);
+                    serialize_floquet_spectrum(sols, j, spec);
                     pbars.set_progress<1lu>((size_t)j + 1);
                 }
             }
@@ -2018,14 +2093,14 @@ namespace
 #pragma omp critical
                     {
                         solver.emplace();
-                        solver->loadFromH5(root, j);
+                        solver->loadFromH5(file, br.group_path, j);
                     }
 
                     TWIST::Modulating::FloquetSpectrum spec = solver->computeFloquet(12, 24, 1e-10, false);
 
 #pragma omp critical
                     {
-                        serialize_floquet_spectrum(root, j, spec);
+                        serialize_floquet_spectrum(sols, j, spec);
                         solver.reset();
 
                         count += 1;
@@ -2034,6 +2109,7 @@ namespace
                     }
                 }
             }
+            sync_v2_branch_summary(file, br);
             pbars.set_progress<0lu>(i + 1);
         }
         puts("");
@@ -2042,9 +2118,13 @@ namespace
     std::vector<std::pair<std::string, std::string>> files_to_floquet_targets(const std::vector<std::string> &files)
     {
         std::vector<std::pair<std::string, std::string>> targets;
-        targets.reserve(files.size());
         for (const auto &file : files) {
-            targets.emplace_back(file, "");
+            H5::H5File f(file, H5F_ACC_RDONLY);
+            for (const auto &br : TWIST::list_branches(f)) {
+                if (br.type == TWIST::BranchType::modulating) {
+                    targets.emplace_back(file, br.group_path);
+                }
+            }
         }
         return targets;
     }
@@ -2073,41 +2153,34 @@ void evaluate_floquet_for_each_solution_inplace_distributed(const std::vector<st
 void locate_all_floquet_bifurcations_inplace(const std::string &file, const std::string &branch_group_path)
 {
     H5::H5File h5file(file, H5F_ACC_RDWR);
-    H5::Group root = open_hopf_target_group(h5file, branch_group_path);
+    TWIST::BranchInfo br;
+    H5::Group sols = open_hopf_target_solutions_group(h5file, branch_group_path, br);
     const std::string label = format_target_label(file, branch_group_path);
-    const int nsol = get_number_of_solutions(root);
-    if (!root.nameExists("0/floquet")) {
+    const int nsol = (int)br.nsolutions;
+    if (!sols.nameExists("0") || !sols.openGroup("0").nameExists("floquet")) {
         fmt::println("skipping '{}' because no Floquet data was found\n"
                      "make sure to run `twist postprocess {} -f` before bifurcation detection",
         label, file);
         return;
     }
 
-    H5::Group basic = root.openGroup("basic_info");
-    int pmask[2] = { 0, 1 };
-    deserialize(basic, "pmask", pmask);
-
     int prev_nu = 0;
-    uint64_t st0 = 0;
+    const TWIST::SolutionTypes st0 = read_solution_stype(sols, 0);
     {
-        H5::Group s0 = root.openGroup("0");
-        if (s0.nameExists("stype")) {
-            deserialize(s0, "stype", st0);
-        }
-        H5::Group fg = root.openGroup("0/floquet");
+        H5::Group fg = sols.openGroup("0/floquet");
         deserialize(fg, "n_unstable", prev_nu);
     }
 
     int count = 0;
+    bool modified = false;
     for (int k = 1; k < nsol; k++) {
-        H5::Group sol_cur = root.openGroup(fmt::format("{}", k));
+        H5::Group sol_cur = sols.openGroup(fmt::format("{}", k));
         H5::Group fg_cur = sol_cur.openGroup("floquet");
-        H5::Group fg_prev = root.openGroup(fmt::format("{}/floquet", k - 1));
+        H5::Group fg_prev = sols.openGroup(fmt::format("{}/floquet", k - 1));
 
         int cur_nu = 0;
         deserialize(fg_cur, "n_unstable", cur_nu);
 
-        // Emergence of primary Hopf branch at k=1 from steady torusPoint is expected, not a secondary Floquet bifurcation
         if (k == 1 && st0 == TWIST::SolutionTypes::torusPoint) {
             prev_nu = cur_nu;
             continue;
@@ -2124,7 +2197,6 @@ void locate_all_floquet_bifurcations_inplace(const std::string &file, const std:
             deserialize(fg_prev, "mu_imag", mi_prev, len_prev);
             deserialize(fg_prev, "trivial_idx", triv_prev);
 
-            // Identify nontrivial multiplier closest to unit circle |mu|=1 in cur and prev
             auto find_crossing_mode = [](const double *mr, const double *mi, size_t len, const int triv[2]) {
                 double best_dist = 1e30;
                 std::complex<double> best_mu(1.0, 0.0);
@@ -2157,20 +2229,14 @@ void locate_all_floquet_bifurcations_inplace(const std::string &file, const std:
                 bname = "Period-Doubling (flip)";
             }
 
-            // Do not overwrite index 0 torusPoint; tag the crossing solution k (or k-1 if k-1 is closer and k-1 > 0)
             const int tag_idx = (k - 1 > 0 && std::abs(std::abs(mu_p) - 1.0) < std::abs(std::abs(mu_c) - 1.0)) ? (k - 1) : k;
-            H5::Group sol_tag = root.openGroup(fmt::format("{}", tag_idx));
-            uint64_t existing_st = 0;
-            deserialize(sol_tag, "stype", existing_st);
-            if (existing_st == TWIST::SolutionTypes::regular) {
-                H5::DataSet dset = sol_tag.openDataSet("stype");
-                uint64_t val = (uint64_t)btype;
-                dset.write(&val, H5::PredType::NATIVE_UINT64);
-            }
+            tag_regular_solution_stype(sols, tag_idx, btype);
+            modified = true;
 
+            H5::Group sol_tag = sols.openGroup(fmt::format("{}", tag_idx));
             double *p_arr = nullptr;
             deserialize(sol_tag, "p", p_arr);
-            fmt::println("[Floquet] {} near solution {} (param = {:.6e}, n_unstable: {} -> {})", bname, tag_idx, p_arr[pmask[1]], prev_nu, cur_nu);
+            fmt::println("[Floquet] {} near solution {} (param = {:.6e}, n_unstable: {} -> {})", bname, tag_idx, p_arr[br.pmask[1]], prev_nu, cur_nu);
             free(p_arr);
             count++;
 
@@ -2180,6 +2246,9 @@ void locate_all_floquet_bifurcations_inplace(const std::string &file, const std:
             free(mi_prev);
         }
         prev_nu = cur_nu;
+    }
+    if (modified) {
+        sync_v2_branch_summary(h5file, br);
     }
     fmt::println("Detected {} secondary Floquet bifurcation(s) in '{}'", count, label);
 }

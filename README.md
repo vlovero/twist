@@ -35,8 +35,8 @@ TWIST aims to be both fast and easy to use, automating most steps in computing d
 | `postprocess` | Compute spectra, Floquet multipliers, and bifurcation points |
 | `simulate` | Time-integrate a computed traveling wave solution |
 | `visualize` | Interactively plot dispersion curves, profiles, spectra, and kymographs |
-| `info` | Inspect metadata, parameters, spectra, and Hopf branches in HDF5 outputs |
-| `tools` | Prune, reverse, merge, refine, or export continuation files |
+| `info` | Inspect metadata, branches, parameters, spectra, and Floquet multipliers in HDF5 outputs |
+| `tools` | Manage branches (`--add-branch`, `--remove-branch`, `--rename-branch`, `--upgrade`), prune, reverse, merge, refine, or export continuation files |
 | `local-continuation` | *(Optional)* Local ODE equilibrium and limit-cycle continuation |
 | `initialize-pulse` | *(Optional / Experimental)* Generate an initial traveling pulse via simulation or periodic data |
 | `pulse` | *(Optional / Experimental)* Refine and continue traveling pulses |

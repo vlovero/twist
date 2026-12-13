@@ -2923,8 +2923,19 @@ namespace TWIST::Modulating
     {
         m_serialization_file = file;
         m_serialization_branch = branch_group_path;
+        m_serialization_v2 = (detect_archive_format(file) == ArchiveFormat::multi_branch_v2);
         m_serialization_root = branch_group_path.empty() ? file.openGroup("/") : file.openGroup(branch_group_path);
         m_serialization_index = index;
+    }
+
+    void HopfBranchSolver::setModelMetadata(const ModelMetadata &meta)
+    {
+        m_model_meta = meta;
+    }
+
+    void HopfBranchSolver::setParentBranch(const std::string &parent_branch)
+    {
+        m_parent_branch = parent_branch;
     }
 
     void HopfBranchSolver::serialize(const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, SolutionTypes stype, const std::string &target_h5_path, const std::string &branch_name, int source_index, double precomputed_amp)
@@ -2935,28 +2946,27 @@ namespace TWIST::Modulating
         if (m_serialization_index == -1) {
             m_serialization_index = 0;
             m_model_name = name;
-            std::vector<int> diffusion_indices;
-            std::vector<double> diffusion_coeffs;
-            const int ndiff = (int)m_diffusion.size();
-            diffusion_indices.reserve(ndiff);
-            diffusion_coeffs.reserve(ndiff);
-            for (const auto &[idx, coeff] : m_diffusion) {
-                diffusion_indices.emplace_back(idx);
-                diffusion_coeffs.emplace_back(coeff);
-            }
 
             if (!target_h5_path.empty()) {
                 m_serialization_file = H5::H5File(target_h5_path.c_str(), H5F_ACC_RDWR);
-                if (!m_serialization_file.nameExists("hopf_branches")) {
-                    m_serialization_file.createGroup("hopf_branches");
-                }
-                H5::Group hb = m_serialization_file.openGroup("hopf_branches");
+                m_serialization_v2 = (detect_archive_format(m_serialization_file) == ArchiveFormat::multi_branch_v2);
                 const std::string use_branch = branch_name.empty() ? tag : branch_name;
-                if (hb.nameExists(use_branch)) {
-                    hb.unlink(use_branch);
+                if (m_serialization_v2) {
+                    m_serialization_root = init_v2_branch_group(m_serialization_file, use_branch, BranchType::modulating, m_spatial_nstages, m_slices[0].c_P, m_pmask, m_np, m_parent_branch, source_index, m_st);
+                    m_serialization_branch = fmt::format("branches/{}", use_branch);
+                    append_v2_history(m_serialization_file);
                 }
-                m_serialization_root = hb.createGroup(use_branch);
-                m_serialization_branch = fmt::format("hopf_branches/{}", use_branch);
+                else {
+                    if (!m_serialization_file.nameExists("hopf_branches")) {
+                        m_serialization_file.createGroup("hopf_branches");
+                    }
+                    H5::Group hb = m_serialization_file.openGroup("hopf_branches");
+                    if (hb.nameExists(use_branch)) {
+                        hb.unlink(use_branch);
+                    }
+                    m_serialization_root = hb.createGroup(use_branch);
+                    m_serialization_branch = fmt::format("hopf_branches/{}", use_branch);
+                }
             }
             else {
                 if (!prefix.empty()) {
@@ -2966,54 +2976,93 @@ namespace TWIST::Modulating
                 std::filesystem::path p_name(fmt::format("{}-{}-{}-{}-hopf.h5", name, parameter_set, parameter, tag));
                 std::filesystem::path p_fpath = p_prefix / p_name;
                 m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
-                m_serialization_root = m_serialization_file.openGroup("/");
-                m_serialization_branch.clear();
+                m_serialization_v2 = true;
+                const ModelMetadata meta = complete_model_metadata(m_model_meta, name, parameter_set, parameter, m_node, m_np, m_diffusion);
+                init_v2_file_header(m_serialization_file, meta, FileType::hopf_continuation, m_node, m_np, m_diffusion, m_unscaled_spatial_period, m_pmask[1]);
+                const std::string use_branch = branch_name.empty() ? "branch_0" : branch_name;
+                m_serialization_root = init_v2_branch_group(m_serialization_file, use_branch, BranchType::modulating, m_spatial_nstages, m_slices[0].c_P, m_pmask, m_np, m_parent_branch, source_index, m_st);
+                m_serialization_branch = fmt::format("branches/{}", use_branch);
             }
 
-            {
-                H5::Group meta(m_serialization_root.createGroup("meta_data"));
-                const std::string program_argv{ get_program_argv() };
-                const std::string cwd = std::filesystem::current_path().string();
-                ::serialize<int>(meta, "file_type", (int)FileType::hopf_continuation);
-                ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
-                ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
-                if (source_index >= 0) {
-                    ::serialize<int>(meta, "source_index", source_index);
+            if (!m_serialization_v2) {
+                std::vector<int> diffusion_indices;
+                std::vector<double> diffusion_coeffs;
+                const int ndiff = (int)m_diffusion.size();
+                diffusion_indices.reserve(ndiff);
+                diffusion_coeffs.reserve(ndiff);
+                for (const auto &[idx, coeff] : m_diffusion) {
+                    diffusion_indices.emplace_back(idx);
+                    diffusion_coeffs.emplace_back(coeff);
                 }
-            }
-            {
-                H5::Group basic(m_serialization_root.createGroup("basic_info"));
-                ::serialize<size_t>(basic, "node", m_node);
-                ::serialize<size_t>(basic, "np", m_np);
-                ::serialize<size_t>(basic, "nparam", 3);
-                ::serialize<size_t>(basic, "nstages", m_spatial_nstages);
-                ::serialize<size_t>(basic, "ncol_time", m_st);
-                ::serialize<double>(basic, "spatial_period", 0.5 * m_unscaled_spatial_period);
-                ::serialize<int, 1>(basic, "pmask", m_pmask, { (hsize_t)2 });
-                ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
-                ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
-                ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
-                ::serialize<int>(basic, "ndiff", ndiff);
-                ::serialize<double, 2>(basic, "P", m_slices[0].c_P, { (hsize_t)m_spatial_nstages, (hsize_t)m_spatial_nstages });
+                {
+                    H5::Group meta(m_serialization_root.createGroup("meta_data"));
+                    const std::string program_argv{ get_program_argv() };
+                    const std::string cwd = std::filesystem::current_path().string();
+                    ::serialize<int>(meta, "file_type", (int)FileType::hopf_continuation);
+                    ::serialize<char, 1>(meta, "directory", cwd.c_str(), { cwd.size() });
+                    ::serialize<char, 1>(meta, "cmdline", program_argv.c_str(), { program_argv.size() });
+                    if (source_index >= 0) {
+                        ::serialize<int>(meta, "source_index", source_index);
+                    }
+                }
+                {
+                    H5::Group basic(m_serialization_root.createGroup("basic_info"));
+                    ::serialize<size_t>(basic, "node", m_node);
+                    ::serialize<size_t>(basic, "np", m_np);
+                    ::serialize<size_t>(basic, "nparam", 3);
+                    ::serialize<size_t>(basic, "nstages", m_spatial_nstages);
+                    ::serialize<size_t>(basic, "ncol_time", m_st);
+                    ::serialize<double>(basic, "spatial_period", 0.5 * m_unscaled_spatial_period);
+                    ::serialize<int, 1>(basic, "pmask", m_pmask, { (hsize_t)2 });
+                    ::serialize<char, 1>(basic, "name", name.c_str(), { name.size() });
+                    ::serialize<int, 1>(basic, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
+                    ::serialize<double, 1>(basic, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
+                    ::serialize<int>(basic, "ndiff", ndiff);
+                    ::serialize<double, 2>(basic, "P", m_slices[0].c_P, { (hsize_t)m_spatial_nstages, (hsize_t)m_spatial_nstages });
+                }
             }
         }
 
-        H5::Group group = m_serialization_root.createGroup(fmt::format("{}", m_serialization_index));
+        H5::Group sols_parent = m_serialization_v2 ? m_serialization_root.openGroup("solutions") : m_serialization_root;
+        H5::Group group = sols_parent.createGroup(fmt::format("{}", m_serialization_index));
         m_serialization_index++;
 
         const double amp = (precomputed_amp >= 0.0) ? precomputed_amp : oscillationAmplitude();
         const double l2 = solutionNormL2();
+        const double L_phys = (m_np > 0) ? (m_unscaled_spatial_period * m_p[m_np - 1]) : m_unscaled_spatial_period;
 
         ::serialize<double, 1>(group, "p", m_p, { (hsize_t)m_np });
-        ::serialize<double>(group, "c", m_p[0]);
-        ::serialize<double>(group, "T", m_T);
-        ::serialize<double>(group, "amplitude", amp);
-        ::serialize<double>(group, "norm_l2", l2);
-        ::serialize<size_t>(group, "nt", m_nt);
         ::serialize<double, 1>(group, "tau", m_tau, { (hsize_t)(m_nt + 1) });
-        ::serialize<uint64_t>(group, "stype", (uint64_t)stype);
 
-        H5::Group elems = group.createGroup("elements");
+        H5::Group elems_parent = group;
+        if (m_serialization_v2) {
+            write_attr_str(group, "solution_type", solution_type_name(stype));
+            write_attr<uint64_t>(group, "solution_type_id", (uint64_t)stype);
+            write_attr<double>(group, "wave_speed", m_p[0]);
+            write_attr<double>(group, "parameter", m_p[m_pmask[1]]);
+            write_attr<double>(group, "domain_length", L_phys);
+            write_attr<double>(group, "norm_l2", l2);
+            write_attr<double>(group, "T", m_T);
+            write_attr<double>(group, "amplitude", amp);
+            write_attr<size_t>(group, "nt", m_nt);
+
+            std::vector<double> t_kymo(m_nt + 1);
+            for (size_t k = 0; k <= m_nt; k++) {
+                t_kymo[k] = m_tau[k] * m_T;
+            }
+            ::serialize<double, 1>(group, "t_kymo", t_kymo.data(), { (hsize_t)(m_nt + 1) });
+            elems_parent = group.createGroup("solver");
+        }
+        else {
+            ::serialize<double>(group, "c", m_p[0]);
+            ::serialize<double>(group, "T", m_T);
+            ::serialize<double>(group, "amplitude", amp);
+            ::serialize<double>(group, "norm_l2", l2);
+            ::serialize<size_t>(group, "nt", m_nt);
+            ::serialize<uint64_t>(group, "stype", (uint64_t)stype);
+        }
+
+        H5::Group elems = elems_parent.createGroup("elements");
         for (size_t n = 0; n < m_nt; n++) {
             H5::Group el = elems.createGroup(fmt::format("{}", n));
             const size_t ns = m_slices[n].n_space;
@@ -3025,6 +3074,13 @@ namespace TWIST::Modulating
 
         // Build lightweight resampled kymograph (nt + 1) x nx_kymo x node on uniform spatial grid via 1D Lagrange evaluation
         constexpr size_t nx_kymo = 96;
+        if (m_serialization_v2) {
+            std::vector<double> x_kymo(nx_kymo);
+            for (size_t j = 0; j < nx_kymo; j++) {
+                x_kymo[j] = L_phys * (double)j / (double)(nx_kymo - 1);
+            }
+            ::serialize<double, 1>(group, "x_kymo", x_kymo.data(), { (hsize_t)nx_kymo });
+        }
         std::vector<double> kymo((m_nt + 1) * nx_kymo * m_node);
         const size_t n_basis = m_spatial_nstages + 1;
         double nodes[16];
@@ -3075,6 +3131,22 @@ namespace TWIST::Modulating
         }
         memcpy(kymo.data(), &kymo[m_nt * nx_kymo * m_node], nx_kymo * m_node * sizeof(double));
         ::serialize<double, 3>(group, "kymograph", kymo.data(), { (hsize_t)(m_nt + 1), (hsize_t)nx_kymo, (hsize_t)m_node });
+
+        if (m_serialization_v2) {
+            BranchSummaryStep step;
+            step.parameter = m_p[m_pmask[1]];
+            step.wave_speed = m_p[0];
+            step.domain_length = L_phys;
+            step.norm_l2 = l2;
+            step.solution_type = (int)stype;
+            step.n_unstable = -1;
+            step.p = m_p;
+            step.period = m_T;
+            step.amplitude = amp;
+            step.nt = m_nt;
+            append_v2_branch_summary(m_serialization_root, BranchType::modulating, step, m_np);
+        }
+
         m_serialization_file.flush(H5F_SCOPE_GLOBAL);
         const double dt_ser = (omp_get_wtime() - t0) - (m_timing.t_amp - amp_before);
         if (dt_ser > 0.0) {
@@ -3091,8 +3163,98 @@ namespace TWIST::Modulating
 
     void HopfBranchSolver::loadFromH5(const H5::H5File &file, int solution_index)
     {
+        if (detect_archive_format(file) == ArchiveFormat::multi_branch_v2) {
+            const BranchInfo br = resolve_branch(file, std::nullopt);
+            loadFromH5(file, br.group_path, solution_index);
+            return;
+        }
         H5::Group root = file.openGroup("/");
         loadFromH5(root, solution_index);
+    }
+
+    void HopfBranchSolver::loadFromH5(const H5::H5File &file, const std::string &branch_group_path, int solution_index)
+    {
+        if (detect_archive_format(file) != ArchiveFormat::multi_branch_v2) {
+            H5::Group root = branch_group_path.empty() ? file.openGroup("/") : file.openGroup(branch_group_path);
+            loadFromH5(root, solution_index);
+            return;
+        }
+
+        freeBuffers();
+        const ArchiveInfo ainfo = read_archive_info(file);
+        const std::optional<std::string> req = branch_group_path.empty() ? std::nullopt : std::optional<std::string>(branch_group_path);
+        const BranchInfo br = resolve_branch(file, req);
+
+        m_node = ainfo.node;
+        m_np = ainfo.np;
+        m_spatial_nstages = br.nstages;
+        const size_t ncol_time = (br.ncol_time > 0) ? br.ncol_time : 3;
+        m_unscaled_spatial_period = ainfo.base_spatial_period;
+        m_pmask[0] = br.pmask[0];
+        m_pmask[1] = br.pmask[1];
+        m_model_name = ainfo.model_name;
+        m_diffusion = ainfo.diffusion;
+
+        std::string lib_path = fmt::format(".cache/models/lib/{}{}", m_model_name, TWIST_LIB_EXT);
+        if (!std::filesystem::exists(lib_path)) {
+            throw std::runtime_error(fmt::format("{} model does not have a compiled library at {}", m_model_name, lib_path));
+        }
+        m_handle = open_shared_library(lib_path);
+        m_func = load_symbol<func_t>(m_handle, "func");
+        m_fjac = load_symbol<func_t>(m_handle, "fjac");
+        m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+
+        H5::Group sols = open_solutions_group(file, br);
+        H5::Group group = sols.openGroup(fmt::format("{}", solution_index));
+        size_t nt_read = 0;
+        read_attr<size_t>(group, "nt", nt_read);
+        ::deserialize(group, "p", m_p);
+        read_attr<double>(group, "T", m_T);
+        m_T_scale = std::max(1.0, m_T);
+
+        double *tau_read = nullptr;
+        ::deserialize(group, "tau", tau_read);
+
+        H5::Group elems = group.openGroup("solver/elements");
+        std::vector<size_t> nn(nt_read);
+        std::vector<double *> t_vecs(nt_read, nullptr);
+        std::vector<double *> y_vecs(nt_read, nullptr);
+
+        for (size_t n = 0; n < nt_read; n++) {
+            H5::Group el = elems.openGroup(fmt::format("{}", n));
+            ::deserialize(el, "nnodes", nn[n]);
+            ::deserialize(el, "t", t_vecs[n]);
+            ::deserialize(el, "y_stages", y_vecs[n]);
+        }
+
+        allocateForGrid(nt_read, ncol_time, nn.data());
+        memcpy(m_tau, tau_read, (nt_read + 1) * sizeof(double));
+        free(tau_read);
+
+        for (size_t n = 0; n < nt_read; n++) {
+            m_slices[n].init(m_spatial_nstages, m_node, nn[n], t_vecs[n], m_func, m_fjac, m_pjac, m_diffusion, m_unscaled_spatial_period);
+            free(t_vecs[n]);
+        }
+        rebuildOffsetsAndWeights();
+        rebuildTransfers();
+        updateMassMatricesAll();
+
+        for (size_t n = 0; n < nt_read; n++) {
+            const size_t ns = m_slices[n].n_space;
+            memcpy(&m_y_stages[m_stage_offsets[n]], y_vecs[n], m_st * ns * sizeof(double));
+            free(y_vecs[n]);
+        }
+
+        m_c_prev = m_p[0];
+        m_T_prev = m_T;
+        m_alpha_prev = m_p[m_pmask[1]];
+        memcpy(m_y_prev_stages, m_y_stages, m_total_stages * sizeof(double));
+        syncEndpointsFromStages(m_y_prev_end);
+        updatePhaseConditions();
+        memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
+        m_tangent[m_total_end + 2] = 1.0;
+        m_condensed_fresh = false;
+        m_last_delta_norm = 1.0;
     }
 
     void HopfBranchSolver::loadFromH5(const H5::Group &root, int solution_index)

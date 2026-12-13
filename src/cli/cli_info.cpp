@@ -1,5 +1,6 @@
 #include "cli/cli_info.h"
 #include "cli/colors.h"
+#include "h5_archive.h"
 #include "magic_enum.hpp"
 #include "serialize.h"
 #include "tools/helpers.h"
@@ -9,56 +10,6 @@
 
 namespace
 {
-    std::string find_spec_file_from_meta(H5::Group &meta_group)
-    {
-        if (!meta_group.nameExists("cmdline")) {
-            return "";
-        }
-        char *cmdline = nullptr;
-        char *directory = nullptr;
-        deserialize(meta_group, "cmdline", cmdline);
-        if (meta_group.nameExists("directory")) {
-            deserialize(meta_group, "directory", directory);
-        }
-
-        std::string found;
-        const std::string cmdline_s = cmdline ? std::string(cmdline) : std::string();
-        const std::string dir_s = directory ? std::string(directory) : std::string();
-        free(cmdline);
-        free(directory);
-
-        const auto tokens = split(cmdline_s, " ");
-        auto try_candidate = [&](std::string_view sv) -> std::string {
-            if (sv.empty()) {
-                return "";
-            }
-            std::string cand(sv);
-            if (std::filesystem::exists(cand)) {
-                return cand;
-            }
-            if (!dir_s.empty()) {
-                std::filesystem::path p = std::filesystem::path(dir_s) / cand;
-                if (std::filesystem::exists(p)) {
-                    return p.string();
-                }
-            }
-            return "";
-        };
-
-        for (const auto &tok : tokens) {
-            if (tok.size() >= 5 && tok.substr(tok.size() - 5) == ".json") {
-                found = try_candidate(tok);
-                if (!found.empty()) {
-                    return found;
-                }
-            }
-        }
-        if (tokens.size() > 2) {
-            found = try_candidate(tokens[2]);
-        }
-        return found;
-    }
-
     std::vector<int> compute_selected_indices(const std::vector<std::string> &which_indices, size_t ngroups)
     {
         std::vector<int> indices;
@@ -72,131 +23,28 @@ namespace
         return indices;
     }
 
-    int count_floquet_computed(const H5::Group &root, size_t ngroups)
+    int count_subgroup(const H5::Group &sols, size_t ngroups, const char *sub)
     {
         int count = 0;
         for (size_t k = 0; k < ngroups; k++) {
-            if (root.nameExists(fmt::format("{}/floquet", k))) {
+            if (sols.nameExists(fmt::format("{}/{}", k, sub))) {
                 count++;
             }
         }
         return count;
     }
 
-    void count_hopf_solution_types(const H5::Group &root, size_t ngroups, int &n_torus, int &n_fold, int &n_pd, int &n_ns)
+    TWIST::SolutionTypes read_stype(const H5::Group &sg)
     {
-        n_torus = 0;
-        n_fold = 0;
-        n_pd = 0;
-        n_ns = 0;
-        for (size_t k = 0; k < ngroups; k++) {
-            H5::Group sg = root.openGroup(fmt::format("{}", k));
-            if (!sg.nameExists("stype")) {
-                continue;
-            }
-            uint64_t st = 0;
-            deserialize(sg, "stype", st);
-            switch ((TWIST::SolutionTypes)st) {
-            case TWIST::SolutionTypes::torusPoint:
-                n_torus++;
-                break;
-            case TWIST::SolutionTypes::foldPeriodic:
-                n_fold++;
-                break;
-            case TWIST::SolutionTypes::periodDoubling:
-                n_pd++;
-                break;
-            case TWIST::SolutionTypes::neimarkSacker:
-                n_ns++;
-                break;
-            default:
-                break;
-            }
+        uint64_t st = 0;
+        if (sg.attrExists("solution_type_id")) {
+            read_attr<uint64_t>(sg, "solution_type_id", st);
         }
-    }
-
-    void print_hopf_target_metadata(const H5::Group &root, const std::string &branch_name)
-    {
-        H5::Group meta = root.openGroup("meta_data");
-        char *cmdline = nullptr;
-        char *directory = nullptr;
-        if (meta.nameExists("cmdline")) {
-            deserialize(meta, "cmdline", cmdline);
+        else if (sg.nameExists("stype")) {
+            H5::Group g = sg;
+            deserialize(g, "stype", st);
         }
-        if (meta.nameExists("directory")) {
-            deserialize(meta, "directory", directory);
-        }
-        int source_index = -1;
-        if (meta.nameExists("source_index")) {
-            deserialize(meta, "source_index", source_index);
-        }
-
-        const size_t nsol = (size_t)get_number_of_solutions(root);
-        const int n_floquet = count_floquet_computed(root, nsol);
-        int n_torus = 0, n_fold = 0, n_pd = 0, n_ns = 0;
-        count_hopf_solution_types(root, nsol, n_torus, n_fold, n_pd, n_ns);
-
-        fmt::println("file type        : hopf_continuation");
-        if (!branch_name.empty()) {
-            fmt::println("branch           : {}", branch_name);
-        }
-        if (source_index >= 0) {
-            fmt::println("source index     : {}", source_index);
-        }
-        if (directory) {
-            fmt::println("ran in           : {}", directory);
-        }
-        if (cmdline) {
-            fmt::println("command line     : {}", cmdline);
-        }
-
-        if (root.nameExists("basic_info")) {
-            H5::Group basic = root.openGroup("basic_info");
-            char *model_name = nullptr;
-            size_t node = 0, np = 0, nstages = 0, ncol_time = 0;
-            double half_L = 0.0;
-            int pmask[2] = { 0, 1 };
-            if (basic.nameExists("name")) {
-                deserialize(basic, "name", model_name);
-            }
-            if (basic.nameExists("node")) {
-                deserialize(basic, "node", node);
-            }
-            if (basic.nameExists("np")) {
-                deserialize(basic, "np", np);
-            }
-            if (basic.nameExists("nstages")) {
-                deserialize(basic, "nstages", nstages);
-            }
-            if (basic.nameExists("ncol_time")) {
-                deserialize(basic, "ncol_time", ncol_time);
-            }
-            if (basic.nameExists("spatial_period")) {
-                deserialize(basic, "spatial_period", half_L);
-            }
-            if (basic.nameExists("pmask")) {
-                deserialize(basic, "pmask", pmask);
-            }
-
-            if (model_name) {
-                fmt::println("model            : {}", model_name);
-                free(model_name);
-            }
-            fmt::println("state dim (node) : {}", node);
-            fmt::println("spatial stages   : {}", nstages);
-            fmt::println("temporal stages  : {}", ncol_time);
-            fmt::println("spatial period L : {}", 2.0 * half_L);
-            fmt::println("pmask            : [c=0, alpha={}] (np={})", pmask[1], np);
-        }
-
-        fmt::println("solutions        : {}", nsol);
-        fmt::println("floquet spectra  : {}/{}", n_floquet, nsol);
-        if (n_torus || n_fold || n_pd || n_ns) {
-            fmt::println("bifurcations     : torusPoint={}, foldPeriodic={}, periodDoubling={}, neimarkSacker={}", n_torus, n_fold, n_pd, n_ns);
-        }
-
-        free(cmdline);
-        free(directory);
+        return (TWIST::SolutionTypes)st;
     }
 
     bool is_hopf_scalar_field(const std::string &name)
@@ -204,55 +52,38 @@ namespace
         return (name == "T") || (name == "amplitude") || (name == "norm_l2") || (name == "nt") || (name == "spatial_nodes");
     }
 
-    void resolve_hopf_params(H5::Group &root, const std::vector<std::string> &requested_params, std::vector<std::string> &out_param_names, std::vector<int> &out_param_indices, std::vector<std::string> &out_hopf_fields)
+    void resolve_query_params(const TWIST::ArchiveInfo &ainfo, const TWIST::BranchInfo &br, const std::vector<std::string> &requested_params, std::vector<std::string> &out_param_names, std::vector<int> &out_param_indices, std::vector<std::string> &out_hopf_fields)
     {
         out_param_names.clear();
         out_param_indices.clear();
         out_hopf_fields.clear();
 
-        H5::Group meta = root.openGroup("meta_data");
-        const std::string spec_file = find_spec_file_from_meta(meta);
-        std::vector<std::string> params;
-        if (!spec_file.empty()) {
-            fmt::println("spec file: {}", spec_file);
-            simdjson::dom::parser parser;
-            simdjson::dom::element doc = parser.load(spec_file);
-            params = entry_to_list<std::string>("params", doc, false);
-        }
-
-        int pmask[2] = { 0, 1 };
-        size_t np = 0;
-        if (root.nameExists("basic_info")) {
-            H5::Group basic = root.openGroup("basic_info");
-            if (basic.nameExists("pmask")) {
-                deserialize(basic, "pmask", pmask);
-            }
-            if (basic.nameExists("np")) {
-                deserialize(basic, "np", np);
-            }
-        }
+        const bool is_hopf = (br.type == TWIST::BranchType::modulating);
+        const std::vector<std::string> &pnames = ainfo.param_names;
 
         std::vector<std::string> query = requested_params;
         if (query.empty()) {
-            query.emplace_back("c");
-            if (!params.empty()) {
-                for (const auto &pname : params) {
-                    query.emplace_back(pname);
+            if (!pnames.empty()) {
+                query = pnames;
+            }
+            else {
+                query.emplace_back("c");
+                if (br.pmask[1] > 0 && (size_t)br.pmask[1] + 1 < ainfo.np) {
+                    query.emplace_back(fmt::format("param{}", br.pmask[1]));
                 }
+                query.emplace_back("sps");
             }
-            else if (pmask[1] > 0 && (size_t)pmask[1] + 1 < np) {
-                query.emplace_back(fmt::format("param{}", pmask[1]));
+            if (is_hopf) {
+                query.emplace_back("T");
+                query.emplace_back("amplitude");
+                query.emplace_back("norm_l2");
+                query.emplace_back("nt");
+                query.emplace_back("spatial_nodes");
             }
-            query.emplace_back("sps");
-            query.emplace_back("T");
-            query.emplace_back("amplitude");
-            query.emplace_back("norm_l2");
-            query.emplace_back("nt");
-            query.emplace_back("spatial_nodes");
         }
 
         for (const auto &pname : query) {
-            if (is_hopf_scalar_field(pname)) {
+            if (is_hopf && is_hopf_scalar_field(pname)) {
                 out_hopf_fields.emplace_back(pname);
                 continue;
             }
@@ -262,57 +93,185 @@ namespace
                 continue;
             }
             if (pname == "sps" || pname == "spatial_period_scale") {
-                if (!params.empty()) {
+                if (ainfo.np > 1) {
                     out_param_names.emplace_back(pname);
-                    out_param_indices.emplace_back((int)params.size() + 1);
+                    out_param_indices.emplace_back((int)ainfo.np - 1);
+                    continue;
                 }
-                else if (np > 1) {
-                    out_param_names.emplace_back(pname);
-                    out_param_indices.emplace_back((int)np - 1);
-                }
-                else {
-                    throw std::runtime_error("cannot determine parameter index for 'sps'");
-                }
+            }
+            auto it = std::find(pnames.begin(), pnames.end(), pname);
+            if (it != pnames.end()) {
+                out_param_names.emplace_back(pname);
+                out_param_indices.emplace_back((int)(it - pnames.begin()));
                 continue;
             }
-            if (!params.empty()) {
-                auto loc = std::find(params.begin(), params.end(), pname);
-                if (loc == params.end()) {
-                    throw std::runtime_error(fmt::format("'{}' is not a valid parameter or Hopf field name", pname));
-                }
+            if (pname == fmt::format("param{}", br.pmask[1])) {
                 out_param_names.emplace_back(pname);
-                out_param_indices.emplace_back(1 + (int)(loc - params.begin()));
+                out_param_indices.emplace_back(br.pmask[1]);
+                continue;
             }
-            else if (pname == fmt::format("param{}", pmask[1])) {
-                out_param_names.emplace_back(pname);
-                out_param_indices.emplace_back(pmask[1]);
-            }
-            else {
-                throw std::runtime_error(fmt::format("spec file not found to resolve parameter '{}'", pname));
-            }
+            throw std::runtime_error(fmt::format("'{}' is not a valid parameter name for model '{}'", pname, ainfo.model_name));
         }
     }
 
-    void run_hopf_target_info(H5::Group &root, const std::string &display_label, const std::string &branch_name, const std::string &file_path, const InfoArgs &args)
+    void print_branch_table(const H5::H5File &h5_file, const TWIST::ArchiveInfo &ainfo, const std::vector<TWIST::BranchInfo> &branches)
     {
-        const size_t ngroups = (size_t)get_number_of_solutions(root);
-        const std::vector<int> indices = compute_selected_indices(args.which_indices, ngroups);
+        fmt::println("\n{:<22s} | {:<10s} | {:>6s} | {:>23s} | {:<11s} | {:<16s} | {}", "Branch", "Type", "Points", "Parameter Range", "Stability", "Parent", "Bifurcations");
+        fmt::println("{:-<112s}", "");
 
-        if (args.get_length) {
-            const int n_floq = count_floquet_computed(root, ngroups);
-            fmt::println(COLOR_MAGENTA "There are {} modulating wave solutions in '{}' (floquet: {}/{})" COLOR_RESET, ngroups, display_label, n_floq, ngroups);
+        for (const auto &br : branches) {
+            H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+            const char *stab_sub = (br.type == TWIST::BranchType::modulating) ? "floquet" : "spectrum";
+            const int n_stab = count_subgroup(sols, br.nsolutions, stab_sub);
+            const std::string stab_str = fmt::format("{}/{}", n_stab, br.nsolutions);
+            const std::string parent_str = br.parent_branch.empty() ? "-" : (br.parent_index >= 0 ? fmt::format("{}[{}]", br.parent_branch, br.parent_index) : br.parent_branch);
+
+            std::string prange = "-";
+            std::string bifs;
+            if (br.nsolutions > 0) {
+                double pmin = std::numeric_limits<double>::infinity();
+                double pmax = -std::numeric_limits<double>::infinity();
+                int bcount = 0;
+
+                if (br.format == TWIST::ArchiveFormat::multi_branch_v2) {
+                    H5::Group bg = TWIST::open_branch_group(h5_file, br);
+                    if (bg.nameExists("summary") && bg.openGroup("summary").nameExists("parameter") && bg.openGroup("summary").nameExists("solution_type")) {
+                        H5::Group sg = bg.openGroup("summary");
+                        double *pvals = nullptr;
+                        int *stypes = nullptr;
+                        size_t n_p = 0, n_s = 0;
+                        deserialize(sg, "parameter", pvals, n_p);
+                        deserialize(sg, "solution_type", stypes, n_s);
+                        for (size_t i = 0; i < n_p; i++) {
+                            pmin = std::min(pmin, pvals[i]);
+                            pmax = std::max(pmax, pvals[i]);
+                            if (i < n_s && stypes[i] != 0) {
+                                if (!bifs.empty()) {
+                                    bifs += ", ";
+                                }
+                                if (bcount < 4) {
+                                    bifs += fmt::format("{}@{}", magic_enum::enum_name((TWIST::SolutionTypes)stypes[i]), i);
+                                }
+                                bcount++;
+                            }
+                        }
+                        free(pvals);
+                        free(stypes);
+                    }
+                }
+                else {
+                    double *p_arr = nullptr;
+                    size_t plen = 0;
+                    for (size_t i = 0; i < br.nsolutions; i++) {
+                        H5::Group sg = sols.openGroup(fmt::format("{}", i));
+                        deserialize(sg, "p", p_arr, plen);
+                        if (br.pmask[1] >= 0 && (size_t)br.pmask[1] < plen) {
+                            const double pv = p_arr[br.pmask[1]];
+                            pmin = std::min(pmin, pv);
+                            pmax = std::max(pmax, pv);
+                        }
+                        const auto st = read_stype(sg);
+                        if (st != TWIST::SolutionTypes::regular) {
+                            if (!bifs.empty()) {
+                                bifs += ", ";
+                            }
+                            if (bcount < 4) {
+                                bifs += fmt::format("{}@{}", magic_enum::enum_name(st), i);
+                            }
+                            bcount++;
+                        }
+                    }
+                    free(p_arr);
+                }
+                if (std::isfinite(pmin) && std::isfinite(pmax)) {
+                    prange = fmt::format("[{:.4g}, {:.4g}]", pmin, pmax);
+                }
+                if (bcount > 4) {
+                    bifs += fmt::format(" (+{} more)", bcount - 4);
+                }
+            }
+            if (bifs.empty()) {
+                bifs = "-";
+            }
+            fmt::println("{:<22s} | {:<10s} | {:>6d} | {:>23s} | {:<11s} | {:<16s} | {}", br.name, TWIST::branch_type_name(br.type), (int)br.nsolutions, prange, stab_str, parent_str, bifs);
         }
-        if (args.floquet_info || args.spectrum_info) {
-            print_floquet_info(root, indices, (int)ngroups, args.stype_filter, file_path);
+        (void)ainfo;
+    }
+
+    void print_archive_metadata(const H5::H5File &h5_file, const TWIST::ArchiveInfo &ainfo, const std::vector<TWIST::BranchInfo> &branches, const std::vector<int> &sample_indices)
+    {
+        fmt::println(COLOR_CYAN "=== TWIST Archive Metadata ===" COLOR_RESET);
+        fmt::println("format           : v{} ({})", (int)ainfo.format, (ainfo.format == TWIST::ArchiveFormat::multi_branch_v2) ? "multi-branch" : "legacy flat");
+        fmt::println("file type        : {}", magic_enum::enum_name(ainfo.file_type));
+        if (!ainfo.model_name.empty()) {
+            fmt::println("model            : {} (set: '{}', node={}, np={})", ainfo.model_name, ainfo.parameter_set.empty() ? "-" : ainfo.parameter_set, ainfo.node, ainfo.np);
         }
-        if (args.show_params) {
-            std::vector<std::string> param_names, hopf_fields;
-            std::vector<int> param_indices;
-            resolve_hopf_params(root, args.which_params, param_names, param_indices, hopf_fields);
-            print_hopf_parameter_values(root, indices, (int)ngroups, param_names, param_indices, hopf_fields, args.stype_filter);
+        if (!ainfo.continuation_parameter.empty()) {
+            fmt::println("cont. parameter  : {} (index {})", ainfo.continuation_parameter, ainfo.continuation_param_idx);
         }
-        if (args.print_meta_data) {
-            print_hopf_target_metadata(root, branch_name);
+        if (ainfo.base_spatial_period > 0.0) {
+            fmt::println("base period L0   : {:.6g}", ainfo.base_spatial_period);
+        }
+        if (!ainfo.spec_path.empty()) {
+            fmt::println("spec file        : {}", ainfo.spec_path);
+        }
+        if (!ainfo.directory.empty()) {
+            fmt::println("ran in           : {}", ainfo.directory);
+        }
+        if (!ainfo.cmdline.empty()) {
+            fmt::println("command line     : {}", ainfo.cmdline);
+        }
+        if (!ainfo.history.empty()) {
+            fmt::println("history ({})      :", ainfo.history.size());
+            for (size_t i = 0; i < ainfo.history.size(); i++) {
+                const auto &e = ainfo.history[i];
+                const bool diff_dir = !e.directory.empty() && e.directory != ainfo.directory;
+                const std::string dir_suffix = diff_dir ? fmt::format("  (in {})", e.directory) : "";
+                if (!e.timestamp.empty()) {
+                    fmt::println("  [{}] {}  {}{}", i + 1, e.timestamp, e.cmdline, dir_suffix);
+                }
+                else {
+                    fmt::println("  [{}] {}{}", i + 1, e.cmdline, dir_suffix);
+                }
+            }
+        }
+
+        if (!branches.empty()) {
+            print_branch_table(h5_file, ainfo, branches);
+            for (const auto &br : branches) {
+                if (br.type == TWIST::BranchType::pulse) {
+                    fmt::println("\nPulse branch '{}': boundary={} ({}), target eps=({:.6g}, {:.6g})", br.name, br.boundary_type.empty() ? "projection" : br.boundary_type, br.free_length ? "Free-L" : "Fixed-L", br.eps0_target, br.eps1_target);
+                    if (br.nsolutions > 0) {
+                        const int sidx = sample_indices.empty() ? 0 : std::clamp(sample_indices[0], 0, (int)br.nsolutions - 1);
+                        H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+                        H5::Group sg = sols.openGroup(fmt::format("{}", sidx));
+                        double dom_len = 0.0, d0 = 0.0, d1 = 0.0;
+                        int ns = 0, nu = 0;
+                        auto get_dbl = [&](const char *k, double &v) {
+                            if (sg.attrExists(k)) {
+                                read_attr<double>(sg, k, v);
+                            }
+                            else if (sg.nameExists(k)) {
+                                deserialize(sg, k, v);
+                            }
+                        };
+                        auto get_int = [&](const char *k, int &v) {
+                            if (sg.attrExists(k)) {
+                                read_attr<int>(sg, k, v);
+                            }
+                            else if (sg.nameExists(k)) {
+                                deserialize(sg, k, v);
+                            }
+                        };
+                        get_dbl("domain_length", dom_len);
+                        get_dbl("eps0", d0);
+                        get_dbl("eps1", d1);
+                        get_int("ns", ns);
+                        get_int("nu", nu);
+                        fmt::println("  sol [{}]        : L={:.6g}, eps0={:.6g}, eps1={:.6g}, ns={}, nu={}", sidx, dom_len, d0, d1, ns, nu);
+                    }
+                }
+            }
         }
     }
 } // namespace
@@ -320,241 +279,116 @@ namespace
 int InfoArgs::run()
 {
     this->validate(true);
-
     verify_hdf5_file(file);
 
     H5::H5File h5_file(file, H5F_ACC_RDONLY);
-    TWIST::FileType file_type;
-    H5::Group group = h5_file.openGroup("meta_data");
-    deserialize(group, "file_type", file_type);
+    const TWIST::ArchiveInfo ainfo = TWIST::read_archive_info(h5_file);
 
-    if (file_type == TWIST::FileType::hopf_continuation) {
-        H5::Group root = h5_file.openGroup("/");
-        run_hopf_target_info(root, file, "", file, *this);
-        return 0;
-    }
-
-    if (hopf_branch) {
-        std::vector<std::string> all_branches = get_hopf_branch_names(h5_file);
-        if (all_branches.empty()) {
-            fmt::println(COLOR_RED "No Hopf branches found in '{}' under /hopf_branches." COLOR_RESET, file);
-            return 1;
+    // Handle non-continuation legacy file types (spectrum, bifurcation_points, preprocess)
+    if (ainfo.format == TWIST::ArchiveFormat::legacy_v1 && (ainfo.file_type == TWIST::FileType::spectrum || ainfo.file_type == TWIST::FileType::preprocess)) {
+        const size_t ngroups = (size_t)get_number_of_solutions(h5_file);
+        if (get_length) {
+            fmt::println(COLOR_MAGENTA "There are {} entries in '{}'" COLOR_RESET, ngroups, file);
         }
-        std::vector<std::string> selected;
-        const std::string &req = hopf_branch.value();
-        if (req == "all") {
-            selected = all_branches;
-        }
-        else if (std::find(all_branches.begin(), all_branches.end(), req) != all_branches.end()) {
-            selected.push_back(req);
-        }
-        else if (std::find(all_branches.begin(), all_branches.end(), fmt::format("from_{}", req)) != all_branches.end()) {
-            selected.push_back(fmt::format("from_{}", req));
-        }
-        else {
-            fmt::println(COLOR_RED "Hopf branch '{}' not found in '{}'. Available branches:" COLOR_RESET, req, file);
-            for (const auto &bname : all_branches) {
-                H5::Group bg = h5_file.openGroup(fmt::format("hopf_branches/{}", bname));
-                fmt::println("  {} ({} solutions)", bname, get_number_of_solutions(bg));
-            }
-            return 1;
-        }
-
-        for (size_t bi = 0; bi < selected.size(); bi++) {
-            const std::string &bname = selected[bi];
-            const std::string bpath = fmt::format("hopf_branches/{}", bname);
-            H5::Group bg = h5_file.openGroup(bpath);
-            if (selected.size() > 1) {
-                fmt::println(COLOR_CYAN "=== Hopf branch: {} ===" COLOR_RESET, bname);
-            }
-            run_hopf_target_info(bg, fmt::format("{}:/{}", file, bpath), bname, file, *this);
+        if (print_meta_data || !get_length) {
+            print_archive_metadata(h5_file, ainfo, {}, {});
         }
         return 0;
     }
 
-    size_t ngroups = get_number_of_solutions(h5_file);
-    std::vector<int> indices = compute_selected_indices(which_indices, ngroups);
+    const std::vector<TWIST::BranchInfo> all_branches = TWIST::list_branches(h5_file);
+    std::optional<std::string> req_branch = branch.has_value() ? branch : hopf_branch;
+
+    std::vector<TWIST::BranchInfo> selected;
+    if (req_branch.has_value() && req_branch.value() != "all") {
+        selected.push_back(TWIST::resolve_branch(h5_file, req_branch));
+    }
+    else {
+        selected = all_branches;
+    }
+
+    const bool any_action = get_length || spectrum_info || floquet_info || show_params || print_meta_data;
+    if (!any_action) {
+        print_archive_metadata(h5_file, ainfo, selected, {});
+        return 0;
+    }
 
     if (get_length) {
-        if (file_type == TWIST::FileType::continuation || file_type == TWIST::FileType::pulse_continuation) {
-            fmt::println(COLOR_MAGENTA "There are {} solutions in '{}'" COLOR_RESET, ngroups, file);
-            for (const auto &bname : get_hopf_branch_names(h5_file)) {
-                H5::Group bg = h5_file.openGroup(fmt::format("hopf_branches/{}", bname));
-                const size_t nb = (size_t)get_number_of_solutions(bg);
-                const int n_floq = count_floquet_computed(bg, nb);
-                fmt::println(COLOR_MAGENTA "  hopf branch '{}': {} solutions (floquet: {}/{})" COLOR_RESET, bname, nb, n_floq, nb);
-            }
+        size_t total = 0;
+        for (const auto &br : selected) {
+            total += br.nsolutions;
         }
-        else if (file_type == TWIST::FileType::spectrum) {
-            fmt::println(COLOR_MAGENTA "There are {} spectra in '{}'" COLOR_RESET, ngroups, file);
-        }
-        else if (file_type == TWIST::FileType::bifurcation_points) {
-            fmt::println(COLOR_MAGENTA "There are {} bifurcation points in '{}'" COLOR_RESET, ngroups, file);
+        fmt::println(COLOR_MAGENTA "'{}': {} branch(es), {} total solution(s)" COLOR_RESET, file, selected.size(), total);
+        for (const auto &br : selected) {
+            H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+            const char *sub = (br.type == TWIST::BranchType::modulating) ? "floquet" : "spectrum";
+            const int n_stab = count_subgroup(sols, br.nsolutions, sub);
+            fmt::println(COLOR_MAGENTA "  {:<22s} ({:<10s}): {} solutions ({}: {}/{})" COLOR_RESET, br.name, TWIST::branch_type_name(br.type), br.nsolutions, sub, n_stab, br.nsolutions);
         }
     }
-    if (spectrum_info && (file_type == TWIST::FileType::continuation)) {
-        print_spectrum_info(h5_file, indices, (int)ngroups, stype_filter);
-    }
-    if (floquet_info) {
-        const auto branches = get_hopf_branch_names(h5_file);
-        if (branches.empty()) {
-            fmt::println(COLOR_YELLOW "No Hopf branches found in '{}' under /hopf_branches." COLOR_RESET, file);
-        }
-        else {
-            for (const auto &bname : branches) {
-                const std::string bpath = fmt::format("hopf_branches/{}", bname);
-                H5::Group bg = h5_file.openGroup(bpath);
-                const size_t nb = (size_t)get_number_of_solutions(bg);
-                const std::vector<int> b_indices = compute_selected_indices(which_indices, nb);
-                fmt::println(COLOR_CYAN "=== Hopf branch: {} ===" COLOR_RESET, bname);
-                print_floquet_info(bg, b_indices, (int)nb, stype_filter, file);
-            }
-        }
-    }
-    if (show_params && (file_type == TWIST::FileType::continuation || file_type == TWIST::FileType::pulse_continuation || file_type == TWIST::FileType::bifurcation_points)) {
-        int parnum;
-        std::vector<int> pindices;
-        const std::string spec_file = find_spec_file_from_meta(group);
-        if (spec_file.empty()) {
-            throw std::runtime_error(fmt::format("could not locate JSON model spec file from metadata in '{}'", file));
-        }
-        fmt::println("spec file: {}", spec_file);
 
-        // extract parameter names
-        simdjson::dom::parser parser;
-        simdjson::dom::element doc = parser.load(spec_file);
-        auto params = entry_to_list<std::string>("params", doc, false);
-
-        if (which_params.empty()) {
-            which_params = { "c" };
-            for (const auto &pname : params) {
-                which_params.emplace_back(pname);
+    if (spectrum_info) {
+        for (const auto &br : selected) {
+            H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+            const std::vector<int> indices = compute_selected_indices(which_indices, br.nsolutions);
+            if (selected.size() > 1) {
+                fmt::println(COLOR_CYAN "=== Branch: {} ({}) ===" COLOR_RESET, br.name, TWIST::branch_type_name(br.type));
             }
-            which_params.emplace_back("sps");
-#if TEST_WAVE_NUMBER_PARAM
-            which_params.emplace_back("wave_number");
-#endif
-        }
-
-        // get indices of parameters
-        for (const auto &parameter : which_params) {
-            auto loc = std::find(params.begin(), params.end(), parameter);
-            if ((parameter == "sps") || (parameter == "spatial_period_scale")) {
-                parnum = params.size() + 1;
-            }
-            else if (parameter == "c") {
-                parnum = 0;
-            }
-#if TEST_WAVE_NUMBER_PARAM
-            else if (parameter == "wave_number") {
-                parnum = params.size() + 2;
-            }
-#endif
-            else if (loc == params.end()) {
-                throw std::runtime_error(fmt::format("'{}' is not a valid parameter name", parameter));
+            if (br.type == TWIST::BranchType::modulating) {
+                print_floquet_info(sols, indices, (int)br.nsolutions, stype_filter, file);
             }
             else {
-                parnum = 1 + (loc - params.begin());
+                print_spectrum_info(sols, indices, (int)br.nsolutions, stype_filter);
             }
-            pindices.emplace_back(parnum);
         }
-        print_parameter_values(h5_file, indices, (int)ngroups, which_params, pindices, stype_filter);
+    }
+
+    if (floquet_info && !spectrum_info) {
+        bool any_mod = false;
+        for (const auto &br : selected) {
+            if (br.type != TWIST::BranchType::modulating) {
+                continue;
+            }
+            any_mod = true;
+            H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+            const std::vector<int> indices = compute_selected_indices(which_indices, br.nsolutions);
+            fmt::println(COLOR_CYAN "=== Modulating branch: {} ===" COLOR_RESET, br.name);
+            print_floquet_info(sols, indices, (int)br.nsolutions, stype_filter, file);
+        }
+        if (!any_mod) {
+            fmt::println(COLOR_YELLOW "No modulating/Hopf branches found in '{}'." COLOR_RESET, file);
+        }
+    }
+
+    if (show_params) {
+        for (const auto &br : selected) {
+            H5::Group sols = TWIST::open_solutions_group(h5_file, br);
+            const std::vector<int> indices = compute_selected_indices(which_indices, br.nsolutions);
+            if (selected.size() > 1) {
+                fmt::println(COLOR_CYAN "=== Branch: {} ({}) ===" COLOR_RESET, br.name, TWIST::branch_type_name(br.type));
+            }
+            std::vector<std::string> param_names, hopf_fields;
+            std::vector<int> param_indices;
+            resolve_query_params(ainfo, br, which_params, param_names, param_indices, hopf_fields);
+            if (br.type == TWIST::BranchType::modulating) {
+                print_hopf_parameter_values(sols, indices, (int)br.nsolutions, param_names, param_indices, hopf_fields, stype_filter);
+            }
+            else {
+                print_parameter_values(sols, indices, (int)br.nsolutions, param_names, param_indices, stype_filter);
+            }
+        }
     }
 
     if (print_meta_data) {
-        // TWIST::FileType::continuation, TWIST::FileType::preprocess, TWIST::FileType::bifurcation_points, TWIST::FileType::spectrum
-        char *cmdline = nullptr;
-        char *directory = nullptr;
-        deserialize(group, "cmdline", cmdline);
-        deserialize(group, "directory", directory);
-        if (file_type == TWIST::FileType::continuation) {
-            fmt::println("file type    : continuation");
-            fmt::println("ran in       : {}", directory);
-            fmt::println("command line : {}", cmdline);
-            const auto branches = get_hopf_branch_names(h5_file);
-            if (!branches.empty()) {
-                fmt::println("hopf branches: {}", branches.size());
-                for (const auto &bname : branches) {
-                    H5::Group bg = h5_file.openGroup(fmt::format("hopf_branches/{}", bname));
-                    const size_t nb = (size_t)get_number_of_solutions(bg);
-                    const int n_floq = count_floquet_computed(bg, nb);
-                    int n_torus = 0, n_fold = 0, n_pd = 0, n_ns = 0;
-                    count_hopf_solution_types(bg, nb, n_torus, n_fold, n_pd, n_ns);
-                    fmt::println("  - {}: {} solutions, floquet={}/{}, bifs(fold={}, pd={}, ns={})", bname, nb, n_floq, nb, n_fold, n_pd, n_ns);
-                }
-            }
-        }
-        else if (file_type == TWIST::FileType::pulse_continuation) {
-            fmt::println("file type    : pulse continuation");
-            fmt::println("ran in       : {}", directory);
-            fmt::println("command line : {}", cmdline);
-            if (h5_file.nameExists("basic_info")) {
-                H5::Group basic = h5_file.openGroup("basic_info");
-                char *btype = nullptr;
-                int free_len_flag = 1;
-                double eps0_target = 0.0, eps1_target = 0.0;
-                if (basic.nameExists("boundary_type")) {
-                    deserialize(basic, "boundary_type", btype);
-                }
-                if (basic.nameExists("free_length")) {
-                    deserialize(basic, "free_length", free_len_flag);
-                }
-                if (basic.nameExists("eps0_target")) {
-                    deserialize(basic, "eps0_target", eps0_target);
-                }
-                if (basic.nameExists("eps1_target")) {
-                    deserialize(basic, "eps1_target", eps1_target);
-                }
-                fmt::println("boundary     : {} ({})", btype ? btype : "projection", free_len_flag ? "Free-L" : "Fixed-L");
-                if (free_len_flag) {
-                    fmt::println("target eps   : eps0={:.6g}, eps1={:.6g}", eps0_target, eps1_target);
-                }
-                free(btype);
-            }
-            if (ngroups > 0 && h5_file.nameExists("0")) {
-                const int sidx = indices.empty() ? 0 : std::clamp(indices[0], 0, (int)ngroups - 1);
-                H5::Group sg = h5_file.openGroup(fmt::format("{}", sidx));
-                double dom_len = 0.0, d0 = 0.0, d1 = 0.0;
-                int ns = 0, nu = 0;
-                if (sg.nameExists("domain_length")) {
-                    deserialize(sg, "domain_length", dom_len);
-                }
-                if (sg.nameExists("eps0")) {
-                    deserialize(sg, "eps0", d0);
-                }
-                if (sg.nameExists("eps1")) {
-                    deserialize(sg, "eps1", d1);
-                }
-                if (sg.nameExists("ns")) {
-                    deserialize(sg, "ns", ns);
-                }
-                if (sg.nameExists("nu")) {
-                    deserialize(sg, "nu", nu);
-                }
-                fmt::println("sol [{}]     : L={:.6g}, eps0={:.6g}, eps1={:.6g}, ns={}, nu={}", sidx, dom_len, d0, d1, ns, nu);
-            }
-        }
-        else if (file_type == TWIST::FileType::spectrum) {
-            fmt::println("file type    : spectrum");
-            fmt::println("command line : {}", cmdline);
-        }
-        else if (file_type == TWIST::FileType::bifurcation_points) {
-            fmt::println("file type    : bifurcation points");
-            fmt::println("command line : {}", cmdline);
-        }
-        else if (file_type == TWIST::FileType::preprocess) {
-            fmt::println("file type    : preprocess");
-            fmt::println("ran in       : {}", directory);
-            fmt::println("command line : {}", cmdline);
-        }
-        free(cmdline);
-        free(directory);
+        const std::vector<int> sample_indices = (!selected.empty()) ? compute_selected_indices(which_indices, selected[0].nsolutions) : std::vector<int>{};
+        print_archive_metadata(h5_file, ainfo, selected, sample_indices);
     }
+
     return 0;
 }
 
 
 void InfoArgs::welcome()
 {
-    fmt::println("Print info about a file generated by TWIST");
+    fmt::println("Print info and branch summaries for a file generated by TWIST");
 }

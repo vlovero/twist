@@ -1,5 +1,6 @@
 #include "tools/helpers.h"
 #include "fmt/core.h"
+#include "h5_archive.h"
 #include "serialize.h"
 #include "shared.h"
 
@@ -66,25 +67,7 @@ inline void verify_same(const std::string &name, const T a, const T b)
 
 void verify_basic_info(const H5::H5File &file1, const H5::H5File &file2)
 {
-    char *model_name1 = nullptr;
-    int *diffusion_indices1 = nullptr;
-    int *pmask1 = nullptr;
-    double *diffusion_coeffs1 = nullptr;
-    int ndiff1;
-    size_t node1, np1, nparam1;
-    double spatial_period1;
-    diffusion_t diffusion1;
-
-    char *model_name2 = nullptr;
-    int *diffusion_indices2 = nullptr;
-    int *pmask2 = nullptr;
-    double *diffusion_coeffs2 = nullptr;
-    int ndiff2;
-    size_t node2, np2, nparam2;
-    double spatial_period2;
-    diffusion_t diffusion2;
-
-    {
+    if (TWIST::detect_archive_format(file1) == TWIST::ArchiveFormat::legacy_v1 && file1.nameExists("meta_data") && file1.openGroup("meta_data").nameExists("file_type")) {
         TWIST::FileType file_type;
         H5::Group group = file1.openGroup("meta_data");
         deserialize(group, "file_type", file_type);
@@ -93,53 +76,9 @@ void verify_basic_info(const H5::H5File &file1, const H5::H5File &file2)
         }
     }
 
-    {
-        H5::Group group = file1.openGroup("basic_info");
-        deserialize(group, "node", node1);
-        deserialize(group, "np", np1);
-        deserialize(group, "nparam", nparam1);
-        deserialize(group, "spatial_period", spatial_period1);
-        deserialize(group, "pmask", pmask1);
-        deserialize(group, "name", model_name1);
-        deserialize(group, "diffusion_indices", diffusion_indices1);
-        deserialize(group, "diffusion_coeffs", diffusion_coeffs1);
-        deserialize(group, "ndiff", ndiff1);
-        for (int i = 0; i < ndiff1; i++) {
-            diffusion1.emplace_back(std::pair<int, double>{ diffusion_indices1[i], diffusion_coeffs1[i] });
-        }
-    }
-    {
-        H5::Group group = file2.openGroup("basic_info");
-        deserialize(group, "node", node2);
-        deserialize(group, "np", np2);
-        deserialize(group, "nparam", nparam2);
-        deserialize(group, "spatial_period", spatial_period2);
-        deserialize(group, "pmask", pmask2);
-        deserialize(group, "name", model_name2);
-        deserialize(group, "diffusion_indices", diffusion_indices2);
-        deserialize(group, "diffusion_coeffs", diffusion_coeffs2);
-        deserialize(group, "ndiff", ndiff2);
-        for (int i = 0; i < ndiff2; i++) {
-            diffusion2.emplace_back(std::pair<int, double>{ diffusion_indices2[i], diffusion_coeffs2[i] });
-        }
-    }
-
-    verify_same("model name", std::string_view(model_name1), std::string_view(model_name2));
-    verify_same("# of ODEs", node1, node2);
-    verify_same("# of model parameters", np1, np2);
-    verify_same("# of free parameters", nparam1, nparam2);
-    verify_same("free parameters", std::vector<int>(pmask1, pmask1 + nparam1), std::vector<int>(pmask2, pmask2 + nparam1));
-    verify_same("base spatial period", spatial_period1, spatial_period2);
-    verify_same("diffusion matrix", diffusion1, diffusion2);
-
-    free(model_name1);
-    free(diffusion_indices1);
-    free(diffusion_coeffs1);
-    free(pmask1);
-    free(model_name2);
-    free(diffusion_indices2);
-    free(diffusion_coeffs2);
-    free(pmask2);
+    const TWIST::ArchiveInfo info1 = TWIST::read_archive_info(file1);
+    const TWIST::ArchiveInfo info2 = TWIST::read_archive_info(file2);
+    TWIST::verify_model_and_param_compatibility(info1, info2, false);
 }
 
 void copy_dataset(const H5::Group &group_src, H5::Group &group_dst, const std::string_view &name)

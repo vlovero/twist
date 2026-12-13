@@ -1,6 +1,7 @@
 #include "H5Cpp.h"
 #include "collocator.h"
 #include "fmt/core.h"
+#include "h5_archive.h"
 #include "libloader.h"
 #include "postprocess.h"
 #include "serialize.h"
@@ -201,9 +202,15 @@ namespace
 
         {
             H5::H5File h5(h5_path, H5F_ACC_RDONLY);
-            H5::Group sg = h5.openGroup(fmt::format("{}", bp[0].tag_index));
+            const TWIST::BranchInfo br = TWIST::resolve_branch(h5, std::nullopt);
+            H5::Group sg = TWIST::open_solutions_group(h5, br).openGroup(fmt::format("{}", bp[0].tag_index));
             uint64_t st = 0;
-            deserialize(sg, "stype", st);
+            if (sg.attrExists("solution_type_id")) {
+                read_attr<uint64_t>(sg, "solution_type_id", st);
+            }
+            else {
+                deserialize(sg, "stype", st);
+            }
             CHECK(st == (uint64_t)TWIST::SolutionTypes::branchPoint);
         }
 
@@ -289,9 +296,15 @@ namespace
 
         {
             H5::H5File h5(h5_path, H5F_ACC_RDONLY);
-            H5::Group sg = h5.openGroup(fmt::format("{}", pd[0].tag_index));
+            const TWIST::BranchInfo br = TWIST::resolve_branch(h5, std::nullopt);
+            H5::Group sg = TWIST::open_solutions_group(h5, br).openGroup(fmt::format("{}", pd[0].tag_index));
             uint64_t st = 0;
-            deserialize(sg, "stype", st);
+            if (sg.attrExists("solution_type_id")) {
+                read_attr<uint64_t>(sg, "solution_type_id", st);
+            }
+            else {
+                deserialize(sg, "stype", st);
+            }
             CHECK(st == (uint64_t)TWIST::SolutionTypes::periodDoubling);
         }
 
@@ -359,14 +372,42 @@ namespace
             const size_t end_idx = std::min(nsol, (size_t)(fold_idx + 5));
 
             H5::H5File h5_dst(h5_fold_window, H5F_ACC_TRUNC);
-            H5Ocopy(h5.getId(), "meta_data", h5_dst.getId(), "meta_data", H5P_DEFAULT, H5P_DEFAULT);
-            if (h5.nameExists("basic_info")) {
-                H5Ocopy(h5.getId(), "basic_info", h5_dst.getId(), "basic_info", H5P_DEFAULT, H5P_DEFAULT);
+            const TWIST::BranchInfo br = TWIST::resolve_branch(h5, std::nullopt);
+            if (TWIST::detect_archive_format(h5) == TWIST::ArchiveFormat::multi_branch_v2) {
+                const TWIST::ArchiveInfo ainfo = TWIST::read_archive_info(h5);
+                H5::Group dst_root = h5_dst.openGroup("/");
+                write_attr<int>(dst_root, "format_version", (int)TWIST::ArchiveFormat::multi_branch_v2);
+                write_attr_str(dst_root, "schema", "twist_branches_v2");
+                H5Ocopy(h5.getId(), "meta_data", h5_dst.getId(), "meta_data", H5P_DEFAULT, H5P_DEFAULT);
+                H5Ocopy(h5.getId(), "model", h5_dst.getId(), "model", H5P_DEFAULT, H5P_DEFAULT);
+                H5::Group dst_branches = h5_dst.createGroup("branches");
+                H5::Group dst_br = dst_branches.createGroup(br.name);
+                write_attr_str(dst_br, "branch_type", TWIST::branch_type_name(br.type));
+                write_attr<int>(dst_br, "branch_type_id", (int)br.type);
+                write_attr<size_t>(dst_br, "nstages", br.nstages);
+                write_attr<int>(dst_br, "standing_wave", br.standing_wave ? 1 : 0);
+                write_attr_str(dst_br, "parent_branch", br.parent_branch);
+                write_attr<int>(dst_br, "parent_index", br.parent_index);
+                H5Ocopy(h5.getId(), (br.group_path + "/discretization").c_str(), dst_br.getId(), "discretization", H5P_DEFAULT, H5P_DEFAULT);
+                H5::Group dst_sols = dst_br.createGroup("solutions");
+                H5::Group src_sols = TWIST::open_solutions_group(h5, br);
+                for (size_t k = start_idx, out_k = 0; k < end_idx; k++, out_k++) {
+                    const std::string src_g = fmt::format("{}", k);
+                    const std::string dst_g = fmt::format("{}", out_k);
+                    H5Ocopy(src_sols.getId(), src_g.c_str(), dst_sols.getId(), dst_g.c_str(), H5P_DEFAULT, H5P_DEFAULT);
+                }
+                TWIST::rebuild_branch_summary(dst_br, ainfo.continuation_param_idx, ainfo.np);
             }
-            for (size_t k = start_idx, out_k = 0; k < end_idx; k++, out_k++) {
-                const std::string src_g = fmt::format("{}", k);
-                const std::string dst_g = fmt::format("{}", out_k);
-                H5Ocopy(h5.getId(), src_g.c_str(), h5_dst.getId(), dst_g.c_str(), H5P_DEFAULT, H5P_DEFAULT);
+            else {
+                H5Ocopy(h5.getId(), "meta_data", h5_dst.getId(), "meta_data", H5P_DEFAULT, H5P_DEFAULT);
+                if (h5.nameExists("basic_info")) {
+                    H5Ocopy(h5.getId(), "basic_info", h5_dst.getId(), "basic_info", H5P_DEFAULT, H5P_DEFAULT);
+                }
+                for (size_t k = start_idx, out_k = 0; k < end_idx; k++, out_k++) {
+                    const std::string src_g = fmt::format("{}", k);
+                    const std::string dst_g = fmt::format("{}", out_k);
+                    H5Ocopy(h5.getId(), src_g.c_str(), h5_dst.getId(), dst_g.c_str(), H5P_DEFAULT, H5P_DEFAULT);
+                }
             }
         }
 
@@ -485,7 +526,7 @@ namespace
         std::string out;
         // 1. Standalone -l -m -p -w --floquet
         CHECK(run_cmd_capture(fmt::format("{} info {} -l -m -p -w --floquet", ctx.twist_bin, standalone_h5), out) == 0);
-        CHECK(out.find("modulating wave solutions") != std::string::npos);
+        CHECK(out.find("modulating") != std::string::npos);
         CHECK(out.find("hopf_continuation") != std::string::npos);
         CHECK(out.find("floquet") != std::string::npos);
         CHECK(out.find("alpha") != std::string::npos);
@@ -493,7 +534,7 @@ namespace
 
         // 2. Embedded steady continuation summary (-l -m)
         CHECK(run_cmd_capture(fmt::format("{} info {} -l -m", ctx.twist_bin, embedded_h5), out) == 0);
-        CHECK(out.find("hopf branches") != std::string::npos);
+        CHECK(out.find("modulating") != std::string::npos);
         CHECK(out.find("from_42") != std::string::npos);
 
         // 3. Embedded -b 42 (numeric shorthand) and -b all with -p T -p amplitude and

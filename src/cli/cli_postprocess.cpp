@@ -1,17 +1,13 @@
 #include "cli/cli_postprocess.h"
+#include "h5_archive.h"
 #include "postprocess.h"
 #include "serialize.h"
 #include "tools/helpers.h"
+#include <algorithm>
+#include <set>
 
 int PostprocessArgs::run()
 {
-    using namespace indicators;
-    ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ COLOR_MAGENTA "[postprocessing]" COLOR_RESET " " COLOR_GREEN }, option::PostfixText{ COLOR_RESET }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
-    ProgressBar pbar2{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PostfixText{ COLOR_RESET }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
-    MultiProgress<ProgressBar, 2> pbars(pbar1, pbar2);
-    std::vector<double> alphar, alphai, beta;
-    std::string spectrum_file_path;
-
     if (force && skip_existing) {
         throw std::runtime_error("--force and --skip-existing are mutually exclusive");
     }
@@ -20,10 +16,9 @@ int PostprocessArgs::run()
     const std::string prefix = ".cache/spectrum_data";
     std::filesystem::create_directories(prefix);
 
-    // do not allow for repeated work
-    // make list of files unique
+    // Deduplicate input file list
     {
-        std::set unique_files(files.begin(), files.end());
+        std::set<std::string> unique_files(files.begin(), files.end());
         files.clear();
         for (const auto &item : unique_files) {
             verify_hdf5_file(item);
@@ -31,45 +26,63 @@ int PostprocessArgs::run()
         }
     }
 
+    auto branch_selected = [&](const TWIST::BranchInfo &br) -> bool {
+        if (branches.empty()) {
+            return true;
+        }
+        return (std::find(branches.begin(), branches.end(), br.name) != branches.end()) || (std::find(branches.begin(), branches.end(), br.group_path) != branches.end());
+    };
+
     if (get_length) {
         for (const auto &file_name : files) {
             H5::H5File file(file_name, H5F_ACC_RDONLY);
-            fmt::println("There are {} solutions in '{}'", get_number_of_solutions(file), file_name);
-            for (const auto &bname : get_hopf_branch_names(file)) {
-                H5::Group bg = file.openGroup(fmt::format("hopf_branches/{}", bname));
-                fmt::println("  hopf branch '{}': {} solutions", bname, get_number_of_solutions(bg));
+            const auto all_br = TWIST::list_branches(file);
+            fmt::println("'{}' ({} branch(es)):", file_name, all_br.size());
+            for (const auto &br : all_br) {
+                if (!branch_selected(br)) {
+                    continue;
+                }
+                fmt::println("  {:<24s} ({:<10s}): {} solutions", br.name, TWIST::branch_type_name(br.type), br.nsolutions);
             }
         }
     }
 
-    std::vector<std::string> steady_files;
+    std::vector<std::pair<std::string, std::string>> steady_targets;
+    std::vector<std::pair<std::string, std::string>> steady_bif_targets;
     std::vector<std::pair<std::string, std::string>> hopf_targets;
+
     for (const auto &file_name : files) {
         H5::H5File f(file_name, H5F_ACC_RDONLY);
-        int ftype = TWIST::FileType::continuation;
-        if (f.nameExists("meta_data/file_type")) {
-            H5::Group meta = f.openGroup("meta_data");
-            deserialize(meta, "file_type", ftype);
-        }
-        if (ftype == TWIST::FileType::hopf_continuation) {
-            hopf_targets.emplace_back(file_name, "");
-        }
-        else {
-            steady_files.push_back(file_name);
-            for (const auto &bname : get_hopf_branch_names(f)) {
-                hopf_targets.emplace_back(file_name, fmt::format("hopf_branches/{}", bname));
+        const auto all_br = TWIST::list_branches(f);
+        bool matched_any = false;
+        for (const auto &br : all_br) {
+            if (!branch_selected(br)) {
+                continue;
             }
+            matched_any = true;
+            if (br.type == TWIST::BranchType::modulating) {
+                hopf_targets.emplace_back(file_name, br.group_path);
+            }
+            else {
+                steady_targets.emplace_back(file_name, br.group_path);
+                if (br.type != TWIST::BranchType::pulse) {
+                    steady_bif_targets.emplace_back(file_name, br.group_path);
+                }
+            }
+        }
+        if (!branches.empty() && !matched_any) {
+            fmt::println(COLOR_YELLOW "[WARNING]: None of the requested --branch name(s) matched any branch in '{}'" COLOR_RESET, file_name);
         }
     }
 
     if (spectrum) {
-        if (!steady_files.empty()) {
+        if (!steady_targets.empty()) {
             if (use_less_memory) {
-                evaluate_spectrum_for_each_solution_inplace(steady_files, strategy, existing_policy);
+                evaluate_spectrum_for_each_solution_inplace(steady_targets, strategy, existing_policy);
             }
             else {
                 OpenBLASThreadContext __openblas_context(1);
-                evaluate_spectrum_for_each_solution_inplace_distributed(steady_files, strategy, existing_policy);
+                evaluate_spectrum_for_each_solution_inplace_distributed(steady_targets, strategy, existing_policy);
             }
         }
     }
@@ -93,22 +106,22 @@ int PostprocessArgs::run()
                 which.emplace_back((WhichBifPoints)i);
             }
         }
-        for (const std::string &file : steady_files) {
-            TWIST::Collocator collocator_cache(file, 0);
+        for (const auto &[file, branch_path] : steady_bif_targets) {
+            TWIST::Collocator collocator_cache(file, branch_path, 0);
             if (std::find(which.begin(), which.end(), WhichBifPoints::saddle) != which.end()) {
-                locate_all_saddle_nodes_inplace(file, collocator_cache);
+                locate_all_saddle_nodes_inplace(file, collocator_cache, branch_path);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::hopf) != which.end()) {
-                locate_all_hopf_points_inplace_new(file);
+                locate_all_hopf_points_inplace_new(file, branch_path);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::branch) != which.end()) {
-                detect_all_branch_points_inplace(file);
+                detect_all_branch_points_inplace(file, true, branch_path);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::periodDoubling) != which.end()) {
-                detect_all_period_doubling_inplace(file);
+                detect_all_period_doubling_inplace(file, true, branch_path);
             }
             if (std::find(which.begin(), which.end(), WhichBifPoints::standingWave) != which.end()) {
-                locate_all_standing_waves_inplace(file);
+                locate_all_standing_waves_inplace(file, branch_path);
             }
         }
         for (const auto &[file, branch_path] : hopf_targets) {
@@ -116,10 +129,34 @@ int PostprocessArgs::run()
         }
     }
 
+    // Record command provenance in v2 archives that were mutated by this invocation
+    std::set<std::string> mutated_files;
+    if (spectrum) {
+        for (const auto &[f, bp] : steady_targets) {
+            mutated_files.insert(f);
+        }
+    }
+    if (floquet) {
+        for (const auto &[f, bp] : hopf_targets) {
+            mutated_files.insert(f);
+        }
+    }
+    if (bifurcations) {
+        for (const auto &[f, bp] : steady_bif_targets) {
+            mutated_files.insert(f);
+        }
+        for (const auto &[f, bp] : hopf_targets) {
+            mutated_files.insert(f);
+        }
+    }
+    for (const auto &f : mutated_files) {
+        TWIST::append_v2_history(f);
+    }
+
     return 0;
 }
 
 void PostprocessArgs::welcome()
 {
-    fmt::println("Compute spectra and bifurcation points along dispersion curve(s) computed during continuation");
+    fmt::println("Compute spectra, Floquet multipliers, and bifurcation points along continuation branches");
 }

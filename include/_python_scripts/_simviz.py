@@ -105,23 +105,36 @@ if __name__ == "__main__":
     setup_rcparams(args.rc_file)
 
     with h5py.File(args.sim_data) as sim_data, h5py.File(args.h5_data) as h5_data:
-        # get meta data from h5 file for transforms
-        meta_data = h5_data["meta_data"]
-        cmdline = "".join(map(chr, meta_data["cmdline"][...]))
-        spec_path = cmdline.split()[2]
-        spec_path = os.path.join("".join(map(chr, meta_data["directory"][...])), spec_path)
-        with open(spec_path) as spec_file:
-            spec = json.load(spec_file)
-        
-        sysvars = list(spec["system"].keys())
-        # get transforms here
-        if args.apply_transforms and ("transforms" in spec):
-            transforms = []
-            transforms_dict = spec["transforms"]
-            for varname, (shift, scale) in transforms_dict.items():
-                transforms.append((sysvars.index(varname), shift, scale))
+        if "model" in h5_data and "ode_state_names" in h5_data["model"]:
+            sysvars = list(h5_data["model/ode_state_names"].asstr()[:])
+            if args.apply_transforms and ("transforms" in h5_data["model"]):
+                tg = h5_data["model/transforms"]
+                sidx = tg["state_indices"][...]
+                shifts = tg["shifts"][...]
+                scales = tg["scales"][...]
+                transforms = [
+                    (int(i), float(sh), float(sc))
+                    for i, sh, sc in zip(sidx, shifts, scales)
+                ]
+            else:
+                transforms = None
         else:
-            transforms = None
+            # Legacy v1: get meta data from h5 file for transforms
+            meta_data = h5_data["meta_data"]
+            cmdline = "".join(map(chr, meta_data["cmdline"][...]))
+            spec_path = cmdline.split()[2]
+            spec_path = os.path.join("".join(map(chr, meta_data["directory"][...])), spec_path)
+            with open(spec_path) as spec_file:
+                spec = json.load(spec_file)
+
+            sysvars = list(spec["system"].keys())
+            if args.apply_transforms and ("transforms" in spec):
+                transforms = []
+                transforms_dict = spec["transforms"]
+                for varname, (shift, scale) in transforms_dict.items():
+                    transforms.append((sysvars.index(varname), shift, scale))
+            else:
+                transforms = None
         
         # get simulation data
         t = sim_data["t"][...]

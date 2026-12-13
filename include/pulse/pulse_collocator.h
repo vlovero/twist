@@ -62,7 +62,7 @@ namespace TWIST::Pulse
         void ensureStateCapacity(size_t nparam_cap);
         void centerPeriodicTail();
         int resolveSpsIndex() const;
-        void loadPulseFile(const H5::H5File &file, int solution_index);
+        void loadPulseFile(const H5::H5File &file, const std::string &branch_path, int solution_index);
 
         size_t maxNParam() const override;
         int solveNParam() const override;
@@ -75,8 +75,8 @@ namespace TWIST::Pulse
         void onGridAdapted(size_t nnodes_new) override;
         void evaluateBoundaryAndConstraints(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) out) const override;
         void generateJacobianColmat(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) work, RP(T) v = nullptr) override;
-        void writePulseHeader(H5::H5File &file, const std::string &name) const;
-        void writePulseSolutionGroup(H5::H5File &file, int index, SolutionTypes solution_type) const;
+        void writePulseHeader(H5::H5File &file, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &branch_name) const;
+        void writePulseSolutionGroup(H5::H5File &file, const std::string &branch_path, int index, SolutionTypes solution_type, bool append_summary) const;
         bool continueSpsToCriteria(T &eps0_target, T &eps1_target, T eps_floor, T lin_tol, T speed_tol, bool allow_lin_tighten, T tol, T solve_geps, int solve_min_nodes, int solve_max_nodes, T min_damp, int max_iter, bool verbose, int max_sps_steps);
 
     public:
@@ -86,7 +86,9 @@ namespace TWIST::Pulse
         PulseCollocator(const size_t ncol, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, size_t node, size_t nnodes, const T *t, const T *y0, size_t np, const T *p, const std::vector<std::pair<int, T>> &diffusion, const T spatial_period, const T *yhat_init, bool free_length = true, T eps0 = 0.0, T eps1 = 0.0);
         PulseCollocator(const Collocator &periodic, fpjac_t fpjac, fhess_vec_t fhess_vec, const T *yhat_init = nullptr, bool free_length = true, T eps0 = 0.0, T eps1 = 0.0, bool center_tail = true);
         PulseCollocator(const std::string &h5data_path, int solution_index);
+        PulseCollocator(const std::string &h5data_path, const std::string &branch_path, int solution_index);
         PulseCollocator(const H5::H5File &file, int solution_index);
+        PulseCollocator(const H5::H5File &file, const std::string &branch_path, int solution_index);
         ~PulseCollocator() override;
 
         void copyPulseDataIntoSelf(const PulseCollocator &other);

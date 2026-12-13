@@ -54,6 +54,22 @@ namespace TWIST
         pulse_continuation
     };
 
+    /// @brief HDF5 continuation archive layout version.
+    enum class ArchiveFormat : int
+    {
+        legacy_v1 = 1,
+        multi_branch_v2 = 2
+    };
+
+    /// @brief Kind of solution branch stored inside a continuation archive.
+    enum class BranchType : int
+    {
+        periodic = 0,
+        standing,
+        pulse,
+        modulating
+    };
+
     enum SolutionTypes : uint64_t
     {
         regular = 0,

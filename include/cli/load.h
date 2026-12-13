@@ -44,6 +44,7 @@ std::vector<std::pair<int, double>> load_diffusion(const simdjson::dom::element 
 std::tuple<std::string, func_t, func_t, pjac_t, size_t, std::vector<double>, std::vector<std::pair<int, double>>, double, TWIST::LibHandle> load_base_twave_data_from_spec(const std::string &file, const std::string &parameter_set);
 TWIST::Collocator load_collocator_from_spec_and_init(const size_t ncol, const std::string &file, const std::string &parameter_set, TWIST::LibHandle *lib = nullptr, const bool standing_wave = false);
 TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data, const int solution_index, const size_t ncol_wanted, TWIST::LibHandle *lib = nullptr);
+TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data, const std::string &branch_path, const int solution_index, const size_t ncol_wanted, TWIST::LibHandle *lib = nullptr);
 TWIST::Collocator extend_to_multiwave_solution(TWIST::Collocator &collocator, const int nwaves);
 void replace_existing_starting_solution(TWIST::Collocator &collocator, const std::string &file, const std::string &parameter_set);
 void replace(std::string &text, const std::string &from, const std::string &to);

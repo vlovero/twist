@@ -1,4 +1,5 @@
 #include "fmt/core.h"
+#include "h5_archive.h"
 #include "postprocess.h"
 #include "serialize.h"
 #include "shared.h"
@@ -58,6 +59,12 @@ static herr_t collect_names_cb(hid_t, const char *name, const H5L_info_t *, void
 
 int get_number_of_solutions(const H5::Group &group)
 {
+    if (group.nameExists("solutions")) {
+        H5::Group sols = group.openGroup("solutions");
+        int count = 0;
+        H5Literate(sols.getId(), H5_INDEX_NAME, H5_ITER_INC, NULL, count_numeric_cb, &count);
+        return count;
+    }
     int count = 0;
     H5Literate(group.getId(), H5_INDEX_NAME, H5_ITER_INC, NULL, count_numeric_cb, &count);
     return count;
@@ -98,6 +105,18 @@ int get_number_of_groups(H5::H5File &file)
 
 int get_number_of_solutions(H5::H5File &h5_file)
 {
+    if (TWIST::detect_archive_format(h5_file) == TWIST::ArchiveFormat::multi_branch_v2) {
+        const auto branches = TWIST::list_branches(h5_file);
+        if (branches.size() == 1) {
+            return (int)branches[0].nsolutions;
+        }
+        int total = 0;
+        for (const auto &b : branches) {
+            total += (int)b.nsolutions;
+        }
+        return total;
+    }
+
     TWIST::FileType file_type;
     int ngroups = get_number_of_groups(h5_file);
 

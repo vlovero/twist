@@ -37,22 +37,22 @@ _twist_completions() {
             opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads --precond --outer-solver --local-solver --gmres-dim --windows --direct-lag --recycle-k -v --verbose -t --tag --prefix"
             ;;
         postprocess)
-            opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --spectrum-strategy --less-memory --force --skip-existing"
+            opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --branch --spectrum-strategy --less-memory --force --skip-existing"
             ;;
         visualize)
-            opts="-h --help --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --apd-thresh --apd-sample --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
+            opts="-h --help -b --branch --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --apd-thresh --apd-sample --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
             ;;
         info)
-            opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --hopf-branch --floquet"
+            opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --branch --hopf-branch --floquet"
             ;;
         tools)
-            opts="-h --help -i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --refine-between --refine-ds"
+            opts="-h --help -b --branch --add-branch --branch-name --remove-branch --rename-branch --upgrade -i --indices -p --prune -r --reverse -a --append -n --insert -f --flip-direction -x --export-to -s --solution-to-export -o --export-path --refine-between --refine-ds"
             ;;
         import)
             opts="-h --help -p --parameter-set -f --file-type -c --wave-speed --derivatives-included"
             ;;
         simulate)
-            opts="-h --help --adaptive-mesh --nspace --nsample --nloops --time --xeps --animate --method --save-data --vscale --atol --rtol --nthreads --colorbar --apply-transforms --hide-ticks --with-initial-profile --rc-file --colorbar-label --xlabel --ylabel --save-fig --profile-ylabel"
+            opts="-h --help -b --branch --adaptive-mesh --nspace --nsample --nloops --time --xeps --animate --method --save-data --vscale --atol --rtol --nthreads --colorbar --apply-transforms --hide-ticks --with-initial-profile --rc-file --colorbar-label --xlabel --ylabel --save-fig --profile-ylabel"
             ;;
         local-continuation)
             opts="-h --help --parameter-set --set --init-state --twave-coords --wave-speed --from-data --limit-cycle --from-sim --sim-time --transient-time --follow-hopf --follow-pd --follow-bp --auto --max-depth -f --forward -b --backward -p --parameter --ds --dsmin --dsmax --parmin --parmax --max-steps --newton-tol --max-newton-iter --no-refine-init --ncol --nnodes --min-nodes --max-nodes --geps --no-adapt --hopf-amp --max-period --min-period --no-floquet -t --tag --prefix -o --output --info --plot --save -v --verbose -q --quiet"

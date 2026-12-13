@@ -26,6 +26,7 @@ struct PostprocessArgs : public argparse::Args
     bool &use_less_memory = flag("less-memory", "Compute one spectrum or Floquet set at a time instead of many at once (assumes -s/--spectrum or -f/--floquet flag)").set_default(false);
     bool &force = flag("force", "recompute existing spectra or Floquet multipliers without prompting").set_default(false);
     bool &skip_existing = flag("skip-existing", "skip files/branches that already have spectra or Floquet multipliers without prompting").set_default(false);
+    std::vector<std::string> &branches = kwarg("branch", "restrict postprocessing to specific branch name(s) in the input file(s)").set_default(std::vector<std::string>{}).multi_argument();
 
     int run() override;
     void welcome() override;

@@ -6,7 +6,7 @@ string(REPLACE "-DNDEBUG" "" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWI
 string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
 
 project(twist
-    VERSION 0.3.1
+    VERSION 0.3.2
     DESCRIPTION "Traveling Wave Analysis Tools"
     LANGUAGES CXX
 )
@@ -187,6 +187,7 @@ if(BUILD_TESTS)
             test_radau_dg_sim
             test_bp_pd_detection
             test_standing_wave
+            test_h5_branches
         )
         if(WITH_LOCAL_CONTINUATION)
             list(APPEND WHICH_TESTS test_local_cont)

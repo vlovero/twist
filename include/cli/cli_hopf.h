@@ -60,6 +60,7 @@ struct HopfArgs : public argparse::Args
 
     std::string &tag = kwarg("t,tag", "tag for output file").set_default("latest");
     std::string &prefix = kwarg("prefix", "output directory prefix").set_default(".cache/continuation_data");
+    std::optional<std::string> &branch_name_opt = kwarg("branch-name", "explicit name for the new modulating wave branch");
 
     int run() override;
     void welcome() override;

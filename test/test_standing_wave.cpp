@@ -2,6 +2,7 @@
 #include "collocator.h"
 #include "continuation.h"
 #include "fmt/core.h"
+#include "h5_archive.h"
 #include "postprocess.h"
 #include "serialize.h"
 #include "shared.h"
@@ -317,13 +318,11 @@ namespace
         check_true(col.p()[1] > 1.3, "Standing wave continuation advanced mu toward parmax");
         check_true(std::abs(col.waveSpeed()) < 1e-11, "Unfolding parameter remained ~0 along standing wave branch");
 
-        // Verify standing_wave flag persisted in HDF5 basic_info
+        // Verify standing_wave flag persisted in HDF5
         {
             H5::H5File h5(h5_path, H5F_ACC_RDONLY);
-            H5::Group bg = h5.openGroup("basic_info");
-            int sw_flag = 0;
-            deserialize(bg, "standing_wave", sw_flag);
-            check_true(sw_flag == 1, "HDF5 basic_info/standing_wave flag persisted as 1");
+            const TWIST::BranchInfo br = TWIST::resolve_branch(h5, std::nullopt);
+            check_true(br.standing_wave && br.type == TWIST::BranchType::standing, "HDF5 branch standing_wave flag persisted");
         }
         std::filesystem::remove_all(tmp_dir);
     }
@@ -462,8 +461,9 @@ namespace
             const int nsol = get_number_of_solutions(h5_path);
             bool all_pos = (nsol >= 1);
             H5::H5File h5(h5_path, H5F_ACC_RDONLY);
+            H5::Group sols = TWIST::open_solutions_group(h5, TWIST::resolve_branch(h5, std::nullopt));
             for (int i = 0; i < nsol; i++) {
-                H5::Group g = h5.openGroup(fmt::format("{}", i));
+                H5::Group g = sols.openGroup(fmt::format("{}", i));
                 double *p_sol = nullptr;
                 deserialize(g, "p", p_sol);
                 if (p_sol[0] <= 0.0) {
@@ -494,8 +494,9 @@ namespace
             const int nsol = get_number_of_solutions(h5_path);
             bool all_neg = (nsol >= 1);
             H5::H5File h5(h5_path, H5F_ACC_RDONLY);
+            H5::Group sols = TWIST::open_solutions_group(h5, TWIST::resolve_branch(h5, std::nullopt));
             for (int i = 0; i < nsol; i++) {
-                H5::Group g = h5.openGroup(fmt::format("{}", i));
+                H5::Group g = sols.openGroup(fmt::format("{}", i));
                 double *p_sol = nullptr;
                 deserialize(g, "p", p_sol);
                 if (p_sol[0] >= 0.0) {
@@ -637,9 +638,16 @@ namespace
             check_true(get_number_of_solutions(br_file) == 3, "Standing wave inserted into HDF5 (2 -> 3 solutions)");
             {
                 H5::H5File h5(br_file, H5F_ACC_RDONLY);
-                H5::Group g1 = h5.openGroup("1");
+                H5::Group g1 = TWIST::open_solutions_group(h5, TWIST::resolve_branch(h5, std::nullopt)).openGroup("1");
                 TWIST::SolutionTypes st = TWIST::SolutionTypes::regular;
-                deserialize(g1, "stype", st);
+                if (g1.attrExists("solution_type_id")) {
+                    uint64_t sid = 0;
+                    read_attr<uint64_t>(g1, "solution_type_id", sid);
+                    st = (TWIST::SolutionTypes)sid;
+                }
+                else {
+                    deserialize(g1, "stype", st);
+                }
                 check_true(st == TWIST::SolutionTypes::standingWave, "Inserted solution has stype == standingWave");
 
                 TWIST::Collocator reloaded(h5, 1);

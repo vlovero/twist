@@ -19,9 +19,12 @@ int SimulateArgs::run()
         omp_set_num_threads(nthreads.value());
     }
 
-    const int nsolutions = get_number_of_solutions(data);
+    H5::H5File h5_in(data, H5F_ACC_RDONLY);
+    const TWIST::BranchInfo br = TWIST::resolve_branch(h5_in, branch);
+    const int nsolutions = (int)br.nsolutions;
     index = ((index % nsolutions) + nsolutions) % nsolutions;
-    TWIST::Collocator collocator(data, index);
+    TWIST::Collocator collocator(h5_in, br.group_path, index);
+    h5_in.close();
     const ptrdiff_t node = collocator.getNode();
     const TWIST::LibHandle &lib = collocator.getLibHandle();
 

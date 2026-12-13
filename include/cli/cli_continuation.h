@@ -38,6 +38,7 @@ struct ContinuationArgs : public argparse::Args
     // output options
     std::string &tag = kwarg("t,tag", "tag for output file").set_default("latest");
     std::string &prefix = kwarg("prefix", "output directory prefix").set_default(".cache/continuation_data");
+    std::string &branch_name = kwarg("branch-name", "name for the solution branch in the output HDF5 archive").set_default("branch_0");
 
     // experimental
     int &add_bumps = kwarg("add-bumps", "[EXPERIMENTAL] repeat wave").set_default(0);

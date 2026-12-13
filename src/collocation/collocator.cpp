@@ -196,57 +196,96 @@ namespace TWIST
         m_serialization_index = -1;
     }
 
-    Collocator::Collocator(const std::string &h5data_path, const int solution_index) : c_nstages(std::get<0>(GL_methods[extract_nstages(h5data_path)])), c_A(std::get<1>(GL_methods[c_nstages])), c_b(std::get<2>(GL_methods[c_nstages])), c_c(std::get<3>(GL_methods[c_nstages])), c_P(std::get<4>(GL_methods[c_nstages])), c_chat(std::get<5>(GL_methods[c_nstages]))
+    void Collocator::loadFromH5(const H5::H5File &file, const std::string &branch_path, const int solution_index)
     {
-        H5::H5File file(h5data_path, H5F_ACC_RDONLY);
-        size_t lwork;
-        char *model_name = nullptr;
-        int *diffusion_indices = nullptr;
-        double *diffusion_coeffs = nullptr;
-        int ndiff;
+        const ArchiveFormat fmt_ver = detect_archive_format(file);
+        const std::optional<std::string> req = branch_path.empty() ? std::nullopt : std::optional<std::string>(branch_path);
+        const BranchInfo br = resolve_branch(file, req);
+        const ArchiveInfo ainfo = read_archive_info(file);
 
-        if (file.exists("basic_info")) {
+        m_node = ainfo.node;
+        m_np = ainfo.np;
+        m_spatial_period = 0.5 * ainfo.base_spatial_period;
+        m_diffusion = ainfo.diffusion;
+        m_pmask[0] = br.pmask[0];
+        m_pmask[1] = br.pmask[1];
+        m_pmask[2] = -1;
+        m_nparam = 2;
+
+        if (fmt_ver == ArchiveFormat::legacy_v1 && file.exists("basic_info")) {
             H5::Group group = file.openGroup("basic_info");
-            ::deserialize(group, "node", m_node);
-            ::deserialize(group, "np", m_np);
-            ::deserialize(group, "nparam", m_nparam);
-            ::deserialize(group, "spatial_period", m_spatial_period);
-            ::deserialize(group, "pmask", m_pmask);
-            ::deserialize(group, "name", model_name);
-            ::deserialize(group, "diffusion_indices", diffusion_indices);
-            ::deserialize(group, "diffusion_coeffs", diffusion_coeffs);
-            ::deserialize(group, "ndiff", ndiff);
-            std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
-            if (!std::filesystem::exists(lib_path)) {
-                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name));
+            if (group.nameExists("nparam")) {
+                ::deserialize(group, "nparam", m_nparam);
             }
-            m_handle = open_shared_library(lib_path);
-            for (int i = 0; i < ndiff; i++) {
-                m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
+        }
+
+        const std::string lib_path{ fmt::format(".cache/models/lib/{}{}", ainfo.model_name, TWIST_LIB_EXT) };
+        if (!std::filesystem::exists(lib_path)) {
+            throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", ainfo.model_name));
+        }
+        m_handle = open_shared_library(lib_path);
+        m_func = load_symbol<func_t>(m_handle, "func");
+        m_fjac = load_symbol<func_t>(m_handle, "fjac");
+        m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
+
+        m_standing_wave = br.standing_wave || (br.type == BranchType::standing);
+        if (m_standing_wave) {
+            func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
+            func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
+            pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
+            m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
+        }
+
+        // Preserve loaded model metadata for downstream re-serialization (e.g. refine-between)
+        m_model_meta.name = ainfo.model_name;
+        m_model_meta.parameter_set = ainfo.parameter_set;
+        m_model_meta.continuation_parameter = ainfo.continuation_parameter;
+        m_model_meta.spec_path = ainfo.spec_path;
+        m_model_meta.state_names = ainfo.state_names;
+        m_model_meta.ode_state_names = ainfo.ode_state_names;
+        m_model_meta.ode_state_indices = ainfo.ode_state_indices;
+        m_model_meta.param_names = ainfo.param_names;
+        m_model_meta.transforms = ainfo.transforms;
+
+        H5::Group sols = open_solutions_group(file, br);
+        H5::Group group = sols.openGroup(fmt::format("{}", solution_index));
+
+        if (fmt_ver == ArchiveFormat::multi_branch_v2) {
+            read_attr<size_t>(group, "nnodes", m_nnodes);
+            ::deserialize(group, "p", m_p);
+
+            const size_t npts = (m_nnodes - 1) * (c_nstages + 1) + 1;
+            const size_t n_state = npts * m_node;
+            const size_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
+
+            double *u_buf = nullptr;
+            ::deserialize(group, "u", u_buf);
+            m_state_curr = (T *)calloc(N, sizeof(T));
+            memcpy(m_state_curr, u_buf, n_state * sizeof(T));
+            free(u_buf);
+            for (int k = 0; k < max_nparam; k++) {
+                if (m_pmask[k] >= 0 && (size_t)m_pmask[k] < m_np) {
+                    m_state_curr[n_state + k] = m_p[m_pmask[k]];
+                }
             }
-            m_func = load_symbol<func_t>(m_handle, "func");
-            m_fjac = load_symbol<func_t>(m_handle, "fjac");
-            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
-            int sw_flag = 0;
-            if (group.nameExists("standing_wave")) {
-                ::deserialize(group, "standing_wave", sw_flag);
+
+            H5::Group solver_grp = group.openGroup("solver");
+            ::deserialize(solver_grp, "t", m_t);
+            ::deserialize(solver_grp, "h", m_h);
+            ::deserialize(solver_grp, "state_prev", m_state_prev);
+            ::deserialize(solver_grp, "state_next", m_state_next);
+            ::deserialize(solver_grp, "nullspacev", m_nullspacev);
+            ::deserialize(solver_grp, "ypold", m_ypold);
+
+            if (!m_standing_wave && group.attrExists("solution_type_id")) {
+                uint64_t sid = 0;
+                read_attr<uint64_t>(group, "solution_type_id", sid);
+                if ((SolutionTypes)sid == SolutionTypes::standingWave) {
+                    enableStandingWaveMode();
+                }
             }
-            m_standing_wave = (sw_flag != 0);
-            if (m_standing_wave) {
-                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
-                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
-                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
-                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
-            }
-            free(model_name);
-            free(diffusion_indices);
-            free(diffusion_coeffs);
         }
         else {
-            throw std::runtime_error(fmt::format("basic_info is not present. {} was not created by TWIST or has been corruputed", h5data_path));
-        }
-        {
-            H5::Group group = file.openGroup(fmt::format("{}", solution_index));
             ::deserialize(group, "nnodes", m_nnodes);
             ::deserialize(group, "p", m_p);
             ::deserialize(group, "state_curr", m_state_curr);
@@ -264,80 +303,28 @@ namespace TWIST
                 }
             }
         }
-        lwork = getLWork(m_nnodes, c_nstages, m_node);
+
+        const size_t lwork = getLWork(m_nnodes, c_nstages, m_node);
         m_work = (T *)malloc(lwork * sizeof(T));
     }
 
-
-    Collocator::Collocator(const H5::H5File &file, const int solution_index) : c_nstages(std::get<0>(GL_methods[extract_nstages(file)])), c_A(std::get<1>(GL_methods[c_nstages])), c_b(std::get<2>(GL_methods[c_nstages])), c_c(std::get<3>(GL_methods[c_nstages])), c_P(std::get<4>(GL_methods[c_nstages])), c_chat(std::get<5>(GL_methods[c_nstages]))
+    Collocator::Collocator(const std::string &h5data_path, const int solution_index) : Collocator(h5data_path, "", solution_index)
     {
-        size_t lwork;
-        char *model_name = nullptr;
-        int *diffusion_indices = nullptr;
-        double *diffusion_coeffs = nullptr;
-        int ndiff;
+    }
 
-        if (file.exists("basic_info")) {
-            H5::Group group = file.openGroup("basic_info");
-            ::deserialize(group, "node", m_node);
-            ::deserialize(group, "np", m_np);
-            ::deserialize(group, "nparam", m_nparam);
-            ::deserialize(group, "spatial_period", m_spatial_period);
-            ::deserialize(group, "pmask", m_pmask);
-            ::deserialize(group, "name", model_name);
-            ::deserialize(group, "diffusion_indices", diffusion_indices);
-            ::deserialize(group, "diffusion_coeffs", diffusion_coeffs);
-            ::deserialize(group, "ndiff", ndiff);
-            std::string lib_path{ fmt::format(".cache/models/lib/{}{}", model_name, TWIST_LIB_EXT) };
-            if (!std::filesystem::exists(lib_path)) {
-                throw std::runtime_error(fmt::format("{} model does not have a compiled library. Make sure to create it with `twist build <path to model spec>`", model_name));
-            }
-            m_handle = open_shared_library(lib_path);
-            for (int i = 0; i < ndiff; i++) {
-                m_diffusion.emplace_back(std::pair<int, double>{ diffusion_indices[i], diffusion_coeffs[i] });
-            }
-            m_func = load_symbol<func_t>(m_handle, "func");
-            m_fjac = load_symbol<func_t>(m_handle, "fjac");
-            m_pjac = load_symbol<pjac_t>(m_handle, "pjac");
-            int sw_flag = 0;
-            if (group.nameExists("standing_wave")) {
-                ::deserialize(group, "standing_wave", sw_flag);
-            }
-            m_standing_wave = (sw_flag != 0);
-            if (m_standing_wave) {
-                func_t func_ode = load_symbol<func_t>(m_handle, "func_ode");
-                func_t fjac_ode = load_symbol<func_t>(m_handle, "fjac_ode");
-                pjac_t pjac_ode = load_symbol<pjac_t>(m_handle, "pjac_ode");
-                m_sw_ctx.init(func_ode, fjac_ode, pjac_ode, m_node, m_np, c_nstages, m_diffusion);
-            }
-            free(model_name);
-            free(diffusion_indices);
-            free(diffusion_coeffs);
-        }
-        else {
-            throw std::runtime_error(fmt::format("basic_info is not present. {} was not created by TWIST or has been corruputed", file.getFileName()));
-        }
-        {
-            H5::Group group = file.openGroup(fmt::format("{}", solution_index));
-            ::deserialize(group, "nnodes", m_nnodes);
-            ::deserialize(group, "p", m_p);
-            ::deserialize(group, "state_curr", m_state_curr);
-            ::deserialize(group, "state_prev", m_state_prev);
-            ::deserialize(group, "state_next", m_state_next);
-            ::deserialize(group, "nullspacev", m_nullspacev);
-            ::deserialize(group, "ypold", m_ypold);
-            ::deserialize(group, "t", m_t);
-            ::deserialize(group, "h", m_h);
-            if (!m_standing_wave && group.nameExists("stype")) {
-                TWIST::SolutionTypes stype = TWIST::SolutionTypes::regular;
-                ::deserialize(group, "stype", stype);
-                if (stype == TWIST::SolutionTypes::standingWave) {
-                    enableStandingWaveMode();
-                }
-            }
-        }
-        lwork = getLWork(m_nnodes, c_nstages, m_node);
-        m_work = (T *)malloc(lwork * sizeof(T));
+    Collocator::Collocator(const std::string &h5data_path, const std::string &branch_path, const int solution_index) : c_nstages(std::get<0>(GL_methods[extract_nstages(h5data_path, branch_path)])), c_A(std::get<1>(GL_methods[c_nstages])), c_b(std::get<2>(GL_methods[c_nstages])), c_c(std::get<3>(GL_methods[c_nstages])), c_P(std::get<4>(GL_methods[c_nstages])), c_chat(std::get<5>(GL_methods[c_nstages]))
+    {
+        H5::H5File file(h5data_path, H5F_ACC_RDONLY);
+        loadFromH5(file, branch_path, solution_index);
+    }
+
+    Collocator::Collocator(const H5::H5File &file, const int solution_index) : Collocator(file, "", solution_index)
+    {
+    }
+
+    Collocator::Collocator(const H5::H5File &file, const std::string &branch_path, const int solution_index) : c_nstages(std::get<0>(GL_methods[extract_nstages(file, branch_path)])), c_A(std::get<1>(GL_methods[c_nstages])), c_b(std::get<2>(GL_methods[c_nstages])), c_c(std::get<3>(GL_methods[c_nstages])), c_P(std::get<4>(GL_methods[c_nstages])), c_chat(std::get<5>(GL_methods[c_nstages]))
+    {
+        loadFromH5(file, branch_path, solution_index);
     }
 
     Collocator::~Collocator()
@@ -3159,70 +3146,99 @@ namespace TWIST
 
     void Collocator::serialize(const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const SolutionTypes solution_type, const FileType file_type)
     {
-        /*
-        // sizes of things
-        std::vector<std::pair<int, T>> m_diffusion;
-        */
-        hsize_t N;
-        H5::Group group;
+        const hsize_t N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
+
+        if (m_serialization_v1_compat) {
+            H5::Group group = m_serialization_file.createGroup(fmt::format("{}", m_serialization_index));
+            m_serialization_index++;
+
+            ::serialize<size_t>(group, "nnodes", m_nnodes);
+            ::serialize<double, 1>(group, "p", m_p, { m_np });
+            ::serialize<double, 1>(group, "state_curr", m_state_curr, { N });
+            ::serialize<double, 1>(group, "state_prev", m_state_prev, { N });
+            ::serialize<double, 1>(group, "state_next", m_state_next, { N });
+            ::serialize<double, 1>(group, "nullspacev", m_nullspacev, { N });
+            ::serialize<double, 1>(group, "ypold", m_ypold, { N });
+            ::serialize<double, 1>(group, "t", m_t, { m_nnodes });
+            ::serialize<double, 1>(group, "h", m_h, { m_nnodes - 1 });
+            ::serialize<uint64_t>(group, "stype", solution_type);
+            ::serialize<double>(group, "norm_wv", solutionNorm(true));
+            ::serialize<double>(group, "norm_nv", solutionNorm(false));
+            return;
+        }
+
+        const BranchType btype = m_standing_wave ? BranchType::standing : BranchType::periodic;
+
         if (m_serialization_index == -1) {
             m_serialization_index = 0;
-            std::vector<int> diffusion_indices;
-            std::vector<double> diffusion_coeffs;
-            const int ndiff = m_diffusion.size();
-            diffusion_indices.reserve(ndiff);
-            diffusion_coeffs.reserve(ndiff);
-
-            for (const auto &[index, coeff] : m_diffusion) {
-                diffusion_indices.emplace_back(index);
-                diffusion_coeffs.emplace_back(coeff);
-            }
+            m_serialization_append_summary = true;
 
             std::filesystem::path p_prefix(prefix);
-            if (prefix != "") {
+            if (!prefix.empty()) {
                 std::filesystem::create_directories(prefix);
             }
             std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
             std::filesystem::path p_fpath = p_prefix / p_name;
             m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
-            {
-                H5::Group group(m_serialization_file.createGroup("meta_data"));
-                const std::string program_argv{ get_program_argv() };
-                const std::string cwd = std::filesystem::current_path().string();
-                ::serialize<int>(group, "file_type", file_type);
-                ::serialize<char, 1>(group, "directory", cwd.c_str(), { cwd.size() });
-                ::serialize<char, 1>(group, "cmdline", program_argv.c_str(), { program_argv.size() });
-            }
-            H5::Group group(m_serialization_file.createGroup("basic_info"));
-            ::serialize<size_t>(group, "node", m_node);
-            ::serialize<size_t>(group, "np", m_np);
-            ::serialize<size_t>(group, "nparam", m_nparam);
-            ::serialize<size_t>(group, "nstages", c_nstages);
-            ::serialize<double>(group, "spatial_period", m_spatial_period);
-            ::serialize<int, 1>(group, "pmask", m_pmask, { (hsize_t)max_nparam });
-            ::serialize<char, 1>(group, "name", name.c_str(), { name.size() });
-            ::serialize<int, 1>(group, "diffusion_indices", diffusion_indices.data(), { (hsize_t)ndiff });
-            ::serialize<double, 1>(group, "diffusion_coeffs", diffusion_coeffs.data(), { (hsize_t)ndiff });
-            ::serialize<int>(group, "ndiff", ndiff);
-            ::serialize<double, 2>(group, "P", c_P, { (hsize_t)c_nstages, (hsize_t)c_nstages });
-            ::serialize<int>(group, "standing_wave", m_standing_wave ? 1 : 0);
+
+            const ModelMetadata meta = complete_model_metadata(m_model_meta, name, parameter_set, parameter, m_node, m_np, m_diffusion);
+            const int cont_idx = m_pmask[contNParam() - 1];
+            init_v2_file_header(m_serialization_file, meta, file_type, m_node, m_np, m_diffusion, 2.0 * m_spatial_period, cont_idx);
+
+            const std::string use_branch = m_serialization_branch.empty() ? "branch_0" : m_serialization_branch;
+            init_v2_branch_group(m_serialization_file, use_branch, btype, c_nstages, c_P, m_pmask, m_np, "", -1, 0, m_standing_wave);
+            m_serialization_branch_path = fmt::format("branches/{}", use_branch);
         }
-        N = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, max_nparam);
-        group = m_serialization_file.createGroup(fmt::format("{}", m_serialization_index));
+
+        H5::Group branch_grp = m_serialization_file.openGroup(m_serialization_branch_path);
+        H5::Group sols_grp = branch_grp.openGroup("solutions");
+        H5::Group group = sols_grp.createGroup(fmt::format("{}", m_serialization_index));
         m_serialization_index++;
 
-        ::serialize<size_t>(group, "nnodes", m_nnodes);
+        const double L = spatialPeriod();
+        const double norm_nv = solutionNorm(false);
+        const double norm_wv = solutionNorm(true);
+        const double param_val = getContinuationParameterValue();
+        const double c_val = waveSpeed();
+
+        write_attr_str(group, "solution_type", solution_type_name(solution_type));
+        write_attr<uint64_t>(group, "solution_type_id", (uint64_t)solution_type);
+        write_attr<double>(group, "wave_speed", c_val);
+        write_attr<double>(group, "parameter", param_val);
+        write_attr<double>(group, "domain_length", L);
+        write_attr<double>(group, "norm_l2", norm_nv);
+        write_attr<double>(group, "norm_l2_with_deriv", norm_wv);
+        write_attr<size_t>(group, "nnodes", m_nnodes);
+
+        const size_t npts = (m_nnodes - 1) * (c_nstages + 1) + 1;
+        std::vector<double> x_grid = plottablePoints();
+        for (double &xv : x_grid) {
+            xv *= L;
+        }
+
         ::serialize<double, 1>(group, "p", m_p, { m_np });
-        ::serialize<double, 1>(group, "state_curr", m_state_curr, { N });
-        ::serialize<double, 1>(group, "state_prev", m_state_prev, { N });
-        ::serialize<double, 1>(group, "state_next", m_state_next, { N });
-        ::serialize<double, 1>(group, "nullspacev", m_nullspacev, { N });
-        ::serialize<double, 1>(group, "ypold", m_ypold, { N });
-        ::serialize<double, 1>(group, "t", m_t, { m_nnodes });
-        ::serialize<double, 1>(group, "h", m_h, { m_nnodes - 1 });
-        ::serialize<uint64_t>(group, "stype", solution_type);
-        ::serialize<double>(group, "norm_wv", solutionNorm(true));
-        ::serialize<double>(group, "norm_nv", solutionNorm(false));
+        ::serialize<double, 1>(group, "x", x_grid.data(), { (hsize_t)npts });
+        ::serialize<double, 2>(group, "u", m_state_curr, { (hsize_t)npts, (hsize_t)m_node });
+
+        H5::Group solver_grp = group.createGroup("solver");
+        ::serialize<double, 1>(solver_grp, "t", m_t, { m_nnodes });
+        ::serialize<double, 1>(solver_grp, "h", m_h, { m_nnodes - 1 });
+        ::serialize<double, 1>(solver_grp, "state_prev", m_state_prev, { N });
+        ::serialize<double, 1>(solver_grp, "state_next", m_state_next, { N });
+        ::serialize<double, 1>(solver_grp, "nullspacev", m_nullspacev, { N });
+        ::serialize<double, 1>(solver_grp, "ypold", m_ypold, { N });
+
+        if (m_serialization_append_summary) {
+            BranchSummaryStep step;
+            step.parameter = param_val;
+            step.wave_speed = c_val;
+            step.domain_length = L;
+            step.norm_l2 = norm_nv;
+            step.solution_type = (int)solution_type;
+            step.n_unstable = -1;
+            step.p = m_p;
+            append_v2_branch_summary(branch_grp, btype, step, m_np);
+        }
     }
 
     void Collocator::setContinuationParameter(const int parnum)
@@ -3631,8 +3647,42 @@ namespace TWIST
 
     void Collocator::setSerializationFileAndIndex(H5::H5File &file, const int index)
     {
+        if (detect_archive_format(file) == ArchiveFormat::multi_branch_v2) {
+            const BranchInfo br = resolve_branch(file, std::nullopt);
+            setSerializationTarget(file, br.group_path, index, false);
+        }
+        else {
+            setSerializationTarget(file, "", index, false);
+        }
+    }
+
+    void Collocator::setSerializationTarget(H5::H5File &file, const std::string &branch_path, const int index, const bool append_summary)
+    {
         m_serialization_file = file;
         m_serialization_index = index;
+        m_serialization_branch_path = branch_path;
+        m_serialization_v1_compat = (detect_archive_format(file) == ArchiveFormat::legacy_v1);
+        m_serialization_append_summary = append_summary;
+    }
+
+    void Collocator::setModelMetadata(const ModelMetadata &meta)
+    {
+        m_model_meta = meta;
+    }
+
+    void Collocator::setSerializationBranchName(const std::string &branch_name)
+    {
+        m_serialization_branch = branch_name;
+    }
+
+    const ModelMetadata &Collocator::modelMetadata() const
+    {
+        return m_model_meta;
+    }
+
+    const std::string &Collocator::serializationBranchName() const
+    {
+        return m_serialization_branch;
     }
 
     void Collocator::enableStandingWaveMode()

@@ -46,19 +46,21 @@ void locate_all_branch_points(const std::string &file, TWIST::Collocator &colloc
 
 // NEW
 void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
 void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
-void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &collocator_cache);
-void locate_all_hopf_points_inplace_new(const std::string &file);
-void locate_all_branch_points_inplace_new(const std::string &file);
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &collocator_cache, const std::string &branch_group_path = "");
+void locate_all_hopf_points_inplace_new(const std::string &file, const std::string &branch_group_path = "");
+void locate_all_branch_points_inplace_new(const std::string &file, const std::string &branch_group_path = "");
 
 // Detection-only routines for standard traveling-wave Branch Points and Period-Doubling points
 SpatialFloquetPDInfo evaluate_spatial_floquet_pd(TWIST::Collocator &col);
-std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype = true);
-std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype = true);
+std::vector<StandardBifurcationBracket> detect_all_branch_points_inplace(const std::string &file, bool tag_stype = true, const std::string &branch_group_path = "");
+std::vector<StandardBifurcationBracket> detect_all_period_doubling_inplace(const std::string &file, bool tag_stype = true, const std::string &branch_group_path = "");
 
 // Standing wave (c = 0) detection and location along traveling-wave continuation branches
 bool locate_standing_wave_from_pair(const TWIST::Collocator &col1, const TWIST::Collocator &col2, bool is_bracket, TWIST::Collocator &result_out);
-std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file);
+std::vector<StandardBifurcationBracket> locate_all_standing_waves_inplace(const std::string &file, const std::string &branch_group_path = "");
 
 // Modulating wave (Floquet) postprocessing
 void evaluate_floquet_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
