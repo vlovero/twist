@@ -173,49 +173,7 @@ install(TARGETS twist)
 # define any test execs ##############################################################
 # ####################################################################################
 if(BUILD_TESTS)
-    if(NOT DEFINED ENV{TWIST_TESTS})
-        # compile ALL tests
-        set(WHICH_TESTS
-            roc
-            test_colmat
-            test_dggev4
-            test_N
-            test_twist
-            test_spacetime_dae
-            test_periodic_ks
-            test_radau_ivp_init
-            test_radau_dg_sim
-            test_bp_pd_detection
-            test_standing_wave
-            test_h5_branches
-        )
-        if(WITH_LOCAL_CONTINUATION)
-            list(APPEND WHICH_TESTS test_local_cont)
-        endif()
-        if(WITH_TRAVELING_PULSE)
-            list(APPEND WHICH_TESTS test_pulse)
-        endif()
-    else()
-        set(WHICH_TESTS $ENV{TWIST_TESTS})
-    endif()
-
-    foreach(test_name ${WHICH_TESTS})
-        if(NOT EXISTS "${CMAKE_SOURCE_DIR}/test/${test_name}.cpp")
-            message("${test_name} is not a valid test")
-            continue()
-        endif()
-
-        add_executable(${test_name} "${CMAKE_SOURCE_DIR}/test/${test_name}.cpp")
-
-        # target_compile_options(${test_name} PRIVATE -O3)
-        target_compile_definitions(${test_name} PUBLIC PYTHON_EXEC="${PYTHON_EXEC}")
-        target_link_libraries(${test_name} OpenMP::OpenMP_CXX)
-        target_link_libraries(${test_name} ${TWIST_STATIC_LIBS})
-        target_link_libraries(${test_name} _twistlib)
-        target_include_directories(${test_name} PUBLIC "${CMAKE_SOURCE_DIR}/include")
-        target_include_directories(${test_name} SYSTEM PUBLIC "${CMAKE_SOURCE_DIR}/build/include")
-        target_include_directories(${test_name} SYSTEM PUBLIC "${CMAKE_SOURCE_DIR}/build/include/magic_enum")
-    endforeach()
+    add_subdirectory(test)
 endif()
 
 # ####################################################################################

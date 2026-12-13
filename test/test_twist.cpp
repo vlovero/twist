@@ -1,277 +1,74 @@
 #include "argparse/argparse.hpp"
-#include "cli/colors.h"
-#include "fmt/core.h"
-#include "libloader.h"
 #include "shared.h"
+#include "suites.h"
+#include "test_framework.h"
+#include "test_process.h"
 
-#include <filesystem>
-#include <string_view>
+#include <string>
+#include <vector>
 
-#ifdef _WIN32
-#define popen _popen
-#define pclose _pclose
+namespace
+{
+    /**
+     * @brief Command-line options for the unified twist test driver.
+     */
+    struct TestTwistArgs : public argparse::Args
+    {
+        std::string &twist = arg("twist", "path to the twist executable (auto-detected if omitted)").set_default("");
+        std::vector<std::string> &suites = kwarg("s,suite", "run only the named test suite(s)").set_default(std::vector<std::string>{}).multi_argument();
+        std::string &filter = kwarg("f,filter", "run only tests whose suite/name contains this substring").set_default("");
+        bool &list = flag("l,list", "list all available test suites and test cases").set_default(false);
+        bool &verbose = flag("v,verbose", "show full diagnostic output for all tests").set_default(false);
+        bool &fail_fast = flag("fail-fast", "stop immediately after the first failing test").set_default(false);
+
+        int run() override
+        {
+            const char *argv0 = (get_program_raw_argv() != nullptr) ? get_program_raw_argv()[0] : nullptr;
+            (void)TWIST::Tests::ensure_repo_root_cwd(argv0);
+
+            const std::string twist_bin = TWIST::Tests::find_twist_binary(twist, argv0);
+
+            // Collect all compiled test suites from the _twist_tests library
+            std::vector<TWIST::Tests::TestSuite> all_suites;
+            all_suites.push_back(TWIST::Tests::make_cli_suite());
+            all_suites.push_back(TWIST::Tests::make_h5_branches_suite());
+            all_suites.push_back(TWIST::Tests::make_colmat_suite());
+            all_suites.push_back(TWIST::Tests::make_krylov_suite());
+            all_suites.push_back(TWIST::Tests::make_spacetime_dg_suite());
+            all_suites.push_back(TWIST::Tests::make_spacetime_solvers_suite());
+            all_suites.push_back(TWIST::Tests::make_radau_ivp_init_suite());
+            all_suites.push_back(TWIST::Tests::make_radau_dg_sim_suite());
+            all_suites.push_back(TWIST::Tests::make_standing_wave_suite());
+            all_suites.push_back(TWIST::Tests::make_bp_pd_suite());
+#ifdef TWIST_INCLUDE_LOCAL_CONTINUATION
+            all_suites.push_back(TWIST::Tests::make_local_cont_suite());
+#endif
+#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+            all_suites.push_back(TWIST::Tests::make_pulse_suite());
 #endif
 
-namespace Tests
-{
-    constexpr std::string_view fhn_json_source = "{\"name\": \"__twist_test_model_fhn\", \"system\": {\"v\": \"f(v) - w\", \"w\": \"eps * (v - gamma * w)\"}, \"params\": [\"alpha\", \"gamma\", \"eps\"], \"aux\": {\"f(v)\": \"v * (v - alpha) * (1 - v)\"}, \"diffusion\": {\"v\": 1.0}, \"spatial_period\": 200.0, \"rest_state\": [0, 0], \"parameter_sets\": {\"default\": {\"alpha\": 0.25, \"gamma\": 5.0, \"eps\": 0.003}}}";
+            TWIST::Tests::RunOptions opts;
+            opts.suites = suites;
+            opts.filter = filter;
+            opts.verbose = verbose;
+            opts.fail_fast = fail_fast;
+            opts.list_only = list;
 
-    class Context
-    {
-        const char *program_path = nullptr;
-        FILE *temp_json_file = nullptr;
-        std::filesystem::path temp_file_path;
-        std::string temp_file_str;
-        std::vector<std::string_view> files_to_delete;
-
-    public:
-        Context(const char *program_path) : program_path(program_path)
-        {
-            const std::string lib_path = fmt::format(".cache/models/lib/__twist_test_model_fhn{}", TWIST_LIB_EXT);
-            // delete library before running test if test has already been run
-            if (std::filesystem::exists(lib_path)) {
-                std::filesystem::remove(lib_path);
+            if (opts.list_only) {
+                TWIST::Tests::TestRunner::listTests(all_suites, opts);
+                return 0;
             }
-            temp_file_path = std::filesystem::temp_directory_path() / "__twist_test_model_fhn.json";
-            temp_file_str = temp_file_path.string();
 
-            // write source data to temp file
-            temp_json_file = fopen(temp_file_str.c_str(), "w");
-            fwrite(fhn_json_source.data(), 1, fhn_json_source.size(), temp_json_file);
-            fclose(temp_json_file);
-            temp_json_file = nullptr;
-        }
-
-        ~Context()
-        {
-            std::filesystem::remove(temp_file_path);
-            std::filesystem::remove(fmt::format(".cache/models/lib/__twist_test_model_fhn{}", TWIST_LIB_EXT));
-            std::filesystem::remove(".cache/models/src/__twist_test_model_fhn.cpp");
-            for (const auto &path : files_to_delete) {
-                std::filesystem::remove(path);
-            }
-        }
-
-        void addFile(const std::string_view &path)
-        {
-            files_to_delete.emplace_back(path);
-        }
-
-        auto program() const
-        {
-            return program_path;
-        }
-
-        const char *cpath() const
-        {
-            return temp_file_str.c_str();
+            TWIST::Tests::TestContext ctx(twist_bin, opts.verbose);
+            const TWIST::Tests::RunSummary summary = TWIST::Tests::TestRunner::run(all_suites, ctx, opts);
+            return (summary.failed == 0) ? 0 : 1;
         }
     };
-
-    namespace Build
-    {
-
-        int run(const Context &context)
-        {
-            int code = 0;
-
-
-            int chr;
-            FILE *process = nullptr;
-            std::string cmd = fmt::format("{} build {}", context.program(), context.cpath());
-            process = popen(cmd.c_str(), "r");
-
-            if (process == NULL) {
-                return -1;
-            }
-
-            while ((chr = fgetc(process)) != EOF) {
-            }
-
-            return code;
-        }
-    } // namespace Build
-
-    namespace Initialize
-    {
-        int run(const Context &context)
-        {
-            int chr;
-            FILE *process = nullptr;
-            std::string cmd = fmt::format("{} initialize {} --time-ode 500 --time-pde 4000", context.program(), context.cpath());
-            process = popen(cmd.c_str(), "r");
-
-            if (process == NULL) {
-                return -1;
-            }
-
-            while ((chr = fgetc(process)) != EOF) {
-            }
-
-            return pclose(process);
-        }
-    } // namespace Initialize
-
-    namespace Solve
-    {
-        int run(const Context &context)
-        {
-            FILE *process = nullptr;
-            int code, chr;
-            std::ostringstream stream;
-            std::string content;
-            std::string cmd = fmt::format("{} solve {} --solve-init", context.program(), context.cpath());
-            process = popen(cmd.c_str(), "r");
-
-            if (process == NULL) {
-                return -1;
-            }
-
-            // read output
-            while ((chr = fgetc(process)) != EOF) {
-                stream << chr;
-            }
-
-            code = pclose(process);
-
-            if (code) {
-                return code;
-            }
-
-            content = stream.str();
-
-            if (code) {
-                return 1;
-            }
-            // check for failure messages
-            return content.find("failed") != std::string::npos;
-        }
-    } // namespace Solve
-
-    namespace Continuation
-    {
-        int run(Context &context)
-        {
-            int chr;
-            FILE *process = nullptr;
-            std::string cmd = fmt::format("{} continuation {} --solve-min-nodes 20 -b -p sps --parmin 0 --parmax 1 --ds 1e-2 --dsmax 0.1 --dsmin 1e-6", context.program(), context.cpath());
-            process = popen(cmd.c_str(), "r");
-
-            if (process == NULL) {
-                return -1;
-            }
-
-            context.addFile(".cache/continuation_data/__twist_test_model_fhn-default-sps-latest.h5");
-
-            while ((chr = fgetc(process)) != EOF) {
-            }
-
-            return pclose(process);
-        }
-    } // namespace Continuation
-
-    namespace Postprocess
-    {
-        namespace Spectrum
-        {
-            int run(const Context &context)
-            {
-                int chr;
-                FILE *process = nullptr;
-                std::string cmd = fmt::format("{} postprocess .cache/continuation_data/__twist_test_model_fhn-default-sps-latest.h5 -s", context.program());
-                process = popen(cmd.c_str(), "r");
-
-                if (process == NULL) {
-                    return -1;
-                }
-
-                while ((chr = fgetc(process)) != EOF) {
-                }
-
-                return pclose(process);
-            }
-        } // namespace Spectrum
-
-        namespace Bifurcations
-        {
-            int run(const Context &context)
-            {
-                int chr;
-                FILE *process = nullptr;
-                std::string cmd = fmt::format("{} postprocess .cache/continuation_data/__twist_test_model_fhn-default-sps-latest.h5 -b -w saddle hopf", context.program());
-                process = popen(cmd.c_str(), "r");
-
-                if (process == NULL) {
-                    return -1;
-                }
-
-                while ((chr = fgetc(process)) != EOF) {
-                }
-
-                return pclose(process);
-            }
-        } // namespace Bifurcations
-    } // namespace Postprocess
-
-    void run()
-    {
-        int code;
-        const char *program_path = get_program_raw_argv()[0];
-        Context context(program_path);
-
-        fmt::print("Testing: build ");
-        fflush(stdout);
-        code = Build::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-        if (code) {
-            return;
-        }
-
-        fmt::print("Testing: initialize ");
-        fflush(stdout);
-        code = Initialize::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-        if (code) {
-            return;
-        }
-
-        fmt::print("Testing: solve ");
-        fflush(stdout);
-        code = Solve::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-
-        fmt::print("Testing: continuation ");
-        fflush(stdout);
-        code = Continuation::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-
-        fmt::print("Testing: spectra ");
-        fflush(stdout);
-        code = Postprocess::Spectrum::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-
-        fmt::print("Testing: bifurcations ");
-        fflush(stdout);
-        code = Postprocess::Bifurcations::run(context);
-        fmt::println("{}[{}]" COLOR_RESET, code ? COLOR_RED : COLOR_GREEN, code ? "FAILED" : "PASSED");
-    }
-} // namespace Tests
-
-struct TestTWIST : public argparse::Args
-{
-    std::string &twist = arg("twist", "path to the twist executable");
-
-    int run() override
-    {
-        char *args[] = { twist.data(), NULL };
-        set_program_args(1, args);
-        Tests::run();
-        return 0;
-    }
-};
+} // namespace
 
 int main(int argc, char **argv)
 {
-    auto args = argparse::parse<TestTWIST>(argc, argv, true);
+    set_program_args(argc, argv);
+    auto args = argparse::parse<TestTwistArgs>(argc, argv, true);
     return args.run();
 }
