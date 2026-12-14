@@ -3,6 +3,7 @@
 #include "preprocess/lsoda.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace TWIST::Tests::Models
@@ -92,6 +93,21 @@ namespace TWIST::Tests::Models
                 out[1 * nparam + i] = sps * r / FHN_D;
                 out[2 * nparam + i] = -sps * f2 / (c * c);
             }
+            else if (pid == 1) {
+                out[0 * nparam + i] = 0.0;
+                out[1 * nparam + i] = sps * v * (1.0 - v) / FHN_D;
+                out[2 * nparam + i] = 0.0;
+            }
+            else if (pid == 2) {
+                out[0 * nparam + i] = 0.0;
+                out[1 * nparam + i] = 0.0;
+                out[2 * nparam + i] = -sps * eps * w / c;
+            }
+            else if (pid == 3) {
+                out[0 * nparam + i] = 0.0;
+                out[1 * nparam + i] = 0.0;
+                out[2 * nparam + i] = sps * (v - gamma * w) / c;
+            }
             else if (pid == 4) {
                 out[0 * nparam + i] = r;
                 out[1 * nparam + i] = (c * r - f1) / FHN_D;
@@ -103,6 +119,55 @@ namespace TWIST::Tests::Models
                 out[2 * nparam + i] = 0.0;
             }
         }
+    }
+
+    void fhn_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out)
+    {
+        const double v = z[0];
+        const double c = p[0];
+        const double alpha = p[1];
+        const double gamma = p[2];
+        const double eps = p[3];
+        const double sps = p[4];
+        const double df1_dv = -3.0 * v * v + 2.0 * (1.0 + alpha) * v - alpha;
+
+        memset(out, 0, (size_t)nparam * 9 * sizeof(double));
+        for (int i = 0; i < nparam; i++) {
+            double *blk = &out[(size_t)i * 9];
+            const int pid = pmask[i];
+            if (pid == 0) {
+                blk[4] = sps / FHN_D;
+                blk[6] = -sps * eps / (c * c);
+                blk[8] = sps * eps * gamma / (c * c);
+            }
+            else if (pid == 1) {
+                blk[3] = -sps * (2.0 * v - 1.0) / FHN_D;
+            }
+            else if (pid == 2) {
+                blk[8] = -sps * eps / c;
+            }
+            else if (pid == 3) {
+                blk[6] = sps / c;
+                blk[8] = -sps * gamma / c;
+            }
+            else if (pid == 4) {
+                blk[1] = 1.0;
+                blk[3] = -df1_dv / FHN_D;
+                blk[4] = c / FHN_D;
+                blk[5] = 1.0 / FHN_D;
+                blk[6] = eps / c;
+                blk[8] = -eps * gamma / c;
+            }
+        }
+    }
+
+    void fhn_fhess_vec(const double *z, const double *p, const double *vec, double *out)
+    {
+        const double v = z[0];
+        const double alpha = p[1];
+        const double sps = p[4];
+        memset(out, 0, 9 * sizeof(double));
+        out[3] = sps * (6.0 * v - 2.0 * (1.0 + alpha)) * vec[0] / FHN_D;
     }
 
     void generate_fhn_ode_pulse(const size_t Nx, const double tf_ode, const double *p, std::vector<double> &x_out, std::vector<double> &y_out)

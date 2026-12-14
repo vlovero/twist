@@ -445,9 +445,16 @@ namespace TWIST::Tests
             { "moving_equilibrium_continuation", PulseTests::test_moving_equilibrium_continuation, false },
             { "stiff_asymmetric_auto_init", PulseTests::test_stiff_asymmetric_auto_init, false },
             { "saddle_focus_auto_init", PulseTests::test_saddle_focus_auto_init, false },
+            { "spectra_poschl_teller_exact", PulseTests::test_spectra_poschl_teller_exact, false },
+            { "spectra_solver_strategies", PulseTests::test_spectra_solver_strategies, false },
+            { "spectra_fhn_fast_vs_slow_fold", PulseTests::test_spectra_fhn_fast_vs_slow_fold, false },
+            { "spectra_postprocess_hdf5", PulseTests::test_spectra_postprocess_hdf5, false },
             { "compiled_fhn_and_perf", PulseTests::test_compiled_fhn_and_perf, false },
             { "radau_ivp_initialization", PulseTests::test_radau_ivp_initialization, false },
             { "compiled_br_lca_end_to_end", PulseTests::test_compiled_br_lca_end_to_end, false },
+            { "compiled_tp06_end_to_end", PulseTests::test_compiled_tp06_end_to_end, false },
+            { "compiled_tnnp_full_end_to_end", PulseTests::test_compiled_tnnp_full_end_to_end, false },
+            { "compiled_ap_multidiff_pulse", PulseTests::test_compiled_ap_multidiff_pulse, false },
             },
         };
     }

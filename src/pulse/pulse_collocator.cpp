@@ -1058,9 +1058,15 @@ namespace TWIST::Pulse
         if (m_nullspacev[idx_sps_init] < 0.0) {
             flipNullspaceDirection();
         }
+        // Scale dsmax with sqrt(N_y / 1000) so pseudo-arclength step bounds correspond to a
+        // mesh- and dimension-independent RMS state increment on large models.
+        auto rms_dsmax_scale = [&]() -> double {
+            const size_t N_y = getNumberOfUnknowns(m_nnodes, c_nstages, m_node, 0);
+            return std::max(1.0, std::sqrt((double)N_y / 1000.0));
+        };
 
         const double sps0 = m_p[m_sps_idx];
-        ContinuationBounds bounds{ std::max(0.1 * sps0, 0.05), 1e-6, std::max(0.35 * sps0, 0.5), 0.5 * sps0, std::max(200.0 * sps0, sps0 + 500.0), geps_use, solve_min_nodes, solve_max_nodes, 1 };
+        ContinuationBounds bounds{ std::max(0.1 * sps0, 0.05), 1e-6, std::max(0.35 * sps0, 0.5) * rms_dsmax_scale(), 0.5 * sps0, std::max(200.0 * sps0, sps0 + 500.0), geps_use, solve_min_nodes, solve_max_nodes, 1 };
 
         double min_d0 = m_init.d0;
         double min_d1 = m_init.d1;
@@ -1074,7 +1080,7 @@ namespace TWIST::Pulse
             const double sps_prev = m_p[m_sps_idx];
             const double c_prev = waveSpeed();
 
-            bounds.dsmax = std::max(0.35 * sps_prev, 0.5);
+            bounds.dsmax = std::max(0.35 * sps_prev, 0.5) * rms_dsmax_scale();
             if (bounds.ds <= 0.0) {
                 bounds.ds = std::abs(bounds.ds);
             }
@@ -1110,7 +1116,7 @@ namespace TWIST::Pulse
             }
 
             onStepAccepted();
-            bounds.dsmax = std::max(0.35 * sps_new, 0.5);
+            bounds.dsmax = std::max(0.35 * sps_new, 0.5) * rms_dsmax_scale();
             bounds.ds = std::min(std::abs(bounds.ds), bounds.dsmax);
 
             // Discretization noise-floor guard

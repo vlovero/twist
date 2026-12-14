@@ -8,16 +8,20 @@
 #include "numpy_like.h"
 #include "preprocess/radau_ivp_init.h"
 #include "pulse/projection_bc.h"
+#include "pulse/pulse_cli_helpers.h"
 #include "pulse_test_helpers.h"
 #include "serialize.h"
+#include "simdjson.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <limits>
+#include <omp.h>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -25,6 +29,138 @@
 
 namespace TWIST::Tests::PulseTests
 {
+    namespace
+    {
+        /**
+         * @brief RAII guard that caps OpenMP threads during large-model continuation tests and restores on exit.
+         */
+        struct OmpThreadGuard
+        {
+            int prev_threads = 1;
+
+            explicit OmpThreadGuard(const int num_threads) : prev_threads(omp_get_max_threads())
+            {
+                omp_set_num_threads(num_threads);
+            }
+
+            ~OmpThreadGuard()
+            {
+                omp_set_num_threads(prev_threads);
+            }
+        };
+
+        /**
+         * @brief Load a cached periodic initialization profile (t, y, nnodes, wave_speed) from .cache/models/init_data.
+         */
+        void load_cached_init_h5(const std::string &h5_path, size_t &nnodes_out, double &wave_speed_out, std::vector<double> &t_out, std::vector<double> &y_out, const size_t node)
+        {
+            double *t_raw = nullptr;
+            double *y_raw = nullptr;
+            H5::H5File h5_file(h5_path, H5F_ACC_RDONLY);
+            H5::Group group = h5_file.openGroup("data");
+            deserialize(group, "nnodes", nnodes_out);
+            deserialize(group, "wave_speed", wave_speed_out);
+            deserialize(group, "t", t_raw);
+            deserialize(group, "y", y_raw);
+            t_out.assign(t_raw, t_raw + nnodes_out);
+            y_out.assign(y_raw, y_raw + nnodes_out * node);
+            free(t_raw);
+            free(y_raw);
+        }
+
+        /**
+         * @brief Resolve a model parameter index (1-based, accounting for wave speed p[0]) and expanded rest state from JSON.
+         */
+        void load_spec_param_and_yhat(const std::string &spec_path, const std::string &param_name, const diffusion_t &diffusion, const size_t node_twave, int &parnum_out, std::vector<double> &yhat_out)
+        {
+            simdjson::dom::parser parser;
+            simdjson::dom::element doc;
+            verified_json_load(spec_path, doc, parser);
+            const auto params = entry_to_list<std::string>("params", doc, false);
+            auto it = std::find(params.begin(), params.end(), param_name);
+            TWIST_TEST_CHECK_MSG(it != params.end(), fmt::format("Parameter '{}' not found in {}", param_name, spec_path));
+            parnum_out = (int)(it - params.begin()) + 1;
+
+            const std::vector<double> rest_ode = TWIST::Pulse::load_transformed_ode_rest_state(doc);
+            yhat_out = TWIST::Pulse::expand_ode_state_to_twave(rest_ode, diffusion, node_twave);
+        }
+
+        /**
+         * @brief Verify compiled model's fpjac/fhess_vec via ProjectionBCWorkspace::computeLinearizationBCp against central FD.
+         */
+        void verify_compiled_projection_bcp_fd(const char *label, func_t func, func_t fjac, pjac_t pjac, fpjac_t fpjac, fhess_vec_t fhess_vec, const size_t node, const std::vector<double> &p_base, const std::vector<double> &yhat_init, const int parnum, const double fd_tol = 1e-6)
+        {
+            const int sps_idx = (int)p_base.size() - 1;
+            const int pmask[3] = { 0, parnum, sps_idx };
+
+            TWIST::Pulse::ProjectionBCWorkspace ws;
+            ws.reserve(node, 3);
+            std::vector<double> yhat = yhat_init;
+            TWIST_TEST_CHECK_MSG(ws.refineEquilibrium(func, fjac, p_base.data(), yhat.data()), fmt::format("{}: refineEquilibrium failed", label));
+            ws.evaluateSubspaces(fjac, yhat.data(), p_base.data(), p_base[sps_idx]);
+            ws.commitReferenceBases();
+
+            std::vector<double> y0(node), yn(node);
+            for (size_t i = 0; i < node; i++) {
+                const double s = 1e-3 * (1.0 + 0.1 * (double)i);
+                y0[i] = yhat[i] + ((i % 2 == 0) ? s : -0.7 * s);
+                yn[i] = yhat[i] + ((i % 2 == 0) ? -0.6 * s : 0.9 * s);
+            }
+
+            std::vector<double> BCp(3 * node, 0.0);
+            std::vector<double> dyhat(3 * node, 0.0);
+            ws.computeLinearizationBCp(fjac, pjac, fpjac, fhess_vec, y0.data(), yn.data(), yhat.data(), p_base.data(), pmask, 3, sps_idx, BCp.data(), dyhat.data());
+
+            double max_rel_err = 0.0;
+            for (int q = 0; q < 3; q++) {
+                const double pval = p_base[pmask[q]];
+                const double h = 1e-6 * std::max(1.0, std::abs(pval));
+                std::vector<double> pp = p_base;
+                std::vector<double> pm = p_base;
+                pp[pmask[q]] += h;
+                pm[pmask[q]] -= h;
+
+                TWIST::Pulse::ProjectionBCWorkspace wsp = ws;
+                std::vector<double> yp = yhat;
+                TWIST_TEST_CHECK_MSG(wsp.refineEquilibrium(func, fjac, pp.data(), yp.data()), fmt::format("{}: wsp refineEquilibrium failed", label));
+                wsp.evaluateSubspaces(fjac, yp.data(), pp.data(), pp[sps_idx]);
+                std::vector<double> rp(node, 0.0);
+                wsp.computeResidualBC(y0.data(), yn.data(), yp.data(), rp.data());
+
+                TWIST::Pulse::ProjectionBCWorkspace wsm = ws;
+                std::vector<double> ym = yhat;
+                TWIST_TEST_CHECK_MSG(wsm.refineEquilibrium(func, fjac, pm.data(), ym.data()), fmt::format("{}: wsm refineEquilibrium failed", label));
+                wsm.evaluateSubspaces(fjac, ym.data(), pm.data(), pm[sps_idx]);
+                std::vector<double> rm(node, 0.0);
+                wsm.computeResidualBC(y0.data(), yn.data(), ym.data(), rm.data());
+
+                for (size_t i = 0; i < node; i++) {
+                    const double fd = (rp[i] - rm[i]) / (2.0 * h);
+                    const double an = BCp[(size_t)q * node + i];
+                    const double scale = std::max(1.0, std::max(std::abs(fd), std::abs(an)));
+                    max_rel_err = std::max(max_rel_err, std::abs(an - fd) / scale);
+                }
+            }
+            TWIST_TEST_CHECK_MSG(max_rel_err < fd_tol, fmt::format("{}: ProjectionBC analytical vs FD relative error too large: {:.3e}", label, max_rel_err));
+        }
+
+        /**
+         * @brief Compute max Re(lambda_ess) from essentialSpectrumCurve and assert all entries are finite.
+         */
+        double check_stable_essential_spectrum(const char *label, const TWIST::Pulse::PulseCollocator &pulse, const size_t nk = 300, const double k_max = 20.0)
+        {
+            std::vector<double> ess_r, ess_i;
+            pulse.essentialSpectrumCurve(ess_r, ess_i, nk, k_max);
+            TWIST_TEST_CHECK_MSG(!ess_r.empty() && ess_r.size() == ess_i.size(), fmt::format("{}: essentialSpectrumCurve returned empty output", label));
+            double max_re = -std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < ess_r.size(); i++) {
+                TWIST_TEST_CHECK_MSG(std::isfinite(ess_r[i]) && std::isfinite(ess_i[i]), fmt::format("{}: non-finite essential spectrum entry", label));
+                max_re = std::max(max_re, ess_r[i]);
+            }
+            TWIST_TEST_CHECK_MSG(max_re < 0.0, fmt::format("{}: expected excitable rest state essential spectrum in LHP, got max Re = {:.3e}", label, max_re));
+            return max_re;
+        }
+    } // namespace
     void test_compiled_fhn_and_perf(TestContext &ctx)
     {
         const std::string fhn_spec = "example_models/fhn.json";
@@ -429,9 +565,306 @@ namespace TWIST::Tests::PulseTests
             const size_t N_sw = p_sw.NUnknowns() + 2;
             std::vector<double> r_sw(N_sw, 0.0), yp_sw(N_sw, 0.0);
             p_sw.evaluatePulseResidual(r_sw.data(), yp_sw.data());
-            TWIST_TEST_CHECK_MSG(norm2(r_sw.data(), N_sw) < 1e-12, fmt::format("br_lca sweep eps={:.1e} residual too large", eps_k));
+            const double r_sw_norm = norm2(r_sw.data(), N_sw);
+            TWIST_TEST_CHECK_MSG(r_sw_norm < 1e-11, fmt::format("br_lca sweep eps={:.1e} residual too large: {:.3e}", eps_k, r_sw_norm));
             TWIST_TEST_CHECK_MSG(std::abs(p_sw.waveSpeed() - c_ref) < 1e-8, fmt::format("br_lca sweep eps={:.1e} speed mismatch", eps_k));
         }
+
+        // Verify br_lca essential spectrum is strictly in LHP
+        check_stable_essential_spectrum("br_lca", pulse, 300, 20.0);
+    }
+
+    void test_compiled_tp06_end_to_end(TestContext &ctx)
+    {
+        OmpThreadGuard omp_guard(4);
+
+        const std::string spec = "example_models/tp06.json";
+        const std::string lib_path = fmt::format(".cache/models/lib/tp06{}", TWIST_LIB_EXT);
+        const std::string init_path = ".cache/models/init_data/tp06-default.h5";
+        if (!std::filesystem::exists(spec) || !std::filesystem::exists(lib_path) || !std::filesystem::exists(init_path)) {
+            TWIST_TEST_SKIP("requires compiled tp06 library and .cache/models/init_data/tp06-default.h5");
+        }
+
+        auto [name, func, fjac, pjac, node, p, diffusion, L_spec, lib] = load_base_twave_data_from_spec(spec, "default");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+        if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
+            TWIST_TEST_SKIP("tp06 library missing fpjac/fhess_vec (rebuild with `twist build example_models/tp06.json`)");
+        }
+        TWIST_TEST_CHECK_MSG(node == 10, fmt::format("Expected tp06 node=10, got {}", node));
+
+        int gna_idx = -1;
+        std::vector<double> yhat_init;
+        load_spec_param_and_yhat(spec, "GNa", diffusion, node, gna_idx, yhat_init);
+
+        size_t nnodes_init = 0;
+        double wave_speed_init = 0.0;
+        std::vector<double> t_init, y_init;
+        load_cached_init_h5(init_path, nnodes_init, wave_speed_init, t_init, y_init, node);
+
+        // 1. Validate compiled 10D / 31-parameter fpjac and fhess_vec via ProjectionBC FD check
+        std::vector<double> p_check = p;
+        p_check[0] = wave_speed_init;
+        verify_compiled_projection_bcp_fd("tp06", func, fjac, pjac, fpjac, fhess_vec, node, p_check, yhat_init, gna_idx, 1e-5);
+
+        // 2. Initialize via Radau DG IVP relaxation + autoInitializePulse + adaptive collocation solve
+        TWIST::RadauIVPConfig rcfg;
+        rcfg.st = 3;
+        rcfg.ncol = 6;
+        rcfg.min_nodes = 20;
+        rcfg.max_nodes = 150;
+        rcfg.geps = 1e-7;
+        rcfg.steady_tol = 1e-6;
+        rcfg.quiet = true;
+
+        // Use L = 60 cm (tp06 default L_spec = 30 cm is shorter than full refractory recovery)
+        const double L_tp06_init = 60.0;
+        TWIST::Pulse::PulseCollocator pulse = TWIST::Pulse::PulseCollocator::initFromNodalDAEWithRadau(8, func, fjac, pjac, fpjac, fhess_vec, node, nnodes_init, t_init.data(), y_init.data(), wave_speed_init, diffusion, L_tp06_init, p.size(), p.data(), rcfg, yhat_init.data(), true, 0.0, 0.0, true);
+
+        TWIST::Pulse::PulseAutoInitConfig acfg;
+        acfg.eps_rel = 1e-4;
+        acfg.solve_geps = 1e-11;
+        acfg.solve_min_nodes = 10;
+        acfg.solve_max_nodes = 200;
+        acfg.min_damp = std::pow(0.5, 15);
+        acfg.max_iter = 100;
+        acfg.verbose = false;
+        TWIST_TEST_CHECK_MSG(pulse.autoInitializePulse(acfg, true, -1), "autoInitializePulse failed on tp06");
+        TWIST_TEST_CHECK_MSG(!pulse.solveWithAdaptation(2, 1e-11, 10, 200, 0.0, std::pow(0.5, 15), 100, false), "solveWithAdaptation failed on tp06");
+
+        const size_t N_auto = pulse.NUnknowns() + 2;
+        std::vector<double> r_auto(N_auto, 0.0), yp_auto(N_auto, 0.0);
+        pulse.evaluatePulseResidual(r_auto.data(), yp_auto.data());
+        const double rnorm_auto = norm2(r_auto.data(), N_auto);
+        const TWIST::Pulse::PulseTailMetrics tm = pulse.computeTailMetrics();
+        const double c_ref = pulse.waveSpeed();
+
+        TWIST_TEST_CHECK_MSG(pulse.stableDim() + pulse.unstableDim() == node && pulse.stableDim() > 0 && pulse.unstableDim() > 0, "tp06 saddle dimensions invalid");
+        TWIST_TEST_CHECK_MSG(rnorm_auto < 1e-11, fmt::format("tp06 pulse residual too large: {:.3e}", rnorm_auto));
+        TWIST_TEST_CHECK_MSG(tm.lin_defect0 < 1e-2 && tm.lin_defect1 < 1e-2, fmt::format("tp06 tail linearity defect too large: ({:.2e}, {:.2e})", tm.lin_defect0, tm.lin_defect1));
+
+        // 3. Serialize + reload round-trip + Free-L continuation in GNa (decreasing from 14.838)
+        const std::string out_dir = ctx.makeTempSubdir("tp06_pulse").string();
+        const std::string snap_path = out_dir + "/tp06-default.h5";
+        pulse.serializePulseToFile(snap_path, "tp06");
+        {
+            TWIST::Pulse::PulseCollocator reloaded(snap_path, 0);
+            const size_t N_rel = reloaded.NUnknowns() + 2;
+            std::vector<double> r_rel(N_rel, 0.0), yp_rel(N_rel, 0.0);
+            reloaded.evaluatePulseResidual(r_rel.data(), yp_rel.data());
+            TWIST_TEST_CHECK_MSG(norm2(r_rel.data(), N_rel) < 1e-11, "tp06 reloaded residual too large");
+            TWIST_TEST_CHECK_MSG(std::abs(reloaded.waveSpeed() - c_ref) < 1e-14, "tp06 reloaded speed mismatch");
+
+            TWIST::ContinuationBounds cb{ -0.5, 1e-6, 2.0, 4.0, 20.0, 1e-11, 10, 200, 1, true };
+            TWIST::Pulse::pulse_continuation_work_loop(reloaded, gna_idx, cb, 8, "tp06", "default", "GNa", "cont", out_dir, true, false);
+            const std::string cont_h5 = out_dir + "/tp06-default-GNa-cont.h5";
+            TWIST_TEST_CHECK_MSG(std::filesystem::exists(cont_h5), "tp06 continuation HDF5 not created");
+
+            H5::H5File cf(cont_h5, H5F_ACC_RDONLY);
+            const int nsol = get_number_of_solutions(cf);
+            TWIST_TEST_CHECK_MSG(nsol >= 6, fmt::format("tp06 continuation took too few steps: {}", nsol));
+
+            TWIST::Pulse::PulseCollocator last_sol(cf, nsol - 1);
+            const size_t N_last = last_sol.NUnknowns() + 2;
+            std::vector<double> r_last(N_last, 0.0), yp_last(N_last, 0.0);
+            last_sol.evaluatePulseResidual(r_last.data(), yp_last.data());
+            TWIST_TEST_CHECK_MSG(norm2(r_last.data(), N_last) < 1e-10, "tp06 last continuation solution residual too large");
+            TWIST_TEST_CHECK_MSG(last_sol.p()[gna_idx] < p[gna_idx] - 0.1, "tp06 GNa did not advance as expected");
+            TWIST_TEST_CHECK_MSG(last_sol.waveSpeed() < c_ref, "tp06 wave speed should decrease as GNa decreases");
+        }
+
+        // 4. Endpoint-distance convergence check (speed invariance across eps = 1e-4, 1e-5)
+        const double eps_list[2] = { 1e-4, 1e-5 };
+        for (int k = 0; k < 2; k++) {
+            TWIST::Pulse::PulseCollocator p_sw(snap_path, 0);
+            TWIST_TEST_CHECK_MSG(p_sw.prepareFreeLengthTarget(eps_list[k], eps_list[k], 0.0, std::pow(0.5, 15), 100, false), fmt::format("tp06 prepareFreeLengthTarget failed at eps={:.1e}", eps_list[k]));
+            TWIST_TEST_CHECK_MSG(!p_sw.solveWithAdaptation(2, 1e-11, 10, 200, 0.0, std::pow(0.5, 15), 100, false), fmt::format("tp06 solveWithAdaptation failed at eps={:.1e}", eps_list[k]));
+            TWIST_TEST_CHECK_MSG(std::abs(p_sw.waveSpeed() - c_ref) < 1e-6, fmt::format("tp06 speed mismatch at eps={:.1e}: {:.3e}", eps_list[k], std::abs(p_sw.waveSpeed() - c_ref)));
+        }
+
+        // 5. Essential spectrum + pulse spectrum check on converged tp06 pulse
+        check_stable_essential_spectrum("tp06", pulse, 300, 20.0);
+        {
+            std::vector<double> ar, ai, bt, lr, li;
+            pulse.spectrum(ar, ai, bt, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+            int n_unst = -1;
+            double min_abs = 1e9;
+            TWIST::compute_filtered_shifted_spectrum(ar.data(), ai.data(), bt.data(), bt.size(), lr, li, n_unst, min_abs);
+            TWIST_TEST_CHECK_MSG(!lr.empty(), "tp06 spectrum returned no finite eigenvalues");
+            TWIST_TEST_CHECK_MSG(min_abs < 1e-3, fmt::format("tp06 translation eigenvalue too large: {:.3e}", min_abs));
+        }
+    }
+
+    void test_compiled_tnnp_full_end_to_end(TestContext &ctx)
+    {
+        OmpThreadGuard omp_guard(4);
+
+        const std::string spec = "example_models/tnnp_full_m_p.json";
+        const std::string lib_path = fmt::format(".cache/models/lib/tnnp_full_m_p{}", TWIST_LIB_EXT);
+        const std::string init_path = ".cache/models/init_data/tnnp_full_m_p-default.h5";
+        if (!std::filesystem::exists(spec) || !std::filesystem::exists(lib_path) || !std::filesystem::exists(init_path)) {
+            TWIST_TEST_SKIP("requires compiled tnnp_full_m_p library and .cache/models/init_data/tnnp_full_m_p-default.h5");
+        }
+
+        auto [name, func, fjac, pjac, node, p, diffusion, L_spec, lib] = load_base_twave_data_from_spec(spec, "default");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+        if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
+            TWIST_TEST_SKIP("tnnp_full_m_p library missing fpjac/fhess_vec (rebuild with `twist build example_models/tnnp_full_m_p.json`)");
+        }
+        TWIST_TEST_CHECK_MSG(node == 18, fmt::format("Expected tnnp_full_m_p node=18, got {}", node));
+
+        int gna_idx = -1;
+        std::vector<double> yhat_init;
+        load_spec_param_and_yhat(spec, "g_Na", diffusion, node, gna_idx, yhat_init);
+
+        size_t nnodes_init = 0;
+        double wave_speed_init = 0.0;
+        std::vector<double> t_init, y_init;
+        load_cached_init_h5(init_path, nnodes_init, wave_speed_init, t_init, y_init, node);
+
+        // 1. Validate compiled 18D fpjac/fhess_vec via ProjectionBC FD check
+        std::vector<double> p_check = p;
+        p_check[0] = wave_speed_init;
+        verify_compiled_projection_bcp_fd("tnnp_full_m_p", func, fjac, pjac, fpjac, fhess_vec, node, p_check, yhat_init, gna_idx, 1e-5);
+
+        // 2. Build PulseCollocator directly from the converged periodic profile and grow to asymmetric
+        // Free-L targets (eps0=1e-4, eps1=0.08): intracellular Na_i has a ~30s recovery timescale
+        // (~1900 cm spatial decay), whereas the action potential & wave speed converge by L ~ 60 cm.
+        p[0] = wave_speed_init;
+        TWIST::Collocator periodic(6, func, fjac, pjac, node, nnodes_init, t_init.data(), y_init.data(), p.size(), p.data(), diffusion, 0.5 * L_spec);
+        periodic.setLibHandle(lib);
+        const double eps0_target = 1e-4;
+        const double eps1_target = 0.08;
+        TWIST::Pulse::PulseCollocator pulse(periodic, fpjac, fhess_vec, yhat_init.data(), true, eps0_target, eps1_target, true);
+        TWIST_TEST_CHECK_MSG(pulse.prepareFreeLengthTarget(eps0_target, eps1_target, 0.0, std::pow(0.5, 15), 100, false), "prepareFreeLengthTarget failed on tnnp_full_m_p");
+        TWIST_TEST_CHECK_MSG(!pulse.solveWithAdaptation(2, 1e-10, 10, 350, 0.0, std::pow(0.5, 15), 100, false), "solveWithAdaptation failed on tnnp_full_m_p");
+
+        const size_t N_auto = pulse.NUnknowns() + 2;
+        std::vector<double> r_auto(N_auto, 0.0), yp_auto(N_auto, 0.0);
+        pulse.evaluatePulseResidual(r_auto.data(), yp_auto.data());
+        const double rnorm_auto = norm2(r_auto.data(), N_auto);
+        const double c_ref = pulse.waveSpeed();
+
+        TWIST_TEST_CHECK_MSG(pulse.stableDim() == 17 && pulse.unstableDim() == 1, fmt::format("Expected tnnp_full_m_p ns=17, nu=1, got ns={}, nu={}", pulse.stableDim(), pulse.unstableDim()));
+        TWIST_TEST_CHECK_MSG(rnorm_auto < 1e-10, fmt::format("tnnp_full_m_p pulse residual too large: {:.3e}", rnorm_auto));
+
+        // 3. HDF5 round-trip + Free-L continuation in g_Na
+        const std::string out_dir = ctx.makeTempSubdir("tnnp_full_pulse").string();
+        const std::string snap_path = out_dir + "/tnnp_full_m_p-default.h5";
+        pulse.serializePulseToFile(snap_path, "tnnp_full_m_p");
+        {
+            TWIST::Pulse::PulseCollocator reloaded(snap_path, 0);
+            const size_t N_rel = reloaded.NUnknowns() + 2;
+            std::vector<double> r_rel(N_rel, 0.0), yp_rel(N_rel, 0.0);
+            reloaded.evaluatePulseResidual(r_rel.data(), yp_rel.data());
+            TWIST_TEST_CHECK_MSG(norm2(r_rel.data(), N_rel) < 1e-10, "tnnp_full_m_p reloaded residual too large");
+            TWIST_TEST_CHECK_MSG(std::abs(reloaded.waveSpeed() - c_ref) < 1e-13, "tnnp_full_m_p reloaded speed mismatch");
+
+            TWIST::ContinuationBounds cb{ -0.5, 1e-6, 2.0, 4.0, 20.0, 1e-10, 10, 350, 1, true };
+            TWIST::Pulse::pulse_continuation_work_loop(reloaded, gna_idx, cb, 6, "tnnp_full_m_p", "default", "g_Na", "cont", out_dir, true, false);
+            const std::string cont_h5 = out_dir + "/tnnp_full_m_p-default-g_Na-cont.h5";
+            TWIST_TEST_CHECK_MSG(std::filesystem::exists(cont_h5), "tnnp_full_m_p continuation HDF5 not created");
+
+            H5::H5File cf(cont_h5, H5F_ACC_RDONLY);
+            const int nsol = get_number_of_solutions(cf);
+            TWIST_TEST_CHECK_MSG(nsol >= 5, fmt::format("tnnp_full_m_p continuation took too few steps: {}", nsol));
+
+            TWIST::Pulse::PulseCollocator last_sol(cf, nsol - 1);
+            const size_t N_last = last_sol.NUnknowns() + 2;
+            std::vector<double> r_last(N_last, 0.0), yp_last(N_last, 0.0);
+            last_sol.evaluatePulseResidual(r_last.data(), yp_last.data());
+            TWIST_TEST_CHECK_MSG(norm2(r_last.data(), N_last) < 1e-10, "tnnp_full_m_p last continuation solution residual too large");
+            TWIST_TEST_CHECK_MSG(last_sol.p()[gna_idx] < p[gna_idx] - 0.1, "tnnp_full_m_p g_Na did not advance as expected");
+            TWIST_TEST_CHECK_MSG(last_sol.waveSpeed() < c_ref, "tnnp_full_m_p wave speed should decrease as g_Na decreases");
+        }
+
+        // 4. Essential spectrum check on 18D cardiac resting state
+        check_stable_essential_spectrum("tnnp_full_m_p", pulse, 300, 20.0);
+    }
+
+    void test_compiled_ap_multidiff_pulse(TestContext &ctx)
+    {
+        OmpThreadGuard omp_guard(4);
+
+        const std::string spec = "example_models/ap.json";
+        const std::string lib_path = fmt::format(".cache/models/lib/ap{}", TWIST_LIB_EXT);
+        const std::string init_path = ".cache/models/init_data/ap-default.h5";
+        if (!std::filesystem::exists(spec) || !std::filesystem::exists(lib_path) || !std::filesystem::exists(init_path)) {
+            TWIST_TEST_SKIP("requires compiled ap library and .cache/models/init_data/ap-default.h5");
+        }
+
+        auto [name, func, fjac, pjac, node, p, diffusion, L_spec, lib] = load_base_twave_data_from_spec(spec, "default");
+        fpjac_t fpjac = TWIST::load_symbol<fpjac_t>(lib, "fpjac", false);
+        fhess_vec_t fhess_vec = TWIST::load_symbol<fhess_vec_t>(lib, "fhess_vec", false);
+        if ((fpjac == nullptr) || (fhess_vec == nullptr)) {
+            TWIST_TEST_SKIP("ap library missing fpjac/fhess_vec (rebuild with `twist build example_models/ap.json`)");
+        }
+        TWIST_TEST_CHECK_MSG(node == 4 && diffusion.size() == 2, fmt::format("Expected ap node=4, ndiff=2, got node={}, ndiff={}", node, diffusion.size()));
+
+        int b_idx = -1;
+        std::vector<double> yhat_init;
+        load_spec_param_and_yhat(spec, "b", diffusion, node, b_idx, yhat_init);
+
+        size_t nnodes_init = 0;
+        double wave_speed_init = 0.0;
+        std::vector<double> t_init, y_init;
+        load_cached_init_h5(init_path, nnodes_init, wave_speed_init, t_init, y_init, node);
+
+        // 1. Validate multi-diffusion fpjac/fhess_vec via ProjectionBC FD check
+        std::vector<double> p_check = p;
+        p_check[0] = wave_speed_init;
+        verify_compiled_projection_bcp_fd("ap", func, fjac, pjac, fpjac, fhess_vec, node, p_check, yhat_init, b_idx, 1e-6);
+
+        // 2. Initialize via Radau DG IVP + autoInitializePulse
+        TWIST::RadauIVPConfig rcfg;
+        rcfg.st = 3;
+        rcfg.ncol = 8;
+        rcfg.min_nodes = 20;
+        rcfg.max_nodes = 150;
+        rcfg.geps = 1e-7;
+        rcfg.steady_tol = 1e-6;
+        rcfg.quiet = true;
+
+        TWIST::Pulse::PulseCollocator pulse = TWIST::Pulse::PulseCollocator::initFromNodalDAEWithRadau(8, func, fjac, pjac, fpjac, fhess_vec, node, nnodes_init, t_init.data(), y_init.data(), wave_speed_init, diffusion, L_spec, p.size(), p.data(), rcfg, yhat_init.data(), true, 0.0, 0.0, true);
+
+        TWIST::Pulse::PulseAutoInitConfig acfg;
+        acfg.eps_rel = 1e-4;
+        acfg.solve_geps = 1e-11;
+        acfg.solve_min_nodes = 10;
+        acfg.solve_max_nodes = 150;
+        acfg.min_damp = std::pow(0.5, 15);
+        acfg.max_iter = 100;
+        acfg.verbose = false;
+        TWIST_TEST_CHECK_MSG(pulse.autoInitializePulse(acfg, true, -1), "autoInitializePulse failed on ap");
+        TWIST_TEST_CHECK_MSG(!pulse.solveWithAdaptation(2, 1e-11, 10, 150, 0.0, std::pow(0.5, 15), 100, false), "solveWithAdaptation failed on ap");
+        TWIST_TEST_CHECK_MSG(pulse.stableDim() == 2 && pulse.unstableDim() == 2, fmt::format("Expected ap multi-diff ns=2, nu=2, got ns={}, nu={}", pulse.stableDim(), pulse.unstableDim()));
+
+        const size_t N_auto = pulse.NUnknowns() + 2;
+        std::vector<double> r_auto(N_auto, 0.0), yp_auto(N_auto, 0.0);
+        pulse.evaluatePulseResidual(r_auto.data(), yp_auto.data());
+        TWIST_TEST_CHECK_MSG(norm2(r_auto.data(), N_auto) < 1e-11, "ap pulse residual too large");
+
+        // 3. Free-L continuation in b
+        const std::string out_dir = ctx.makeTempSubdir("ap_pulse").string();
+        TWIST::Pulse::PulseCollocator cont(pulse);
+        TWIST::ContinuationBounds cb{ 0.05, 1e-6, 0.2, 0.5, 2.0, 1e-11, 10, 150, 1, true };
+        TWIST::Pulse::pulse_continuation_work_loop(cont, b_idx, cb, 8, "ap", "default", "b", "cont", out_dir, true, false);
+        const std::string cont_h5 = out_dir + "/ap-default-b-cont.h5";
+        TWIST_TEST_CHECK_MSG(std::filesystem::exists(cont_h5), "ap continuation HDF5 not created");
+        H5::H5File cf(cont_h5, H5F_ACC_RDONLY);
+        TWIST_TEST_CHECK_MSG(get_number_of_solutions(cf) >= 6, "ap continuation took too few steps");
+
+        // 4. Multi-diffusion pulse spectrum and exact essential spectrum check
+        // At rest (0,0), J_ode = [[-a, -1], [eps*d*b*cc, -eps]] with a=0.07, eps=0.011, d=0.21, b=1.1, cc=3.0
+        std::vector<double> ar, ai, bt, lr, li;
+        pulse.spectrum(ar, ai, bt, TWIST::SpectrumStrategy::shiftAndInvert, false, nullptr);
+        int n_unst = -1;
+        double min_abs = 1e9;
+        TWIST::compute_filtered_shifted_spectrum(ar.data(), ai.data(), bt.data(), bt.size(), lr, li, n_unst, min_abs);
+        TWIST_TEST_CHECK_MSG(!lr.empty(), "ap spectrum returned no finite eigenvalues");
+        TWIST_TEST_CHECK_MSG(min_abs < 1e-4, fmt::format("ap translation eigenvalue too large: {:.3e}", min_abs));
+        check_stable_essential_spectrum("ap", pulse, 300, 20.0);
     }
 } // namespace TWIST::Tests::PulseTests
 

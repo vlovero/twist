@@ -36,10 +36,19 @@ namespace TWIST::Tests::PulseTests
     void test_stiff_asymmetric_auto_init(TestContext &ctx);
     void test_saddle_focus_auto_init(TestContext &ctx);
 
+    // Pulse spectra tests (suite_pulse_spectra.cpp)
+    void test_spectra_poschl_teller_exact(TestContext &ctx);
+    void test_spectra_solver_strategies(TestContext &ctx);
+    void test_spectra_fhn_fast_vs_slow_fold(TestContext &ctx);
+    void test_spectra_postprocess_hdf5(TestContext &ctx);
+
     // Compiled model regression tests (suite_pulse_compiled.cpp)
     void test_compiled_fhn_and_perf(TestContext &ctx);
     void test_radau_ivp_initialization(TestContext &ctx);
     void test_compiled_br_lca_end_to_end(TestContext &ctx);
+    void test_compiled_tp06_end_to_end(TestContext &ctx);
+    void test_compiled_tnnp_full_end_to_end(TestContext &ctx);
+    void test_compiled_ap_multidiff_pulse(TestContext &ctx);
 } // namespace TWIST::Tests::PulseTests
 
 #endif // TWIST_INCLUDE_TRAVELING_PULSE

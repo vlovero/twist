@@ -27,6 +27,7 @@ if(WITH_TRAVELING_PULSE)
     list(APPEND TWIST_TEST_LIB_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/pulse/suite_pulse_projection.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/pulse/suite_pulse_synthetic.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/pulse/suite_pulse_spectra.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/pulse/suite_pulse_compiled.cpp"
     )
 endif()

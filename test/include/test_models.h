@@ -58,6 +58,25 @@ namespace TWIST::Tests::Models
     void fhn_pjac(const double *z, const double *p, const int *pmask, const int nparam, double *out);
 
     /**
+     * @brief FitzHugh-Nagumo traveling-wave mixed state-parameter Jacobian d(fjac)/dp.
+     * @param z State vector [v, r, w].
+     * @param p Parameter vector [c, alpha, gamma, eps, sps].
+     * @param pmask Parameter index mask of length nparam.
+     * @param nparam Number of active parameters.
+     * @param out Output buffer of nparam contiguous 3x3 row-major blocks.
+     */
+    void fhn_fpjac(const double *z, const double *p, const int *pmask, const int nparam, double *out);
+
+    /**
+     * @brief FitzHugh-Nagumo traveling-wave directional state Hessian sum_l (d(fjac)/dz_l) * vec[l].
+     * @param z State vector [v, r, w].
+     * @param p Parameter vector [c, alpha, gamma, eps, sps].
+     * @param vec Direction vector of length 3.
+     * @param out Row-major 3x3 output matrix.
+     */
+    void fhn_fhess_vec(const double *z, const double *p, const double *vec, double *out);
+
+    /**
      * @brief Generate a stimulated local ODE pulse profile for FitzHugh-Nagumo using LSODA.
      * @param Nx Number of spatial/time evaluation points.
      * @param tf_ode Total ODE integration time.
