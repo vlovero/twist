@@ -299,7 +299,7 @@ namespace
 } // namespace
 
 // NEW "INPLACE" versions of functions above
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy, TWIST::RunObserver *observer)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing] " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
@@ -314,8 +314,14 @@ void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std
     }
 
     for (size_t i = 0; i < targets.size(); i++) {
+        if (observer && observer->shouldStop()) {
+            observer->onLog("Spectrum postprocessing cancelled by user.", false);
+            break;
+        }
         const auto &[file_path, branch_path] = targets[i];
-        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
+        if (!observer) {
+            pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
+        }
         if (!computing_spectra[i]) {
             continue;
         }
@@ -325,28 +331,46 @@ void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std
         const ptrdiff_t nsolutions = (ptrdiff_t)br.nsolutions;
 
         for (ptrdiff_t j = 0; j < nsolutions; j++) {
-            pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
-            pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsolutions) });
+            if (observer && observer->shouldStop()) {
+                observer->onLog("Spectrum postprocessing cancelled by user.", false);
+                break;
+            }
+            if (!observer) {
+                pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
+                pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", j, nsolutions) });
+            }
 
             compute_solution_spectrum(file, br, (int)j, strategy, alphar, alphai, beta);
 
             H5::Group solution_group = sols.openGroup(fmt::format("{}", j));
             write_spectrum_group(solution_group, alphar, alphai, beta);
 
-            pbars.set_progress<1lu>((size_t)j + 1);
+            if (observer) {
+                TWIST::ProgressEvent prog;
+                prog.fraction = (nsolutions > 0) ? ((double)(j + 1) / (double)nsolutions) : 1.0;
+                prog.current_step = (int)(j + 1);
+                prog.total_steps = (int)nsolutions;
+                prog.status_text = fmt::format("Spectrum {}/{} ({})", j + 1, nsolutions, br.name);
+                observer->onProgress(prog);
+            }
+            else {
+                pbars.set_progress<1lu>((size_t)j + 1);
+            }
         }
         sync_v2_branch_summary(file, br);
-        pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", nsolutions, nsolutions) });
-        pbars.set_progress<0lu>((size_t)(100 * (double)(i + 1) / targets.size()));
+        if (!observer) {
+            pbar2.set_option(option::PrefixText{ fmt::format("[soln.{:4d}/{:4d}] ", nsolutions, nsolutions) });
+            pbars.set_progress<0lu>((size_t)(100 * (double)(i + 1) / targets.size()));
+        }
     }
 }
 
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy, TWIST::RunObserver *observer)
 {
-    evaluate_spectrum_for_each_solution_inplace(files_to_steady_targets(files), strategy, policy);
+    evaluate_spectrum_for_each_solution_inplace(files_to_steady_targets(files), strategy, policy, observer);
 }
 
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy, TWIST::RunObserver *observer)
 {
     using namespace indicators;
     ProgressBar pbar1{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[postprocessing]    " }, option::ShowPercentage(true), option::ShowElapsedTime(true) };
@@ -361,13 +385,23 @@ void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<s
         return;
     }
 
-    pbar1.set_option(option::MaxProgress{ targets.size() });
-    pbar2.set_option(option::PrefixText{ "[computing spectra] " });
+    if (!observer) {
+        pbar1.set_option(option::MaxProgress{ targets.size() });
+        pbar2.set_option(option::PrefixText{ "[computing spectra] " });
+    }
     for (size_t i = 0; i < targets.size(); i++) {
+        if (observer && observer->shouldStop()) {
+            observer->onLog("Spectrum postprocessing cancelled by user.", false);
+            break;
+        }
         const auto &[file_path, branch_path] = targets[i];
-        pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
+        if (!observer) {
+            pbar1.set_option(option::PostfixText{ fmt::format(" '{}'", format_branch_target_label(file_path, branch_path)) });
+        }
         if (!computing_spectra[i]) {
-            pbars.tick<0lu>();
+            if (!observer) {
+                pbars.tick<0lu>();
+            }
             continue;
         }
 
@@ -377,12 +411,17 @@ void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<s
         const ptrdiff_t nsolutions = (ptrdiff_t)br.nsolutions;
 
         int count = 0;
-        pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
+        if (!observer) {
+            pbar2.set_option(option::MaxProgress{ (size_t)std::max<ptrdiff_t>(1, nsolutions) });
+        }
         const int ndigits = std::max(1, (int)std::ceil(std::log10(std::max<ptrdiff_t>(2, nsolutions))));
         ptrdiff_t j = 0;
 
 #pragma omp parallel for private(j) schedule(dynamic, 1)
         for (j = 0; j < nsolutions; j++) {
+            if (observer && observer->shouldStop()) {
+                continue;
+            }
             std::vector<double> alphar, alphai, beta;
 
             if (br.type == TWIST::BranchType::pulse) {
@@ -399,8 +438,18 @@ void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<s
                     write_spectrum_group(sol_grp, alphar, alphai, beta);
                     pulse.reset();
                     count += 1;
-                    pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
-                    pbars.tick<1lu>();
+                    if (observer) {
+                        TWIST::ProgressEvent prog;
+                        prog.fraction = (nsolutions > 0) ? ((double)count / (double)nsolutions) : 1.0;
+                        prog.current_step = count;
+                        prog.total_steps = (int)nsolutions;
+                        prog.status_text = fmt::format("Spectrum {}/{} ({})", count, nsolutions, br.name);
+                        observer->onProgress(prog);
+                    }
+                    else {
+                        pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
+                        pbars.tick<1lu>();
+                    }
                 }
 #endif
             }
@@ -417,20 +466,32 @@ void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<s
                     write_spectrum_group(sol_grp, alphar, alphai, beta);
                     collocator.reset();
                     count += 1;
-                    pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
-                    pbars.tick<1lu>();
+                    if (observer) {
+                        TWIST::ProgressEvent prog;
+                        prog.fraction = (nsolutions > 0) ? ((double)count / (double)nsolutions) : 1.0;
+                        prog.current_step = count;
+                        prog.total_steps = (int)nsolutions;
+                        prog.status_text = fmt::format("Spectrum {}/{} ({})", count, nsolutions, br.name);
+                        observer->onProgress(prog);
+                    }
+                    else {
+                        pbar2.set_option(option::PostfixText{ fmt::format("{0:{2}d}/{1:{2}d}", count, nsolutions, ndigits) });
+                        pbars.tick<1lu>();
+                    }
                 }
             }
         }
 
         sync_v2_branch_summary(file, br);
-        pbars.tick<0lu>();
+        if (!observer) {
+            pbars.tick<0lu>();
+        }
     }
 }
 
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy)
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy, TWIST::RunObserver *observer)
 {
-    evaluate_spectrum_for_each_solution_inplace_distributed(files_to_steady_targets(files), strategy, policy);
+    evaluate_spectrum_for_each_solution_inplace_distributed(files_to_steady_targets(files), strategy, policy, observer);
 }
 
 

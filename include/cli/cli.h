@@ -20,6 +20,9 @@
 #include "cli/cli_solve.h"
 #include "cli/cli_tools.h"
 #include "cli/cli_visualize.h"
+#ifdef TWIST_WITH_GUI
+#include "cli/cli_gui.h"
+#endif
 
 #define TWIST_VERSION_MAJOR 0
 #define TWIST_VERSION_MINOR 3
@@ -46,6 +49,9 @@ struct TWISTArgs : public argparse::Args
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
     InitializePulseArgs &initialize_pulse_args = subcommand("initialize-pulse");
     PulseArgs &pulse_args = subcommand("pulse");
+#endif
+#ifdef TWIST_WITH_GUI
+    GuiArgs &gui_args = subcommand("gui");
 #endif
 
     int run() override

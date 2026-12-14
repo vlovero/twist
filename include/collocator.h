@@ -67,8 +67,10 @@ namespace TWIST
         ModelMetadata m_model_meta;
         std::string m_serialization_branch = "branch_0";
         std::string m_serialization_branch_path;
+        std::string m_serialization_filepath;
         bool m_serialization_v1_compat = false;
         bool m_serialization_append_summary = true;
+        bool m_flush_on_serialize = false;
         LibHandle m_handle;
         TWIST::Sparse::CollocationMatrix m_collocation_matrix;
         TWIST::ColMat::Matrix m_colmat;
@@ -210,6 +212,9 @@ namespace TWIST
         void setSerializationBranchName(const std::string &branch_name);
         const ModelMetadata &modelMetadata() const;
         const std::string &serializationBranchName() const;
+        void setFlushOnSerialize(bool flush_each_step);
+        const std::string &serializationFilePath() const;
+        void closeSerializationFile();
 
         bool locateSaddleNode();
         bool locateTorusPoint(ContinuationBounds &bounds, std::vector<std::complex<double>> &unstable_modes, const ptrdiff_t index, double *out_omega = nullptr, std::complex<double> *out_psi = nullptr, size_t *out_psi_len = nullptr);

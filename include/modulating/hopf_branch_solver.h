@@ -169,6 +169,10 @@ namespace TWIST::Modulating
         {
             return m_T;
         }
+        double spatialPeriod() const
+        {
+            return (m_np > 0 && m_p != nullptr) ? (m_unscaled_spatial_period * m_p[m_np - 1]) : m_unscaled_spatial_period;
+        }
         double continuationParam() const
         {
             return m_p ? m_p[m_pmask[1]] : 0.0;
@@ -231,6 +235,8 @@ namespace TWIST::Modulating
         }
         void resetTimingStats();
         void collectCondenserStats();
+        const std::string &serializationFilePath() const;
+        void closeSerializationFile();
 
     private:
         void allocateForGrid(size_t nt, size_t st, const size_t *slice_nnodes, bool preserve_direct_precond = false);
@@ -373,6 +379,7 @@ namespace TWIST::Modulating
         H5::H5File m_serialization_file;
         H5::Group m_serialization_root;
         std::string m_serialization_branch;
+        std::string m_serialization_filepath;
         bool m_serialization_v2 = true;
         ModelMetadata m_model_meta;
         std::string m_parent_branch;

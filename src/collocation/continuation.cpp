@@ -77,7 +77,57 @@ void LocationBar::update(const double y, const std::string &tail)
 }
 
 
-void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace)
+static void emit_continuation_step(TWIST::RunObserver *observer, TWIST::Collocator &collocator, int step_idx, double alpha, double parmin, double parmax, double ds)
+{
+    if (!observer) {
+        return;
+    }
+
+    const double L = collocator.spatialPeriod();
+    const double c = collocator.waveSpeed();
+    const size_t nnodes = collocator.getNNodes();
+    const size_t nstages = collocator.getNStages();
+    const size_t node = collocator.getNode();
+    const size_t npts = (nnodes - 1) * (nstages + 1) + 1;
+
+    TWIST::LiveStepEvent ev;
+    ev.step_index = step_idx;
+    ev.branch_type = collocator.isStandingWave() ? TWIST::BranchType::standing : TWIST::BranchType::periodic;
+    ev.parameter = alpha;
+    ev.wave_speed = c;
+    ev.domain_length = L;
+    ev.norm_l2 = collocator.solutionNorm(false);
+    ev.ds = std::abs(ds);
+    ev.nnodes = nnodes;
+    ev.node = node;
+    ev.x = collocator.plottablePoints();
+    for (double &xv : ev.x) {
+        xv *= L;
+    }
+    const double *y_ptr = collocator.y();
+    ev.u.assign(y_ptr, y_ptr + npts * node);
+    observer->onStep(ev);
+
+    TWIST::ProgressEvent prog;
+    if (parmax > parmin) {
+        double frac = (alpha - parmin) / (parmax - parmin);
+        prog.fraction = std::max(0.0, std::min(1.0, frac));
+    }
+    else {
+        prog.fraction = -1.0;
+    }
+    prog.current_step = step_idx + 1;
+    prog.total_steps = 0;
+    prog.parameter = alpha;
+    prog.wave_speed = c;
+    prog.ds = std::abs(ds);
+    prog.nnodes = nnodes;
+    prog.status_text = fmt::format("Step {} | param = {:.6e} | c = {:.6f} | nodes = {} | ds = {:.2e}", step_idx, alpha, c, nnodes, std::abs(ds));
+    observer->onProgress(prog);
+}
+
+
+void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace, TWIST::RunObserver *observer)
 {
     bool need_to_break = false;
     bool failed_to_converge = false;
@@ -86,8 +136,23 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
     LocationBar pbar(parmin, parmax);
     double alpha, alpha_prev, delta_alpha;
     size_t nnodes;
+    int step_index = 0;
 
-    signal(SIGINT, &handler);
+    if (!observer) {
+        signal(SIGINT, &handler);
+    }
+    else {
+        collocator.setFlushOnSerialize(observer->flushEachStep());
+    }
+
+    auto log_msg = [&](const std::string &msg, bool is_err = false) {
+        if (observer) {
+            observer->onLog(msg, is_err);
+        }
+        else {
+            fmt::println("{}", msg);
+        }
+    };
 
     collocator.setContinuationParameter(parnum);
     alpha = collocator.getContinuationParameterValue();
@@ -98,22 +163,23 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
 
     // serialize initial solution
     collocator.serialize(name, parameter_set, parameter, tag, prefix);
+    emit_continuation_step(observer, collocator, step_index++, alpha, parmin, parmax, bounds.ds);
 
     const bool check_speed_sign = stop_on_speed_sign_change && (!collocator.isStandingWave());
     double c_prev = collocator.waveSpeed();
     if (check_speed_sign) {
         if (c_prev < 0.0) {
-            fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is negative (c = {:.6e}). Continuation will stop if wave speed changes sign or reaches zero (pass --allow-speed-sign-change to disable)." COLOR_RESET, c_prev);
+            log_msg(fmt::format("[Warning]: initial wave speed is negative (c = {:.6e}). Continuation will stop if wave speed changes sign or reaches zero.", c_prev), false);
         }
         else if (c_prev == 0.0) {
-            fmt::println(COLOR_YELLOW "[Warning]: initial wave speed is zero (c = 0). Pass --standing-wave for standing waves, or --allow-speed-sign-change to disable wave-speed sign checks." COLOR_RESET);
+            log_msg("[Warning]: initial wave speed is zero (c = 0). Use standing-wave mode or allow wave-speed sign changes.", false);
         }
     }
 
     sigint_received = 0;
-    while (!sigint_received) {
+    while ((!observer && !sigint_received) || (observer && !observer->shouldStop())) {
         if (!((parmin <= alpha) && (alpha <= parmax))) {
-            fmt::println("\n** out of bounds [{} \u2209 ({}, {})] **", alpha, parmin, parmax);
+            log_msg(fmt::format("Out of bounds: {} not in ({}, {})", alpha, parmin, parmax));
             break;
         }
         if (need_to_break) {
@@ -122,18 +188,19 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
 
         TWIST::Collocator backup{ collocator };
         failed_to_converge = collocator.solveTWave(2, bounds, 0.0, pow(0.5, 15), 100, false);
-        // failed_to_converge = collocator.arclengthContinuationStep(2, bounds, 0.0, pow(0.5, 15), 20, false);
 
         if ((!already_failed) && failed_to_converge) {
-            puts("\nfailed");
-            // inside collocator.solveTwave, ds is scaled by 0.1 when the
-            // root-finder fails to converge so no need to do it here.
+            if (!observer) {
+                puts("\nfailed");
+            }
+            else {
+                observer->onLog("Newton step failed; retrying with dsmin", false);
+            }
             collocator.copyCollocatorDataIntoSelf(backup);
             bounds.ds = TWIST::sign(ds) * bounds.dsmin;
-            // collocator.solveWithAdaptation(1, bounds.geps, bounds.min_nodes_adapt, bounds.max_nodes_adapt, 0.0, pow(0.5, 15), 100, true);
             if (std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon())) {
                 need_to_break = true;
-                puts("\n** breaking becuase ds is too small (likely at parmin/max) **");
+                log_msg("Stopping: ds is too small (likely at parmin/parmax)");
                 break;
             }
             already_failed = true;
@@ -145,7 +212,7 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
             const bool speed_crossed = ((c_prev > 0.0) && (c_curr <= 0.0)) || ((c_prev < 0.0) && (c_curr >= 0.0)) || ((c_prev == 0.0) && (c_curr < 0.0));
             if (speed_crossed) {
                 collocator.copyCollocatorDataIntoSelf(backup);
-                fmt::println(COLOR_YELLOW "\n** stopping continuation because wave speed changed sign or reached zero ({:.6e} -> {:.6e}); pass --allow-speed-sign-change to disable **" COLOR_RESET, c_prev, c_curr);
+                log_msg(fmt::format("Stopping continuation: wave speed changed sign or reached zero ({:.6e} -> {:.6e})", c_prev, c_curr));
                 break;
             }
             c_prev = c_curr;
@@ -156,30 +223,32 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
         alpha_prev = alpha;
         nnodes = collocator.getNNodes();
         if (!need_to_break) {
-            // print(f" | {continuer.p[continuer.pmask[1]]: .6e} | {niter:3d} | {nnodes:4d} | {scale:.2e}", end="")
-            pbar.update(alpha, fmt::format(" | {: .6e} | {:4d} | {:.3e} |", alpha, nnodes, std::abs(bounds.ds)));
+            if (!observer) {
+                pbar.update(alpha, fmt::format(" | {: .6e} | {:4d} | {:.3e} |", alpha, nnodes, std::abs(bounds.ds)));
+            }
 
             const bool ds_too_small = std::abs(bounds.ds) < (1e3 * std::numeric_limits<double>::epsilon());
             const bool alpha_change_too_small = std::abs(delta_alpha) < (1e3 * std::numeric_limits<double>::epsilon() * std::max(std::abs(alpha), std::abs(alpha_prev)));
 
             if (!failed_to_converge) {
                 collocator.serialize(name, parameter_set, parameter, tag, prefix);
+                emit_continuation_step(observer, collocator, step_index++, alpha, parmin, parmax, bounds.ds);
                 already_failed = false;
             }
 
             if (failed_to_converge) {
                 need_to_break = true;
-                puts("\n** breaking becuase Newton iteration failed to converge **");
+                log_msg("Stopping: Newton iteration failed to converge", true);
                 break;
             }
             else if (ds_too_small) {
                 need_to_break = true;
-                puts("\n** breaking becuase ds is too small (likely at parmin/max) **");
+                log_msg("Stopping: ds is too small (likely at parmin/parmax)");
                 break;
             }
             else if (alpha_change_too_small) {
                 need_to_break = true;
-                puts("\n** breaking becuase change is continuation parameter is too small (likely at parmin/max) **");
+                log_msg("Stopping: change in continuation parameter is too small");
                 break;
             }
             else {
@@ -188,11 +257,19 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
             }
         }
     }
-    // while (parmin <= continuer.p[continuer.pmask[1]] <= parmax) and not need_to_break
-    puts("");
-    if (sigint_received) {
-        fmt::println(COLOR_YELLOW "\n The continuation loop has been interrupted by ctrl+C" COLOR_RESET);
+
+    if (!observer) {
+        puts("");
+        if (sigint_received) {
+            fmt::println(COLOR_YELLOW "\n The continuation loop has been interrupted by ctrl+C" COLOR_RESET);
+        }
+        sigint_received = 0;
+        signal(SIGINT, SIG_DFL);
     }
-    sigint_received = 0;
-    signal(SIGINT, SIG_DFL);
+    else {
+        if (observer->shouldStop()) {
+            observer->onLog("Continuation stopped by user.", false);
+        }
+        collocator.closeSerializationFile();
+    }
 }

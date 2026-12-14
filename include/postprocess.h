@@ -3,6 +3,7 @@
 #include "H5Cpp.h"
 #include "collocator.h"
 #include "fmt/core.h"
+#include "observer.h"
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,10 +46,10 @@ struct SpatialFloquetPDInfo
 void locate_all_branch_points(const std::string &file, TWIST::Collocator &collocator_cache);
 
 // NEW
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
-void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
-void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt);
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt, TWIST::RunObserver *observer = nullptr);
+void evaluate_spectrum_for_each_solution_inplace(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt, TWIST::RunObserver *observer = nullptr);
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::string> &files, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt, TWIST::RunObserver *observer = nullptr);
+void evaluate_spectrum_for_each_solution_inplace_distributed(const std::vector<std::pair<std::string, std::string>> &targets, const TWIST::SpectrumStrategy strategy, const TWIST::ExistingDataPolicy policy = TWIST::ExistingDataPolicy::prompt, TWIST::RunObserver *observer = nullptr);
 void locate_all_saddle_nodes_inplace(const std::string &file, TWIST::Collocator &collocator_cache, const std::string &branch_group_path = "");
 void locate_all_hopf_points_inplace_new(const std::string &file, const std::string &branch_group_path = "");
 void locate_all_branch_points_inplace_new(const std::string &file, const std::string &branch_group_path = "");

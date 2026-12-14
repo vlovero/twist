@@ -1,0 +1,836 @@
+#include "gui/archive_document.h"
+#include "fmt/core.h"
+#include "serialize.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+namespace TWIST::Gui
+{
+    namespace
+    {
+        template <typename T>
+        bool read_1d_dataset(const H5::Group &grp, const char *name, std::vector<T> &out)
+        {
+            if (!grp.nameExists(name)) {
+                return false;
+            }
+            H5::DataSet ds = grp.openDataSet(name);
+            H5::DataSpace sp = ds.getSpace();
+            const int ndims = sp.getSimpleExtentNdims();
+            if (ndims != 1) {
+                return false;
+            }
+            hsize_t dim = 0;
+            sp.getSimpleExtentDims(&dim);
+            out.resize((size_t)dim);
+            if (dim > 0) {
+                ds.read(out.data(), get_h5_type<T>());
+            }
+            return true;
+        }
+
+        std::string canonical_or_lex(const std::string &path)
+        {
+            std::error_code ec;
+            auto p = std::filesystem::weakly_canonical(std::filesystem::path(path), ec);
+            return ec ? path : p.string();
+        }
+    } // namespace
+
+    std::mutex &h5_global_mutex()
+    {
+        static std::mutex mtx;
+        return mtx;
+    }
+
+    int ArchiveDocument::findArchiveByPath(const std::string &filepath) const
+    {
+        const std::string target = canonical_or_lex(filepath);
+        for (size_t i = 0; i < m_archives.size(); i++) {
+            if (canonical_or_lex(m_archives[i].filepath) == target) {
+                return (int)i;
+            }
+        }
+        return -1;
+    }
+
+    void ArchiveDocument::invalidateArchiveCache(int archive_id)
+    {
+        auto it = m_cache.begin();
+        while (it != m_cache.end()) {
+            if (it->archive_id == archive_id) {
+                it = m_cache.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+
+    void ArchiveDocument::rebuildBranchDerivedData(BranchPlotData &br)
+    {
+        br.segments.clear();
+        br.markers.clear();
+        br.has_stability = false;
+
+        const int n = (int)br.parameter.size();
+        if (n == 0) {
+            return;
+        }
+
+        auto classify = [&](int idx) -> int {
+            if (idx < 0 || idx >= (int)br.n_unstable.size()) {
+                return 0;
+            }
+            const int nu = br.n_unstable[idx];
+            if (nu < 0) {
+                return 0;
+            }
+            br.has_stability = true;
+            return (nu == 0) ? 1 : 2;
+        };
+
+        int seg_start = 0;
+        int seg_stab = classify(0);
+        for (int i = 1; i < n; i++) {
+            const int st = classify(i);
+            if (st != seg_stab) {
+                // Include overlap point so plotted segments connect cleanly
+                br.segments.push_back({ seg_start, i, seg_stab });
+                seg_start = i;
+                seg_stab = st;
+            }
+        }
+        br.segments.push_back({ seg_start, n - 1, seg_stab });
+
+        for (int i = 0; i < n; i++) {
+            const SolutionTypes stype = (i < (int)br.solution_type.size()) ? (SolutionTypes)br.solution_type[i] : SolutionTypes::regular;
+            if (stype != SolutionTypes::regular) {
+                BifurcationMarker m;
+                m.solution_index = i;
+                m.type = stype;
+                m.parameter = br.parameter[i];
+                m.wave_speed = br.wave_speed[i];
+                m.norm_l2 = br.norm_l2[i];
+                m.domain_length = br.domain_length[i];
+                m.amplitude = (i < (int)br.amplitude.size()) ? br.amplitude[i] : 0.0;
+                m.period = (i < (int)br.period.size()) ? br.period[i] : 0.0;
+                br.markers.push_back(m);
+            }
+        }
+    }
+
+    bool ArchiveDocument::readBranchSummaryLocked(const H5::H5File &file, const ArchiveInfo &ainfo, const BranchInfo &binfo, BranchPlotData &out)
+    {
+        out.info = binfo;
+        out.parameter.clear();
+        out.wave_speed.clear();
+        out.domain_length.clear();
+        out.norm_l2.clear();
+        out.solution_type.clear();
+        out.n_unstable.clear();
+        out.period.clear();
+        out.amplitude.clear();
+        out.nt.clear();
+
+        const size_t nsol = binfo.nsolutions;
+        if (nsol == 0) {
+            rebuildBranchDerivedData(out);
+            return true;
+        }
+
+        // Fast path: v2 /branches/<name>/summary datasets
+        if (binfo.format == ArchiveFormat::multi_branch_v2) {
+            H5::Group bg = open_branch_group(file, binfo);
+            if (bg.nameExists("summary")) {
+                H5::Group summary = bg.openGroup("summary");
+                const bool ok_p = read_1d_dataset<double>(summary, "parameter", out.parameter);
+                const bool ok_c = read_1d_dataset<double>(summary, "wave_speed", out.wave_speed);
+                if (ok_p && ok_c && out.parameter.size() == nsol && out.wave_speed.size() == nsol) {
+                    if (!read_1d_dataset<double>(summary, "domain_length", out.domain_length) || out.domain_length.size() != nsol) {
+                        out.domain_length.assign(nsol, ainfo.base_spatial_period);
+                    }
+                    if (!read_1d_dataset<double>(summary, "norm_l2", out.norm_l2) || out.norm_l2.size() != nsol) {
+                        out.norm_l2.assign(nsol, 0.0);
+                    }
+                    if (!read_1d_dataset<int>(summary, "solution_type", out.solution_type) || out.solution_type.size() != nsol) {
+                        out.solution_type.assign(nsol, (int)SolutionTypes::regular);
+                    }
+                    if (!read_1d_dataset<int>(summary, "n_unstable", out.n_unstable) || out.n_unstable.size() != nsol) {
+                        out.n_unstable.assign(nsol, -1);
+                    }
+                    if (binfo.type == BranchType::modulating) {
+                        if (!read_1d_dataset<double>(summary, "period", out.period) || out.period.size() != nsol) {
+                            out.period.assign(nsol, 0.0);
+                        }
+                        if (!read_1d_dataset<double>(summary, "amplitude", out.amplitude) || out.amplitude.size() != nsol) {
+                            out.amplitude.assign(nsol, 0.0);
+                        }
+                        if (!read_1d_dataset<size_t>(summary, "nt", out.nt) || out.nt.size() != nsol) {
+                            out.nt.assign(nsol, 0);
+                        }
+                    }
+                    else {
+                        out.period.assign(nsol, 0.0);
+                        out.amplitude.assign(nsol, 0.0);
+                        out.nt.assign(nsol, 0);
+                    }
+                    rebuildBranchDerivedData(out);
+                    return true;
+                }
+            }
+        }
+
+        // Fallback path: v1 archive or v2 branch without summary
+        H5::Group sols = open_solutions_group(file, binfo);
+        out.parameter.resize(nsol, 0.0);
+        out.wave_speed.resize(nsol, 0.0);
+        out.domain_length.resize(nsol, ainfo.base_spatial_period);
+        out.norm_l2.resize(nsol, 0.0);
+        out.solution_type.resize(nsol, (int)SolutionTypes::regular);
+        out.n_unstable.resize(nsol, -1);
+        out.period.resize(nsol, 0.0);
+        out.amplitude.resize(nsol, 0.0);
+        out.nt.resize(nsol, 0);
+
+        const int p_idx = binfo.pmask[1];
+        for (size_t i = 0; i < nsol; i++) {
+            const std::string key = fmt::format("{}", i);
+            if (!sols.nameExists(key)) {
+                continue;
+            }
+            H5::Group g = sols.openGroup(key);
+            if (g.nameExists("p")) {
+                std::vector<double> pv;
+                if (read_1d_dataset<double>(g, "p", pv) && !pv.empty()) {
+                    out.wave_speed[i] = pv[0];
+                    if (p_idx >= 0 && p_idx < (int)pv.size()) {
+                        out.parameter[i] = pv[p_idx];
+                    }
+                    if (ainfo.base_spatial_period > 0.0) {
+                        out.domain_length[i] = ainfo.base_spatial_period * pv.back();
+                    }
+                }
+            }
+            if (g.attrExists("norm_l2")) {
+                read_attr<double>(g, "norm_l2", out.norm_l2[i]);
+            }
+            else if (g.nameExists("norm_nv")) {
+                deserialize(g, "norm_nv", out.norm_l2[i]);
+            }
+            else if (g.nameExists("norm_l2")) {
+                deserialize(g, "norm_l2", out.norm_l2[i]);
+            }
+
+            if (g.attrExists("solution_type_id")) {
+                uint64_t sid = 0;
+                read_attr<uint64_t>(g, "solution_type_id", sid);
+                out.solution_type[i] = (int)sid;
+            }
+            else if (g.nameExists("stype")) {
+                uint64_t sid = 0;
+                deserialize(g, "stype", sid);
+                out.solution_type[i] = (int)sid;
+            }
+
+            if (binfo.type == BranchType::modulating) {
+                if (g.attrExists("T")) {
+                    read_attr<double>(g, "T", out.period[i]);
+                }
+                else if (g.nameExists("T")) {
+                    deserialize(g, "T", out.period[i]);
+                }
+                if (g.attrExists("amplitude")) {
+                    read_attr<double>(g, "amplitude", out.amplitude[i]);
+                }
+                else if (g.nameExists("amplitude")) {
+                    deserialize(g, "amplitude", out.amplitude[i]);
+                }
+                if (g.nameExists("floquet")) {
+                    H5::Group fg = g.openGroup("floquet");
+                    if (fg.attrExists("n_unstable")) {
+                        read_attr<int>(fg, "n_unstable", out.n_unstable[i]);
+                    }
+                    else if (fg.nameExists("n_unstable")) {
+                        deserialize(fg, "n_unstable", out.n_unstable[i]);
+                    }
+                }
+            }
+            else if (g.nameExists("spectrum")) {
+                H5::Group sg = g.openGroup("spectrum");
+                if (sg.attrExists("n_unstable")) {
+                    read_attr<int>(sg, "n_unstable", out.n_unstable[i]);
+                }
+                else if (sg.nameExists("alphar") && sg.nameExists("alphai") && sg.nameExists("beta")) {
+                    std::vector<double> ar, ai, bt, lr, li;
+                    read_1d_dataset<double>(sg, "alphar", ar);
+                    read_1d_dataset<double>(sg, "alphai", ai);
+                    read_1d_dataset<double>(sg, "beta", bt);
+                    int nu = 0;
+                    double min_abs = 0.0;
+                    compute_filtered_shifted_spectrum(ar.data(), ai.data(), bt.data(), bt.size(), lr, li, nu, min_abs);
+                    out.n_unstable[i] = nu;
+                }
+            }
+        }
+
+        rebuildBranchDerivedData(out);
+        return true;
+    }
+
+    bool ArchiveDocument::readArchiveLocked(const std::string &filepath, OpenArchive &out, std::string *err_out)
+    {
+        try {
+            if (!std::filesystem::exists(filepath)) {
+                if (err_out) {
+                    *err_out = fmt::format("File does not exist: {}", filepath);
+                }
+                return false;
+            }
+            H5::H5File file(filepath, H5F_ACC_RDONLY);
+            out.filepath = filepath;
+            out.display_name = std::filesystem::path(filepath).filename().string();
+            out.info = read_archive_info(file);
+
+            std::error_code ec;
+            out.last_write_time = std::filesystem::last_write_time(filepath, ec);
+            out.last_file_size = std::filesystem::file_size(filepath, ec);
+
+            const auto branch_list = list_branches(file);
+            out.branches.clear();
+            out.branches.reserve(branch_list.size());
+            for (const auto &bi : branch_list) {
+                BranchPlotData bd;
+                bd.color_index = m_next_color_index++;
+                readBranchSummaryLocked(file, out.info, bi, bd);
+                out.branches.push_back(std::move(bd));
+            }
+            file.close();
+            return true;
+        }
+        catch (const H5::Exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("HDF5 error reading '{}': {}", filepath, e.getDetailMsg());
+            }
+            return false;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Error reading '{}': {}", filepath, e.what());
+            }
+            return false;
+        }
+    }
+
+    int ArchiveDocument::openArchive(const std::string &filepath, std::string *err_out)
+    {
+        const int existing = findArchiveByPath(filepath);
+        if (existing >= 0) {
+            reloadArchive(existing, err_out);
+            return existing;
+        }
+
+        std::lock_guard<std::mutex> lock(h5_global_mutex());
+        OpenArchive arc;
+        arc.id = m_next_archive_id++;
+        if (!readArchiveLocked(filepath, arc, err_out)) {
+            return -1;
+        }
+        m_archives.push_back(std::move(arc));
+        return (int)m_archives.size() - 1;
+    }
+
+    bool ArchiveDocument::reloadArchive(int archive_index, std::string *err_out)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            return false;
+        }
+
+        // Preserve visibility and colors by branch name
+        std::vector<std::pair<std::string, std::pair<bool, int>>> prev_style;
+        for (const auto &b : m_archives[archive_index].branches) {
+            prev_style.push_back({ b.info.name, { b.visible, b.color_index } });
+        }
+
+        std::lock_guard<std::mutex> lock(h5_global_mutex());
+        OpenArchive fresh;
+        fresh.id = m_archives[archive_index].id;
+        if (!readArchiveLocked(m_archives[archive_index].filepath, fresh, err_out)) {
+            return false;
+        }
+
+        for (auto &b : fresh.branches) {
+            for (const auto &[name, st] : prev_style) {
+                if (b.info.name == name) {
+                    b.visible = st.first;
+                    b.color_index = st.second;
+                    break;
+                }
+            }
+        }
+
+        invalidateArchiveCache(fresh.id);
+        m_archives[archive_index] = std::move(fresh);
+        return true;
+    }
+
+    void ArchiveDocument::closeArchive(int archive_index)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            return;
+        }
+        invalidateArchiveCache(m_archives[archive_index].id);
+        m_archives.erase(m_archives.begin() + archive_index);
+    }
+
+    bool ArchiveDocument::deleteBranch(int archive_index, int branch_index, std::string *err_out)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            if (err_out) {
+                *err_out = "Invalid archive index";
+            }
+            return false;
+        }
+        const auto &arc = m_archives[archive_index];
+        if (branch_index < 0 || branch_index >= (int)arc.branches.size()) {
+            if (err_out) {
+                *err_out = "Invalid branch index";
+            }
+            return false;
+        }
+        const std::string filepath = arc.filepath;
+        const BranchInfo binfo = arc.branches[branch_index].info;
+
+        try {
+            std::lock_guard<std::mutex> lock(h5_global_mutex());
+            H5::H5File h5_file(filepath, H5F_ACC_RDWR);
+            const ArchiveFormat fmt_ver = detect_archive_format(h5_file);
+            if (fmt_ver == ArchiveFormat::multi_branch_v2) {
+                if (!h5_file.nameExists("branches") || !h5_file.openGroup("branches").nameExists(binfo.name)) {
+                    if (err_out) {
+                        *err_out = fmt::format("Branch '{}' not found in '{}'", binfo.name, filepath);
+                    }
+                    return false;
+                }
+                h5_file.openGroup("branches").unlink(binfo.name);
+                append_v2_history(h5_file, fmt::format("twist-gui: delete branch '{}'", binfo.name));
+            }
+            else {
+                if (binfo.name != "(root)" && h5_file.nameExists("hopf_branches") && h5_file.openGroup("hopf_branches").nameExists(binfo.name)) {
+                    h5_file.openGroup("hopf_branches").unlink(binfo.name);
+                }
+                else {
+                    if (err_out) {
+                        *err_out = "Cannot delete the root branch of a legacy v1 archive (upgrade to v2 first).";
+                    }
+                    return false;
+                }
+            }
+            h5_file.flush(H5F_SCOPE_GLOBAL);
+            h5_file.close();
+        }
+        catch (const H5::Exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("HDF5 error deleting branch '{}': {}", binfo.name, e.getDetailMsg());
+            }
+            return false;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Error deleting branch '{}': {}", binfo.name, e.what());
+            }
+            return false;
+        }
+
+        return reloadArchive(archive_index, err_out);
+    }
+
+    bool ArchiveDocument::deleteSolution(int archive_index, int branch_index, int solution_index, std::string *err_out)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            if (err_out) {
+                *err_out = "Invalid archive index";
+            }
+            return false;
+        }
+        const auto &arc = m_archives[archive_index];
+        if (branch_index < 0 || branch_index >= (int)arc.branches.size()) {
+            if (err_out) {
+                *err_out = "Invalid branch index";
+            }
+            return false;
+        }
+        const std::string filepath = arc.filepath;
+        const BranchInfo binfo = arc.branches[branch_index].info;
+        if (solution_index < 0 || (size_t)solution_index >= binfo.nsolutions) {
+            if (err_out) {
+                *err_out = fmt::format("Solution index {} out of range (0..{})", solution_index, binfo.nsolutions);
+            }
+            return false;
+        }
+
+        try {
+            std::lock_guard<std::mutex> lock(h5_global_mutex());
+            H5::H5File h5_file(filepath, H5F_ACC_RDWR);
+            const ArchiveInfo ainfo = read_archive_info(h5_file);
+            const BranchInfo fresh_br = resolve_branch(h5_file, binfo.name);
+            if ((size_t)solution_index >= fresh_br.nsolutions) {
+                if (err_out) {
+                    *err_out = fmt::format("Solution index {} no longer exists in branch '{}'", solution_index, fresh_br.name);
+                }
+                return false;
+            }
+
+            H5::Group sols_grp = open_solutions_group(h5_file, fresh_br);
+            sols_grp.unlink(fmt::format("{}", solution_index));
+
+            // Shift subsequent solutions down by 1 so indices remain contiguous 0..N-1
+            for (size_t k = (size_t)solution_index + 1; k < fresh_br.nsolutions; k++) {
+                sols_grp.move(fmt::format("{}", k), fmt::format("{}", k - 1));
+            }
+
+            if (fresh_br.format == ArchiveFormat::multi_branch_v2) {
+                H5::Group bg = open_branch_group(h5_file, fresh_br);
+                const int cont_idx = (fresh_br.pmask[1] >= 0) ? fresh_br.pmask[1] : ainfo.continuation_param_idx;
+                rebuild_branch_summary(bg, cont_idx, ainfo.np);
+                append_v2_history(h5_file, fmt::format("twist-gui: delete solution {} from branch '{}'", solution_index, fresh_br.name));
+            }
+
+            h5_file.flush(H5F_SCOPE_GLOBAL);
+            h5_file.close();
+        }
+        catch (const H5::Exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("HDF5 error deleting solution {}: {}", solution_index, e.getDetailMsg());
+            }
+            return false;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Error deleting solution {}: {}", solution_index, e.what());
+            }
+            return false;
+        }
+
+        return reloadArchive(archive_index, err_out);
+    }
+
+    bool ArchiveDocument::reloadModifiedArchives(bool skip_if_h5_busy)
+    {
+        bool any_reloaded = false;
+        std::unique_lock<std::mutex> lock(h5_global_mutex(), std::defer_lock);
+        if (skip_if_h5_busy) {
+            if (!lock.try_lock()) {
+                return false;
+            }
+        }
+        else {
+            lock.lock();
+        }
+
+        for (size_t i = 0; i < m_archives.size(); i++) {
+            std::error_code ec;
+            const auto mtime = std::filesystem::last_write_time(m_archives[i].filepath, ec);
+            if (ec) {
+                continue;
+            }
+            const auto fsize = std::filesystem::file_size(m_archives[i].filepath, ec);
+            if (ec) {
+                continue;
+            }
+            if (mtime != m_archives[i].last_write_time || fsize != m_archives[i].last_file_size) {
+                std::vector<std::pair<std::string, std::pair<bool, int>>> prev_style;
+                for (const auto &b : m_archives[i].branches) {
+                    prev_style.push_back({ b.info.name, { b.visible, b.color_index } });
+                }
+                OpenArchive fresh;
+                fresh.id = m_archives[i].id;
+                if (readArchiveLocked(m_archives[i].filepath, fresh, nullptr)) {
+                    for (auto &b : fresh.branches) {
+                        for (const auto &[name, st] : prev_style) {
+                            if (b.info.name == name) {
+                                b.visible = st.first;
+                                b.color_index = st.second;
+                                break;
+                            }
+                        }
+                    }
+                    invalidateArchiveCache(fresh.id);
+                    m_archives[i] = std::move(fresh);
+                    any_reloaded = true;
+                }
+            }
+        }
+        return any_reloaded;
+    }
+
+    bool ArchiveDocument::readSolutionEntryLocked(const OpenArchive &arc, const BranchPlotData &br, int sol_idx, SolutionCacheEntry &out, std::string *err_out)
+    {
+        try {
+            H5::H5File file(arc.filepath, H5F_ACC_RDONLY);
+            H5::Group sols = open_solutions_group(file, br.info);
+            const std::string key = fmt::format("{}", sol_idx);
+            if (!sols.nameExists(key)) {
+                if (err_out) {
+                    *err_out = fmt::format("Solution index {} not found in branch '{}'", sol_idx, br.info.name);
+                }
+                return false;
+            }
+
+            H5::Group g = sols.openGroup(key);
+            out.archive_id = arc.id;
+            out.branch_type = br.info.type;
+            out.node = arc.info.node;
+            if (sol_idx < (int)br.parameter.size()) {
+                out.parameter = br.parameter[sol_idx];
+                out.wave_speed = br.wave_speed[sol_idx];
+                out.domain_length = br.domain_length[sol_idx];
+                out.norm_l2 = br.norm_l2[sol_idx];
+                out.solution_type = (SolutionTypes)br.solution_type[sol_idx];
+                out.n_unstable = br.n_unstable[sol_idx];
+                out.period = (sol_idx < (int)br.period.size()) ? br.period[sol_idx] : 0.0;
+                out.amplitude = (sol_idx < (int)br.amplitude.size()) ? br.amplitude[sol_idx] : 0.0;
+            }
+
+            read_1d_dataset<double>(g, "p", out.p);
+            if (g.attrExists("nnodes")) {
+                read_attr<size_t>(g, "nnodes", out.nnodes);
+            }
+            else if (g.nameExists("nnodes")) {
+                deserialize(g, "nnodes", out.nnodes);
+            }
+
+            if (br.info.type == BranchType::modulating) {
+                // Read pre-sampled kymograph [nt+1, nx_kymo, node]
+                if (g.nameExists("kymograph")) {
+                    H5::DataSet kds = g.openDataSet("kymograph");
+                    H5::DataSpace ksp = kds.getSpace();
+                    if (ksp.getSimpleExtentNdims() == 3) {
+                        hsize_t dims[3] = { 0, 0, 0 };
+                        ksp.getSimpleExtentDims(dims);
+                        out.kymo_nt = (size_t)dims[0];
+                        out.kymo_nx = (size_t)dims[1];
+                        out.node = (size_t)dims[2];
+                        out.kymo_u.resize(out.kymo_nt * out.kymo_nx * out.node);
+                        kds.read(out.kymo_u.data(), H5::PredType::NATIVE_DOUBLE);
+                        out.has_kymograph = (out.kymo_nt > 0 && out.kymo_nx > 0);
+
+                        if (!read_1d_dataset<double>(g, "t_kymo", out.kymo_t) || out.kymo_t.size() != out.kymo_nt) {
+                            out.kymo_t.resize(out.kymo_nt);
+                            for (size_t k = 0; k < out.kymo_nt; k++) {
+                                out.kymo_t[k] = (out.kymo_nt > 1) ? (out.period * (double)k / (double)(out.kymo_nt - 1)) : 0.0;
+                            }
+                        }
+                        out.kymo_x.resize(out.kymo_nx);
+                        for (size_t j = 0; j < out.kymo_nx; j++) {
+                            out.kymo_x[j] = (out.kymo_nx > 1) ? (out.domain_length * (double)j / (double)(out.kymo_nx - 1)) : 0.0;
+                        }
+                        // Populate default spatial profile from t = 0 slice
+                        out.npts = out.kymo_nx;
+                        out.x = out.kymo_x;
+                        out.u.assign(out.kymo_u.begin(), out.kymo_u.begin() + (ptrdiff_t)(out.kymo_nx * out.node));
+                    }
+                }
+                // Read Floquet multipliers if present
+                if (g.nameExists("floquet")) {
+                    H5::Group fg = g.openGroup("floquet");
+                    if (read_1d_dataset<double>(fg, "mu_real", out.mu_real) && read_1d_dataset<double>(fg, "mu_imag", out.mu_imag)) {
+                        out.has_floquet = (!out.mu_real.empty() && out.mu_real.size() == out.mu_imag.size());
+                    }
+                }
+            }
+            else {
+                // Steady / standing / pulse profile
+                if (g.nameExists("x") && g.nameExists("u")) {
+                    read_1d_dataset<double>(g, "x", out.x);
+                    H5::DataSet uds = g.openDataSet("u");
+                    H5::DataSpace usp = uds.getSpace();
+                    const int nd = usp.getSimpleExtentNdims();
+                    if (nd == 2) {
+                        hsize_t dims[2] = { 0, 0 };
+                        usp.getSimpleExtentDims(dims);
+                        out.npts = (size_t)dims[0];
+                        out.node = (size_t)dims[1];
+                        out.u.resize(out.npts * out.node);
+                        uds.read(out.u.data(), H5::PredType::NATIVE_DOUBLE);
+                    }
+                }
+                else if (g.nameExists("state_curr") && g.nameExists("t")) {
+                    // Legacy v1 layout
+                    std::vector<double> t_nodes, state;
+                    read_1d_dataset<double>(g, "t", t_nodes);
+                    read_1d_dataset<double>(g, "state_curr", state);
+                    if (!t_nodes.empty() && br.info.nstages > 0 && out.node > 0) {
+                        reconstruct_collocation_grid(t_nodes.data(), t_nodes.size(), br.info.nstages, out.domain_length, out.x);
+                        out.npts = out.x.size();
+                        const size_t total = std::min(state.size(), out.npts * out.node);
+                        out.u.assign(state.begin(), state.begin() + (ptrdiff_t)total);
+                    }
+                }
+
+                // Read complex spectrum if present
+                if (g.nameExists("spectrum")) {
+                    H5::Group sg = g.openGroup("spectrum");
+                    if (sg.nameExists("lambda_real") && sg.nameExists("lambda_imag")) {
+                        read_1d_dataset<double>(sg, "lambda_real", out.lambda_real);
+                        read_1d_dataset<double>(sg, "lambda_imag", out.lambda_imag);
+                        out.has_spectrum = (!out.lambda_real.empty() && out.lambda_real.size() == out.lambda_imag.size());
+                    }
+                    else if (sg.nameExists("alphar") && sg.nameExists("alphai") && sg.nameExists("beta")) {
+                        std::vector<double> ar, ai, bt;
+                        read_1d_dataset<double>(sg, "alphar", ar);
+                        read_1d_dataset<double>(sg, "alphai", ai);
+                        read_1d_dataset<double>(sg, "beta", bt);
+                        int nu = 0;
+                        double min_abs = 0.0;
+                        compute_filtered_shifted_spectrum(ar.data(), ai.data(), bt.data(), bt.size(), out.lambda_real, out.lambda_imag, nu, min_abs);
+                        out.has_spectrum = !out.lambda_real.empty();
+                    }
+                }
+            }
+
+            file.close();
+            return true;
+        }
+        catch (const H5::Exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("HDF5 error loading solution {}: {}", sol_idx, e.getDetailMsg());
+            }
+            return false;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Error loading solution {}: {}", sol_idx, e.what());
+            }
+            return false;
+        }
+    }
+
+    const SolutionCacheEntry *ArchiveDocument::loadSolution(int archive_index, int branch_index, int solution_index, std::string *err_out)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            return nullptr;
+        }
+        const OpenArchive &arc = m_archives[archive_index];
+        if (branch_index < 0 || branch_index >= (int)arc.branches.size()) {
+            return nullptr;
+        }
+        const BranchPlotData &br = arc.branches[branch_index];
+        if (solution_index < 0 || solution_index >= (int)br.info.nsolutions) {
+            return nullptr;
+        }
+
+        // Check LRU cache
+        for (auto it = m_cache.begin(); it != m_cache.end(); ++it) {
+            if (it->archive_id == arc.id && it->branch_index == branch_index && it->solution_index == solution_index) {
+                if (it != m_cache.begin()) {
+                    SolutionCacheEntry entry = std::move(*it);
+                    m_cache.erase(it);
+                    m_cache.push_front(std::move(entry));
+                }
+                return &m_cache.front();
+            }
+        }
+
+        SolutionCacheEntry entry;
+        entry.archive_id = arc.id;
+        entry.branch_index = branch_index;
+        entry.solution_index = solution_index;
+
+        {
+            std::lock_guard<std::mutex> lock(h5_global_mutex());
+            if (!readSolutionEntryLocked(arc, br, solution_index, entry, err_out)) {
+                return nullptr;
+            }
+        }
+
+        m_cache.push_front(std::move(entry));
+        if (m_cache.size() > kMaxCacheEntries) {
+            m_cache.pop_back();
+        }
+        return &m_cache.front();
+    }
+
+    bool ArchiveDocument::loadSimulationFile(const std::string &filepath, SimulationData &out, std::string *err_out)
+    {
+        try {
+            std::lock_guard<std::mutex> lock(h5_global_mutex());
+            H5::H5File file(filepath, H5F_ACC_RDONLY);
+            H5::Group root = file.openGroup("/");
+            if (!read_1d_dataset<double>(root, "x", out.x) || !read_1d_dataset<double>(root, "t", out.t) || !root.nameExists("Y")) {
+                if (err_out) {
+                    *err_out = fmt::format("'{}' is not a valid simulation HDF5 file (missing x, t, or Y)", filepath);
+                }
+                return false;
+            }
+            H5::DataSet yds = root.openDataSet("Y");
+            H5::DataSpace ysp = yds.getSpace();
+            if (ysp.getSimpleExtentNdims() != 3) {
+                if (err_out) {
+                    *err_out = "Simulation dataset 'Y' must be 3D (nt, nx, n_ode)";
+                }
+                return false;
+            }
+            hsize_t dims[3] = { 0, 0, 0 };
+            ysp.getSimpleExtentDims(dims);
+            out.nt = (size_t)dims[0];
+            out.nx = (size_t)dims[1];
+            out.n_ode = (size_t)dims[2];
+            out.y.resize(out.nt * out.nx * out.n_ode);
+            yds.read(out.y.data(), H5::PredType::NATIVE_DOUBLE);
+            out.valid = (out.nt > 0 && out.nx > 0 && out.n_ode > 0);
+            out.label = std::filesystem::path(filepath).filename().string();
+            file.close();
+            return out.valid;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Failed to load simulation '{}': {}", filepath, e.what());
+            }
+            return false;
+        }
+    }
+
+    void ArchiveDocument::extractProfileSeries(const SolutionCacheEntry &sol, const ArchiveInfo &info, int state_idx, ProfileXAxis x_mode, bool apply_transforms, std::vector<double> &x_out, std::vector<double> &y_out)
+    {
+        x_out.clear();
+        y_out.clear();
+        if (sol.npts == 0 || sol.node == 0 || state_idx < 0 || state_idx >= (int)sol.node) {
+            return;
+        }
+
+        double shift = 0.0;
+        double scale = 1.0;
+        if (apply_transforms) {
+            for (const auto &tr : info.transforms) {
+                if (tr.state_index == state_idx) {
+                    shift = tr.shift;
+                    scale = tr.scale;
+                    break;
+                }
+            }
+        }
+
+        const double L = (sol.domain_length > 0.0) ? sol.domain_length : 1.0;
+        x_out.resize(sol.npts);
+        y_out.resize(sol.npts);
+        for (size_t i = 0; i < sol.npts; i++) {
+            const double x_phys = (i < sol.x.size()) ? sol.x[i] : (L * (double)i / (double)std::max<size_t>(1, sol.npts - 1));
+            switch (x_mode) {
+            case ProfileXAxis::normalized_0_1:
+                x_out[i] = x_phys / L;
+                break;
+            case ProfileXAxis::physical_0_L:
+                x_out[i] = x_phys;
+                break;
+            case ProfileXAxis::centered_half_L:
+                x_out[i] = x_phys - 0.5 * L;
+                break;
+            }
+            const double val = sol.u[i * sol.node + (size_t)state_idx];
+            y_out[i] = apply_transforms ? (val * scale - shift) : val;
+        }
+    }
+} // namespace TWIST::Gui

@@ -3179,7 +3179,8 @@ namespace TWIST
             }
             std::filesystem::path p_name(fmt::format("{}-{}-{}-{}.h5", name, parameter_set, parameter, tag));
             std::filesystem::path p_fpath = p_prefix / p_name;
-            m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
+            m_serialization_filepath = p_fpath.string();
+            m_serialization_file = H5::H5File(m_serialization_filepath, H5F_ACC_TRUNC);
 
             const ModelMetadata meta = complete_model_metadata(m_model_meta, name, parameter_set, parameter, m_node, m_np, m_diffusion);
             const int cont_idx = m_pmask[contNParam() - 1];
@@ -3238,6 +3239,28 @@ namespace TWIST
             step.n_unstable = -1;
             step.p = m_p;
             append_v2_branch_summary(branch_grp, btype, step, m_np);
+        }
+
+        if (m_flush_on_serialize) {
+            m_serialization_file.flush(H5F_SCOPE_GLOBAL);
+        }
+    }
+
+    void Collocator::setFlushOnSerialize(bool flush_each_step)
+    {
+        m_flush_on_serialize = flush_each_step;
+    }
+
+    const std::string &Collocator::serializationFilePath() const
+    {
+        return m_serialization_filepath;
+    }
+
+    void Collocator::closeSerializationFile()
+    {
+        if (m_serialization_file.getId() >= 0) {
+            m_serialization_file.flush(H5F_SCOPE_GLOBAL);
+            m_serialization_file.close();
         }
     }
 

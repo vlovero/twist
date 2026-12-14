@@ -32,6 +32,13 @@ if(WITH_TRAVELING_PULSE)
     )
 endif()
 
+if(WITH_GUI)
+    list(APPEND TWIST_TEST_LIB_SOURCES
+        "${CMAKE_SOURCE_DIR}/src/gui/archive_document.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/suite_gui_core.cpp"
+    )
+endif()
+
 add_library(_twist_tests STATIC ${TWIST_TEST_LIB_SOURCES})
 target_include_directories(_twist_tests PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(_twist_tests PUBLIC _twistlib OpenMP::OpenMP_CXX ${TWIST_STATIC_LIBS})

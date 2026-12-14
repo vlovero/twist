@@ -36,6 +36,7 @@ option(TWIST_GLOBAL_INSTALL ON)
 option(WITH_LOCAL_CONTINUATION OFF)
 option(WITH_TRAVELING_PULSE OFF)
 option(USE_BETTER_AUX OFF)
+option(WITH_GUI OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +68,7 @@ endif()
 # collect all static libs ############################################################
 # ####################################################################################
 file(GLOB_RECURSE SRC_FILES "${CMAKE_SOURCE_DIR}/src/*.cpp")
+list(FILTER SRC_FILES EXCLUDE REGEX ".*/src/gui/.*")
 set(static_libs
     ${CMAKE_SOURCE_DIR}/build/lib/libcholmod.a
     ${CMAKE_SOURCE_DIR}/build/lib/libamd.a
@@ -145,6 +147,10 @@ if(TWIST_PROFILING)
     target_compile_definitions(_twistlib PUBLIC TWIST_PROFILING)
 endif()
 
+if(WITH_GUI)
+    target_compile_definitions(_twistlib PUBLIC TWIST_WITH_GUI)
+endif()
+
 # libs/includes for twist lib
 target_link_directories(_twistlib PUBLIC ${CMAKE_Fortran_IMPLICIT_LINK_DIRECTORIES})
 target_link_libraries(_twistlib ${CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES})
@@ -168,6 +174,72 @@ if(TWIST_GLOBAL_INSTALL AND NOT WIN32)
 endif()
 
 install(TARGETS twist)
+
+# ####################################################################################
+# opt-in native C++ GUI (Dear ImGui + ImPlot + GLFW) #################################
+# ####################################################################################
+if(WITH_GUI)
+    set(TWIST_GUI_DEPS_DIR "${CMAKE_SOURCE_DIR}/build/gui_deps")
+    set(TWIST_IMGUI_DIR "${TWIST_GUI_DEPS_DIR}/imgui")
+    set(TWIST_IMPLOT_DIR "${TWIST_GUI_DEPS_DIR}/implot")
+
+    add_library(_twist_imgui STATIC
+        "${TWIST_IMGUI_DIR}/imgui.cpp"
+        "${TWIST_IMGUI_DIR}/imgui_draw.cpp"
+        "${TWIST_IMGUI_DIR}/imgui_tables.cpp"
+        "${TWIST_IMGUI_DIR}/imgui_widgets.cpp"
+        "${TWIST_IMGUI_DIR}/backends/imgui_impl_glfw.cpp"
+        "${TWIST_IMGUI_DIR}/backends/imgui_impl_opengl3.cpp"
+        "${TWIST_IMPLOT_DIR}/implot.cpp"
+        "${TWIST_IMPLOT_DIR}/implot_items.cpp"
+    )
+    target_include_directories(_twist_imgui SYSTEM PUBLIC
+        "${TWIST_IMGUI_DIR}"
+        "${TWIST_IMGUI_DIR}/backends"
+        "${TWIST_IMPLOT_DIR}"
+        "${CMAKE_SOURCE_DIR}/build/include"
+    )
+    if(NOT MSVC)
+        target_compile_options(_twist_imgui PRIVATE -w)
+    endif()
+
+    file(GLOB_RECURSE GUI_SRC_FILES "${CMAKE_SOURCE_DIR}/src/gui/*.cpp")
+    add_executable(twist-gui ${GUI_SRC_FILES})
+    target_compile_definitions(twist-gui PRIVATE TWIST_WITH_GUI)
+    target_include_directories(twist-gui PUBLIC "${CMAKE_SOURCE_DIR}/include")
+    target_include_directories(twist-gui SYSTEM PUBLIC
+        "${CMAKE_SOURCE_DIR}/build/include"
+        "${CMAKE_SOURCE_DIR}/build/include/magic_enum"
+    )
+    target_link_libraries(twist-gui PRIVATE
+        _twistlib
+        _twist_imgui
+        "${CMAKE_SOURCE_DIR}/build/lib/libglfw3.a"
+        OpenMP::OpenMP_CXX
+    )
+
+    if(APPLE)
+        target_compile_definitions(twist-gui PRIVATE GL_SILENCE_DEPRECATION)
+        target_link_libraries(twist-gui PRIVATE
+            "-framework Cocoa"
+            "-framework IOKit"
+            "-framework CoreVideo"
+            "-framework OpenGL"
+        )
+    elseif(WIN32)
+        target_link_libraries(twist-gui PRIVATE opengl32 gdi32 user32 shell32)
+    else()
+        find_package(OpenGL REQUIRED)
+        find_package(X11 REQUIRED)
+        target_link_libraries(twist-gui PRIVATE OpenGL::GL ${X11_LIBRARIES} dl pthread)
+    endif()
+
+    if(TWIST_GLOBAL_INSTALL AND NOT WIN32)
+        set_target_properties(twist-gui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "/usr/local/bin")
+    endif()
+
+    install(TARGETS twist-gui)
+endif()
 
 # ####################################################################################
 # define any test execs ##############################################################

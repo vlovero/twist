@@ -7,7 +7,7 @@ _twist_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmd="${COMP_WORDS[1]}"
 
-    subcmds="build initialize initialize-pulse solve continuation hopf postprocess visualize info tools import simulate local-continuation pulse"
+    subcmds="build initialize initialize-pulse solve continuation hopf postprocess visualize gui info tools import simulate local-continuation pulse"
 
     # 1. Complete the first argument (subcommands or top-level flags)
     if [[ ${COMP_CWORD} -eq 1 ]]; then
@@ -41,6 +41,13 @@ _twist_completions() {
             ;;
         visualize)
             opts="-h --help -b --branch --l2 --apd --amplitude --period --speed-extrema --individual --no-stability --actual-spatial-period --center-wave --hide-bifurcation-points --print-rc-file --dashed-unstable --apply-transforms --stability-legend --apd-value --apd-thresh --apd-sample --dispersion-mode --rc-file --save --spatial-period-units --wave-speed-units --wave-profile-units --dispersion-labels --fixed-solutions --starting-extents --stable-color --unstable-color"
+            ;;
+        gui)
+            opts="-h --help"
+            if [[ ${cur} != -* ]]; then
+                COMPREPLY=( $(compgen -f -- "${cur}") )
+                return 0
+            fi
             ;;
         info)
             opts="-h --help -l --length -s --spectrum -i --indices -p --show-params -m --print-meta-data -w --which-params -f --filter-solution-types -b --branch --hopf-branch --floquet"
@@ -78,3 +85,4 @@ _twist_completions() {
 
 # Register the completion function (with default file completion disabled)
 complete -F _twist_completions twist
+complete -o default -f -X '!*.@(h5|hdf5|json)' twist-gui

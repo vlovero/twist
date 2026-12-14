@@ -2,6 +2,7 @@
 
 #include "collocator.h"
 #include "fmt/core.h"
+#include "observer.h"
 #include "shared.h"
 
 
@@ -21,4 +22,4 @@ struct LocationBar
     void update(const double y, const std::string &tail = "");
 };
 
-void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace = true);
+void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace = true, TWIST::RunObserver *observer = nullptr);

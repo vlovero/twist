@@ -32,6 +32,16 @@ ALL_GIT_REPOS = (
     ("google/benchmark", "v1.9.4"),
 )
 
+GUI_GIT_REPOS = (
+    ("glfw/glfw", "3.4"),
+    ("ocornut/imgui", "v1.91.9b-docking"),
+    ("epezent/implot", "v0.17"),
+)
+
+GUI_CMAKE_BUILDS = {
+    "glfw": "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGLFW_BUILD_DOCS=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} ..",
+}
+
 FFTW_SIMD_FLAGS = "-DENABLE_SSE=ON -DENABLE_SSE2=ON -DENABLE_AVX=ON -DENABLE_AVX2=ON " if platform.machine().lower() in ("x86_64", "amd64", "i386", "i686") else ""
 FFTW_WIN_FLAGS = "-DCMAKE_C_FLAGS=-DWITH_OUR_MALLOC " if platform.system() == "Windows" else ""
 
@@ -51,7 +61,7 @@ ALL_CMAKE_BUILDS = {
     "xtgevc3": "-Dfmt_DIR={PREFIX}/lib/cmake/fmt -Dbenchmark_DIR={PREFIX}/lib/cmake/benchmark -DBLA_STATIC=ON -DLAPACK_LIBRARIES={PREFIX}/lib/libopenblas.a -DBLAS_LIBRARIES={PREFIX}/lib/libopenblas.a -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} ..",
 }
 
-TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DWITH_TRAVELING_PULSE={WITH_TRAVELING_PULSE} -DUSE_BETTER_AUX={USE_BETTER_AUX} ../.."
+TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DWITH_TRAVELING_PULSE={WITH_TRAVELING_PULSE} -DUSE_BETTER_AUX={USE_BETTER_AUX} -DWITH_GUI={WITH_GUI} ../.."
 _BETTER_AUX_EXAMPLE = '''"auxillary": {
     "aux1": {
         "inputs": ["arg1", "arg2", "..."],
@@ -251,6 +261,62 @@ def build_magic_enum(prefix: str, env: dict, cache: set, show_output: bool):
     cache.add("magic_enum")
 
 
+def download_gui_repos():
+    missing = [(repo, branch) for repo, branch in GUI_GIT_REPOS if not os.path.isdir(repo.split("/")[-1])]
+    if not missing:
+        return
+    with ProcessPoolExecutor(max_workers=min(len(missing), os.cpu_count() or 1)) as pool:
+        futures = {pool.submit(download_github_repo, what, branch): what for what, branch in missing}
+        for future in as_completed(futures):
+            print(f"finished downloading {futures[future]}")
+
+
+def stage_gui_sources(prefix: str, cache: set):
+    if "gui_sources" in cache:
+        log_status("gui_sources", True)
+        return
+
+    gui_deps = os.path.join(prefix, "gui_deps")
+    imgui_dst = os.path.join(gui_deps, "imgui")
+    imgui_backends_dst = os.path.join(imgui_dst, "backends")
+    implot_dst = os.path.join(gui_deps, "implot")
+    os.makedirs(imgui_backends_dst, exist_ok=True)
+    os.makedirs(implot_dst, exist_ok=True)
+
+    for fname in (
+        "imconfig.h",
+        "imgui.h",
+        "imgui_internal.h",
+        "imstb_rectpack.h",
+        "imstb_textedit.h",
+        "imstb_truetype.h",
+        "imgui.cpp",
+        "imgui_draw.cpp",
+        "imgui_tables.cpp",
+        "imgui_widgets.cpp",
+    ):
+        shutil.copy2(os.path.join("imgui", fname), os.path.join(imgui_dst, fname))
+
+    for fname in (
+        "imgui_impl_glfw.h",
+        "imgui_impl_glfw.cpp",
+        "imgui_impl_opengl3.h",
+        "imgui_impl_opengl3.cpp",
+        "imgui_impl_opengl3_loader.h",
+    ):
+        shutil.copy2(os.path.join("imgui", "backends", fname), os.path.join(imgui_backends_dst, fname))
+
+    for fname in (
+        "implot.h",
+        "implot_internal.h",
+        "implot.cpp",
+        "implot_items.cpp",
+    ):
+        shutil.copy2(os.path.join("implot", fname), os.path.join(implot_dst, fname))
+
+    cache.add("gui_sources")
+
+
 def setup():
     prefix = pathlib.Path(os.getcwd()) / "build"
     prefix.mkdir(exist_ok=True)
@@ -305,6 +371,12 @@ if __name__ == "__main__":
         help=f"{BOLD_RED}[EXPERIMENTAL]{RESET} build TWIST with traveling pulse continuation support ('pulse' and 'initialize-pulse' commands)",
     )
     parser.add_argument(
+        "--with-gui",
+        action="store_true",
+        default=False,
+        help="build the native C++ ImGui + ImPlot desktop GUI ('twist-gui' and 'twist gui')",
+    )
+    parser.add_argument(
         "--use-better-aux",
         action="store_true",
         default=False,
@@ -349,6 +421,7 @@ if __name__ == "__main__":
     WITH_LOCAL_CONTINUATION = CMAKE_ONOFF[args.with_local_continuation]
     WITH_TRAVELING_PULSE = CMAKE_ONOFF[args.with_traveling_pulse]
     USE_BETTER_AUX = CMAKE_ONOFF[args.use_better_aux]
+    WITH_GUI = CMAKE_ONOFF[args.with_gui]
     if args.debug:
         BUILD_TYPE = "Debug"
     elif args.optimized:
@@ -406,6 +479,16 @@ if __name__ == "__main__":
             with open(SUCCESS_FILE, "w") as cache_file:
                 cache_file.write("\n".join(cache))
 
+        if args.with_gui:
+            download_gui_repos()
+            stage_gui_sources(prefix.as_posix(), cache)
+            for name, cmake_str in GUI_CMAKE_BUILDS.items():
+                cmake_args = cmake_str.format(PREFIX=prefix.as_posix()).split()
+                build_cmake_dependency(name, env, cache, parallel_builds, args.verbose, cmake_args)
+                cache.add(name)
+            with open(SUCCESS_FILE, "w") as cache_file:
+                cache_file.write("\n".join(cache))
+
         TWIST_dir = prefix / f"TWIST_{BUILD_TYPE}"
         TWIST_dir.mkdir(exist_ok=True)
         with dir_as(str(TWIST_dir)):
@@ -422,7 +505,8 @@ if __name__ == "__main__":
                 TWIST_PROFILING=TWIST_PROFILING,
                 WITH_LOCAL_CONTINUATION=WITH_LOCAL_CONTINUATION,
                 WITH_TRAVELING_PULSE=WITH_TRAVELING_PULSE,
-                USE_BETTER_AUX=USE_BETTER_AUX
+                USE_BETTER_AUX=USE_BETTER_AUX,
+                WITH_GUI=WITH_GUI
             ).split()
             run_process("TWIST", "configure", env, ["cmake", *cmake_args], True)
             cmd = ["cmake", "--build", ".", "--target", "install"]
@@ -433,7 +517,7 @@ if __name__ == "__main__":
                 shutil.move("compile_commands.json", "../compile_commands.json")
 
         if args.remove_git_dependencies:
-            for name in [*ALL_CMAKE_BUILDS.keys(), "gmp-6.3.0", "magic_enum"]:
+            for name in [*ALL_CMAKE_BUILDS.keys(), *GUI_CMAKE_BUILDS.keys(), "imgui", "implot", "gmp-6.3.0", "magic_enum"]:
                 if os.path.isdir(name):
                     print(f"deleting {name}")
                     shutil.rmtree(name)

@@ -1,5 +1,6 @@
 #include "tools/refine.h"
 #include "collocator.h"
+#include "continuation.h"
 #include "h5_archive.h"
 #include "serialize.h"
 #include "tools/insert.h"
@@ -11,8 +12,6 @@
 
 static void do_refine(H5::H5File &data, const TWIST::BranchInfo &branch, const int index1, const int index2, const double dsabs, const std::filesystem::path &tmp_dir, const std::string &name)
 {
-    void continuation_work_loop(TWIST::Collocator & collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace = true);
-
     TWIST::ContinuationBounds bounds;
     const double sgn = TWIST::sign(TWIST::Collocator(data, branch.group_path, 1).getContinuationParameterValue() - TWIST::Collocator(data, branch.group_path, 0).getContinuationParameterValue());
     TWIST::Collocator collocator1(data, branch.group_path, index1);

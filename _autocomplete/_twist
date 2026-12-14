@@ -21,6 +21,7 @@ _twist() {
                 "hopf:Continue modulating waves from Hopf points"
                 "postprocess:Postprocess continuation data"
                 "visualize:Visualize continuation data"
+                "gui:Launch the native TWIST graphical user interface"
                 "info:Get info about data file"
                 "tools:Apply tools to modify solutions"
                 "import:Import external data"
@@ -445,6 +446,11 @@ _twist() {
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
                         '--prefix=[output directory prefix]:prefix:_files -/' \
                         '1:model:_files'
+                    ;;
+                gui)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show help message]' \
+                        '*:file:_files -g "*.(h5|hdf5|json)"'
                     ;;
             esac
             ;;

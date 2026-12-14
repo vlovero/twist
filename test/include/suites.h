@@ -43,4 +43,9 @@ namespace TWIST::Tests
     /// @brief Traveling-pulse projection BCs, synthetic benchmarks, and compiled model suite.
     TestSuite make_pulse_suite();
 #endif
+
+#ifdef TWIST_WITH_GUI
+    /// @brief Headless GUI ArchiveDocument and RunObserver suite.
+    TestSuite make_gui_core_suite();
+#endif
 } // namespace TWIST::Tests

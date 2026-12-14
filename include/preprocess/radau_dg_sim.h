@@ -4,6 +4,7 @@
 #include "modulating/radau_dg.h"
 #include "modulating/spatial_slice.h"
 #include "modulating/subinterval_condenser.h"
+#include "observer.h"
 #include "preprocess/preprocess.h"
 #include "shared.h"
 #include <cstddef>
@@ -139,7 +140,7 @@ namespace TWIST
          * @param yeval   Output buffer of shape (nteval, nxeval, node_ode), row-major. May be null if nteval == 0.
          * @return        Simulation diagnostics.
          */
-        RadauDGSimResult run(double tf, size_t nteval, const double *teval, size_t nxeval, const double *xeval, double *yeval);
+        RadauDGSimResult run(double tf, size_t nteval, const double *teval, size_t nxeval, const double *xeval, double *yeval, RunObserver *observer = nullptr);
 
         /**
          * @brief Evaluates the physical (non-derivative) state variables in the co-moving frame.

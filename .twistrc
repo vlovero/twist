@@ -27,8 +27,9 @@ if [ -n "${ZSH_VERSION:-}" ]; then
     fi
     # Ensure _twist overrides zsh's built-in _twisted (#compdef twist ...)
     unfunction _twist 2>/dev/null || true
-    autoload -Uz _twist
+    autoload -Uz _twist _twist-gui
     compdef _twist twist
+    compdef _twist-gui twist-gui
 elif [ -n "${BASH_VERSION:-}" ]; then
     . "${THIS_RC_DIR}/_autocomplete/twist-completion.bash"
 fi

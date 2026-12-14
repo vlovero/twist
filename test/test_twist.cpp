@@ -46,6 +46,9 @@ namespace
 #ifdef TWIST_INCLUDE_TRAVELING_PULSE
             all_suites.push_back(TWIST::Tests::make_pulse_suite());
 #endif
+#ifdef TWIST_WITH_GUI
+            all_suites.push_back(TWIST::Tests::make_gui_core_suite());
+#endif
 
             TWIST::Tests::RunOptions opts;
             opts.suites = suites;

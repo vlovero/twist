@@ -2948,6 +2948,7 @@ namespace TWIST::Modulating
             m_model_name = name;
 
             if (!target_h5_path.empty()) {
+                m_serialization_filepath = target_h5_path;
                 m_serialization_file = H5::H5File(target_h5_path.c_str(), H5F_ACC_RDWR);
                 m_serialization_v2 = (detect_archive_format(m_serialization_file) == ArchiveFormat::multi_branch_v2);
                 const std::string use_branch = branch_name.empty() ? tag : branch_name;
@@ -2975,7 +2976,8 @@ namespace TWIST::Modulating
                 std::filesystem::path p_prefix(prefix);
                 std::filesystem::path p_name(fmt::format("{}-{}-{}-{}-hopf.h5", name, parameter_set, parameter, tag));
                 std::filesystem::path p_fpath = p_prefix / p_name;
-                m_serialization_file = H5::H5File(p_fpath.string(), H5F_ACC_TRUNC);
+                m_serialization_filepath = p_fpath.string();
+                m_serialization_file = H5::H5File(m_serialization_filepath, H5F_ACC_TRUNC);
                 m_serialization_v2 = true;
                 const ModelMetadata meta = complete_model_metadata(m_model_meta, name, parameter_set, parameter, m_node, m_np, m_diffusion);
                 init_v2_file_header(m_serialization_file, meta, FileType::hopf_continuation, m_node, m_np, m_diffusion, m_unscaled_spatial_period, m_pmask[1]);
@@ -3153,6 +3155,20 @@ namespace TWIST::Modulating
             m_timing.t_serialize += dt_ser;
         }
         TWIST_MARK_END("hopf_serialize");
+    }
+
+    const std::string &HopfBranchSolver::serializationFilePath() const
+    {
+        return m_serialization_filepath;
+    }
+
+    void HopfBranchSolver::closeSerializationFile()
+    {
+        if (m_serialization_file.getId() >= 0) {
+            m_serialization_file.flush(H5F_SCOPE_GLOBAL);
+            m_serialization_root.close();
+            m_serialization_file.close();
+        }
     }
 
     void HopfBranchSolver::loadFromH5(const std::string &h5_path, int solution_index)

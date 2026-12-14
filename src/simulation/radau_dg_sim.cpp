@@ -656,7 +656,7 @@ namespace TWIST
         }
     }
 
-    RadauDGSimResult RadauDGSimulator::run(const double tf, const size_t nteval, const double *teval, const size_t nxeval, const double *xeval, double *yeval)
+    RadauDGSimResult RadauDGSimulator::run(const double tf, const size_t nteval, const double *teval, const size_t nxeval, const double *xeval, double *yeval, RunObserver *observer)
     {
         OpenBLASThreadContext __openblas_context(1);
         omp_set_max_active_levels(1);
@@ -700,7 +700,7 @@ namespace TWIST
         // Progress bar (matches DIRK/IIF2 UX when not quiet/verbose)
         using namespace indicators;
         int prog = 0;
-        const bool show_pbar = (!m_cfg.quiet) && (!m_cfg.verbose);
+        const bool show_pbar = (!m_cfg.quiet) && (!m_cfg.verbose) && (observer == nullptr);
         ProgressBar pbar{ option::BarWidth{ 50 }, option::Start{ "|" }, option::Fill{ "█" }, option::Lead{ "█" }, option::Remainder{ "-" }, option::End{ "|" }, option::PrefixText{ "[simulating] " }, option::ShowPercentage(true), option::ShowElapsedTime(true), option::ShowRemainingTime(true) };
         if (show_pbar) {
             pbar.print_progress();
@@ -739,7 +739,7 @@ namespace TWIST
         int steps_since_remesh = 0;
         double w_t[Modulating::MAX_RADAU_STAGES + 1];
 
-        while (t_curr < tf && !radau_dg_sim_sigint_received) {
+        while (t_curr < tf && ((!observer && !radau_dg_sim_sigint_received) || (observer && !observer->shouldStop()))) {
             if (t_curr + dt > tf) {
                 dt = tf - t_curr;
             }
@@ -855,7 +855,19 @@ namespace TWIST
             t_curr = t_next;
 
             // Progress update
-            if (show_pbar) {
+            if (observer) {
+                const int prog_new = std::min(100, (int)(100.0 * (t_curr / tf)));
+                if (prog_new > prog) {
+                    ProgressEvent pe;
+                    pe.fraction = std::min(1.0, t_curr / tf);
+                    pe.current_step = res.steps_accepted;
+                    pe.nnodes = m_slice.nnodes;
+                    pe.status_text = fmt::format("Simulating t = {:.3f} / {:.3f} (step {}, nodes = {})", t_curr, tf, res.steps_accepted, m_slice.nnodes);
+                    observer->onProgress(pe);
+                    prog = prog_new;
+                }
+            }
+            else if (show_pbar) {
                 const int prog_new = std::min(100, (int)(100.0 * (t_curr / tf)));
                 if (prog_new > prog) {
                     pbar.set_progress(prog_new);
@@ -901,23 +913,26 @@ namespace TWIST
             dt = std::clamp(fac * dt, dt_min, dt_max);
         }
 
+        const bool was_stopped = observer ? observer->shouldStop() : (radau_dg_sim_sigint_received != 0);
         // Fill any remaining final checkpoint due to floating-point rounding at t_curr == tf
-        if (saving_checkpoints && !radau_dg_sim_sigint_received) {
+        if (saving_checkpoints && !was_stopped) {
             while (i_next < nteval) {
                 evalPhysical(m_y_prev, nxeval, xeval, &yeval[i_next * nxeval * m_node_ode]);
                 i_next++;
             }
         }
 
-        if (show_pbar && prog < 100 && !radau_dg_sim_sigint_received) {
+        if (show_pbar && prog < 100 && !was_stopped) {
             pbar.set_progress(100);
         }
 
-        if (radau_dg_sim_sigint_received) {
+        if (was_stopped) {
             res.interrupted = true;
         }
-        radau_dg_sim_sigint_received = 0;
-        signal(SIGINT, SIG_DFL);
+        if (!observer) {
+            radau_dg_sim_sigint_received = 0;
+            signal(SIGINT, SIG_DFL);
+        }
 
         if (animation_thread) {
             animation_thread->join();
