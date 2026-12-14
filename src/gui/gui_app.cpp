@@ -583,7 +583,7 @@ namespace TWIST::Gui
             }
 
             const SelectionState sel_before_dispersion = m_selection;
-            m_dispersion.draw(m_doc, m_live, m_selection);
+            m_dispersion.draw(m_doc, m_live, m_selection, !m_backend->isRunning());
 
             const bool selection_changed = (m_selection.archive_index != sel_before_explorer.archive_index || m_selection.branch_index != sel_before_explorer.branch_index || m_selection.solution_index != sel_before_explorer.solution_index || m_selection.archive_index != sel_before_dispersion.archive_index || m_selection.branch_index != sel_before_dispersion.branch_index || m_selection.solution_index != sel_before_dispersion.solution_index);
             if (doc_mutated || selection_changed) {

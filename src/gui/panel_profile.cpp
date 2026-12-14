@@ -2,6 +2,7 @@
 #include "fmt/core.h"
 #include "imgui.h"
 #include "implot.h"
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -23,6 +24,36 @@ namespace TWIST::Gui
             return "Physical [0, L]";
         }
 
+        const char *kymo_colormap_label(KymoColormap cm)
+        {
+            switch (cm) {
+            case KymoColormap::viridis:
+                return "Viridis";
+            case KymoColormap::plasma:
+                return "Plasma";
+            case KymoColormap::hot:
+                return "Hot";
+            case KymoColormap::jet:
+                return "Jet";
+            }
+            return "Viridis";
+        }
+
+        ImPlotColormap to_implot_colormap(KymoColormap cm)
+        {
+            switch (cm) {
+            case KymoColormap::viridis:
+                return ImPlotColormap_Viridis;
+            case KymoColormap::plasma:
+                return ImPlotColormap_Plasma;
+            case KymoColormap::hot:
+                return ImPlotColormap_Hot;
+            case KymoColormap::jet:
+                return ImPlotColormap_Jet;
+            }
+            return ImPlotColormap_Viridis;
+        }
+
         std::string state_label_for(const ArchiveInfo *info, int idx)
         {
             if (info && idx >= 0 && idx < (int)info->state_names.size() && !info->state_names[idx].empty()) {
@@ -30,11 +61,92 @@ namespace TWIST::Gui
             }
             return fmt::format("u[{}]", idx);
         }
+
+        void lookup_state_transform(const ArchiveInfo *info, int state_idx, double &shift, double &scale)
+        {
+            shift = 0.0;
+            scale = 1.0;
+            if (!info) {
+                return;
+            }
+            for (const auto &tr : info->transforms) {
+                if (tr.state_index == state_idx) {
+                    shift = tr.shift;
+                    scale = tr.scale;
+                    return;
+                }
+            }
+        }
     } // namespace
+
+    ProfilePanel::~ProfilePanel()
+    {
+        if (m_mod_tex != 0) {
+            glDeleteTextures(1, &m_mod_tex);
+            m_mod_tex = 0;
+        }
+        if (m_sim_tex != 0) {
+            glDeleteTextures(1, &m_sim_tex);
+            m_sim_tex = 0;
+        }
+    }
+
+    void ProfilePanel::uploadKymoTexture(unsigned int &tex_id, const double *field, size_t nt, size_t nx, size_t stride_comp, size_t comp_idx, double shift, double scale, bool apply_xform, double &out_vmin, double &out_vmax)
+    {
+        double vmin = std::numeric_limits<double>::infinity();
+        double vmax = -std::numeric_limits<double>::infinity();
+        const size_t total = nt * nx;
+        for (size_t idx = 0; idx < total; idx++) {
+            double val = field[idx * stride_comp + comp_idx];
+            if (apply_xform) {
+                val = val * scale - shift;
+            }
+            if (std::isfinite(val)) {
+                vmin = std::min(vmin, val);
+                vmax = std::max(vmax, val);
+            }
+        }
+        if (!std::isfinite(vmin) || !std::isfinite(vmax)) {
+            vmin = 0.0;
+            vmax = 1.0;
+        }
+        else if (!(vmax > vmin)) {
+            vmax = vmin + 1.0;
+        }
+        out_vmin = vmin;
+        out_vmax = vmax;
+
+        const ImPlotColormap cmap = to_implot_colormap(m_colormap);
+        const double inv_span = 1.0 / (vmax - vmin);
+        m_rgba_buf.resize(total * 4);
+        for (size_t idx = 0; idx < total; idx++) {
+            double val = field[idx * stride_comp + comp_idx];
+            if (apply_xform) {
+                val = val * scale - shift;
+            }
+            const float t = (float)std::clamp((val - vmin) * inv_span, 0.0, 1.0);
+            const ImVec4 col = ImPlot::SampleColormap(t, cmap);
+            m_rgba_buf[idx * 4 + 0] = (uint8_t)std::clamp((int)(col.x * 255.0f + 0.5f), 0, 255);
+            m_rgba_buf[idx * 4 + 1] = (uint8_t)std::clamp((int)(col.y * 255.0f + 0.5f), 0, 255);
+            m_rgba_buf[idx * 4 + 2] = (uint8_t)std::clamp((int)(col.z * 255.0f + 0.5f), 0, 255);
+            m_rgba_buf[idx * 4 + 3] = 255;
+        }
+
+        if (tex_id == 0) {
+            glGenTextures(1, &tex_id);
+        }
+        glBindTexture(GL_TEXTURE_2D, tex_id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)nx, (GLsizei)nt, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_rgba_buf.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
 
     void ProfilePanel::drawSteadyProfile(const ArchiveInfo *info, const SolutionCacheEntry *sol, const LiveBranchState &live)
     {
-        // Toolbar
         ImGui::SetNextItemWidth(155.0f);
         if (ImGui::BeginCombo("X-Axis", profile_x_axis_label(m_x_mode))) {
             const ProfileXAxis modes[] = { ProfileXAxis::normalized_0_1, ProfileXAxis::physical_0_L, ProfileXAxis::centered_half_L };
@@ -72,7 +184,6 @@ namespace TWIST::Gui
             m_state_visible[0] = true;
         }
 
-        // State variable toggles (wrapped neatly)
         for (size_t d = 0; d < node; d++) {
             if (d > 0) {
                 ImGui::SameLine();
@@ -156,11 +267,24 @@ namespace TWIST::Gui
             }
         }
 
-        ImGui::SetNextItemWidth(130.0f);
-        if (ImGui::BeginCombo("Variable##kymo", state_label_for(info, m_kymo_state).c_str())) {
+        // Toolbar
+        ImGui::SetNextItemWidth(105.0f);
+        if (ImGui::BeginCombo("Var##kymo", state_label_for(info, m_kymo_state).c_str())) {
             for (int d = 0; d < (int)sol.node; d++) {
                 if (ImGui::Selectable(state_label_for(info, d).c_str(), d == m_kymo_state)) {
                     m_kymo_state = d;
+                    m_fit_kymo_slice_next = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(92.0f);
+        if (ImGui::BeginCombo("Cmap##kymo", kymo_colormap_label(m_colormap))) {
+            const KymoColormap all_cm[] = { KymoColormap::viridis, KymoColormap::plasma, KymoColormap::hot, KymoColormap::jet };
+            for (auto cm : all_cm) {
+                if (ImGui::Selectable(kymo_colormap_label(cm), cm == m_colormap)) {
+                    m_colormap = cm;
                 }
             }
             ImGui::EndCombo();
@@ -170,61 +294,80 @@ namespace TWIST::Gui
             m_playing = !m_playing;
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(160.0f);
-        ImGui::SliderInt("Time Slice", &m_kymo_time_idx, 0, (int)sol.kymo_nt - 1);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Fit##kymo")) {
-            m_fit_kymo_next = true;
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SliderInt("##kymo_time", &m_kymo_time_idx, 0, (int)sol.kymo_nt - 1, "Slice %d");
+
+        double shift = 0.0;
+        double scale = 1.0;
+        lookup_state_transform(info, m_kymo_state, shift, scale);
+
+        const std::string key = fmt::format("{}:{}:{}:{}:{}:{}:{}", sol.archive_id, sol.branch_index, sol.solution_index, m_kymo_state, (int)m_colormap, m_apply_transforms ? 1 : 0, sol.kymo_nt);
+        if (m_mod_tex == 0 || m_mod_tex_key != key) {
+            uploadKymoTexture(m_mod_tex, sol.kymo_u.data(), sol.kymo_nt, sol.kymo_nx, sol.node, (size_t)m_kymo_state, shift, scale, m_apply_transforms, m_mod_vmin, m_mod_vmax);
+            m_mod_tex_key = key;
+            m_fit_kymo_slice_next = true;
         }
 
-        // Extract 2D heatmap buffer: rows = time (top=T, bottom=0 for PlotHeatmap), cols = space
-        const size_t nt = sol.kymo_nt;
-        const size_t nx = sol.kymo_nx;
-        m_heatmap_buf.resize(nt * nx);
-        double vmin = std::numeric_limits<double>::infinity();
-        double vmax = -std::numeric_limits<double>::infinity();
-        for (size_t it = 0; it < nt; it++) {
-            const size_t dst_row = nt - 1 - it; // ImPlot PlotHeatmap row 0 is at top (y_max)
-            for (size_t ix = 0; ix < nx; ix++) {
-                const double val = sol.kymo_u[(it * nx + ix) * sol.node + (size_t)m_kymo_state];
-                m_heatmap_buf[dst_row * nx + ix] = val;
-                vmin = std::min(vmin, val);
-                vmax = std::max(vmax, val);
-            }
-        }
-        if (!(vmax > vmin)) {
-            vmax = vmin + 1.0;
-        }
+        const double x0 = sol.kymo_x.empty() ? 0.0 : sol.kymo_x.front();
+        const double x1 = sol.kymo_x.empty() ? 1.0 : sol.kymo_x.back();
+        const double t0 = sol.kymo_t.empty() ? 0.0 : sol.kymo_t.front();
+        const double t1 = (sol.kymo_t.size() > 1 && sol.kymo_t.back() > t0) ? sol.kymo_t.back() : (t0 + 1.0);
 
         const float total_h = ImGui::GetContentRegionAvail().y;
-        const float kymo_h = std::max(120.0f, total_h * 0.58f);
+        const float kymo_h = std::max(140.0f, total_h * 0.58f);
+        const float scale_w = 68.0f;
+        const float plot_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - scale_w - ImGui::GetStyle().ItemSpacing.x);
 
-        ImPlot::PushColormap(ImPlotColormap_Viridis);
-        if (ImPlot::BeginPlot("##mod_kymo", ImVec2(-1.0f, kymo_h))) {
-            const ImPlotAxisFlags k_flags = m_fit_kymo_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes("x", "t", k_flags, k_flags);
-            const double x0 = sol.kymo_x.empty() ? 0.0 : sol.kymo_x.front();
-            const double x1 = sol.kymo_x.empty() ? 1.0 : sol.kymo_x.back();
-            const double t0 = sol.kymo_t.empty() ? 0.0 : sol.kymo_t.front();
-            const double t1 = sol.kymo_t.empty() ? 1.0 : sol.kymo_t.back();
-            ImPlot::PlotHeatmap("##kymo_hm", m_heatmap_buf.data(), (int)nt, (int)nx, vmin, vmax, nullptr, ImPlotPoint(x0, t0), ImPlotPoint(x1, t1));
+        // Disable scroll zooming on kymographs; lock exact domain [x0, x1] x [t0, t1]
+        ImPlotInputMap &imap = ImPlot::GetInputMap();
+        const float saved_zoom = imap.ZoomRate;
+        imap.ZoomRate = 0.0f;
+
+        if (ImPlot::BeginPlot("##mod_kymo", ImVec2(plot_w, kymo_h), ImPlotFlags_NoLegend | ImPlotFlags_NoBoxSelect)) {
+            ImPlot::SetupAxes("x", "t", ImPlotAxisFlags_Lock, ImPlotAxisFlags_Lock);
+            ImPlot::SetupAxesLimits(x0, x1, t0, t1, ImGuiCond_Always);
+            // uv0=(0,1), uv1=(1,0) maps row 0 (t=0) to bottom (origin="lower" like matplotlib)
+            ImPlot::PlotImage("##kymo_img", (ImTextureID)(intptr_t)m_mod_tex, ImPlotPoint(x0, t0), ImPlotPoint(x1, t1), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+
             const double t_sel = sol.kymo_t[m_kymo_time_idx];
-            ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), 1.5f);
+            ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.92f), 1.8f);
             ImPlot::PlotInfLines("##t_cursor", &t_sel, 1, ImPlotInfLinesFlags_Horizontal);
+
+            // Allow clicking/dragging vertically on the kymograph to scrub the time slice
+            if (ImPlot::IsPlotHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                const double my = ImPlot::GetPlotMousePos().y;
+                const double frac = std::clamp((my - t0) / (t1 - t0), 0.0, 1.0);
+                m_kymo_time_idx = std::clamp((int)std::round(frac * (double)(sol.kymo_nt - 1)), 0, (int)sol.kymo_nt - 1);
+            }
             ImPlot::EndPlot();
         }
-        ImPlot::PopColormap();
+        imap.ZoomRate = saved_zoom;
 
-        // Spatial slice at selected time
+        ImGui::SameLine();
+        ImPlot::ColormapScale("##kymo_scale", m_mod_vmin, m_mod_vmax, ImVec2(scale_w, kymo_h), "%g", ImPlotColormapScaleFlags_None, to_implot_colormap(m_colormap));
+
+        // Spatial profile slice underneath kymograph — consistent fixed color across all time points
+        const size_t nx = sol.kymo_nx;
         m_tmp_y.resize(nx);
         for (size_t ix = 0; ix < nx; ix++) {
-            m_tmp_y[ix] = sol.kymo_u[((size_t)m_kymo_time_idx * nx + ix) * sol.node + (size_t)m_kymo_state];
+            double val = sol.kymo_u[((size_t)m_kymo_time_idx * nx + ix) * sol.node + (size_t)m_kymo_state];
+            if (m_apply_transforms) {
+                val = val * scale - shift;
+            }
+            m_tmp_y[ix] = val;
         }
+
         if (ImPlot::BeginPlot("##mod_slice", ImVec2(-1.0f, -1.0f))) {
-            const ImPlotAxisFlags k_flags = m_fit_kymo_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes("x", state_label_for(info, m_kymo_state).c_str(), k_flags, k_flags);
-            m_fit_kymo_next = false;
-            ImPlot::PlotLine(fmt::format("t = {:.4f}", sol.kymo_t[m_kymo_time_idx]).c_str(), sol.kymo_x.data(), m_tmp_y.data(), (int)nx);
+            const ImPlotAxisFlags s_flags = m_fit_kymo_slice_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
+            ImPlot::SetupAxes("x", state_label_for(info, m_kymo_state).c_str(), s_flags, s_flags);
+            if (m_fit_kymo_slice_next) {
+                const double pad = 0.05 * (m_mod_vmax - m_mod_vmin);
+                ImPlot::SetupAxesLimits(x0, x1, m_mod_vmin - pad, m_mod_vmax + pad, ImGuiCond_Always);
+                m_fit_kymo_slice_next = false;
+            }
+            ImPlot::SetNextLineStyle(ImVec4(0.28f, 0.64f, 0.96f, 1.0f), 2.2f);
+            const std::string lbl = fmt::format("t = {:.4f}###kymo_slice", sol.kymo_t[m_kymo_time_idx]);
+            ImPlot::PlotLine(lbl.c_str(), sol.kymo_x.data(), m_tmp_y.data(), (int)nx);
             ImPlot::EndPlot();
         }
     }
@@ -255,11 +398,23 @@ namespace TWIST::Gui
             return fmt::format("u[{}]", d);
         };
 
-        ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::BeginCombo("Variable##sim", sim_var_name(m_sim_state).c_str())) {
+        ImGui::SetNextItemWidth(95.0f);
+        if (ImGui::BeginCombo("Var##sim", sim_var_name(m_sim_state).c_str())) {
             for (int d = 0; d < (int)sim.n_ode; d++) {
                 if (ImGui::Selectable(sim_var_name(d).c_str(), d == m_sim_state)) {
                     m_sim_state = d;
+                    m_fit_sim_slice_next = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(88.0f);
+        if (ImGui::BeginCombo("Cmap##sim", kymo_colormap_label(m_colormap))) {
+            const KymoColormap all_cm[] = { KymoColormap::viridis, KymoColormap::plasma, KymoColormap::hot, KymoColormap::jet };
+            for (auto cm : all_cm) {
+                if (ImGui::Selectable(kymo_colormap_label(cm), cm == m_colormap)) {
+                    m_colormap = cm;
                 }
             }
             ImGui::EndCombo();
@@ -269,65 +424,71 @@ namespace TWIST::Gui
             m_playing = !m_playing;
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderInt("Frame##sim", &m_sim_time_idx, 0, (int)sim.nt - 1);
+        ImGui::SetNextItemWidth(110.0f);
+        ImGui::SliderInt("##sim_frame", &m_sim_time_idx, 0, (int)sim.nt - 1, "Frame %d");
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
-        ImGui::SliderFloat("FPS", &m_playback_fps, 5.0f, 60.0f, "%.0f");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Fit##sim")) {
-            m_fit_sim_next = true;
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SliderFloat("##sim_fps", &m_playback_fps, 5.0f, 60.0f, "%.0f FPS");
+
+        const std::string key = fmt::format("{}:{}:{}:{}:{}", sim.label, sim.nt, sim.nx, m_sim_state, (int)m_colormap);
+        if (m_sim_tex == 0 || m_sim_tex_key != key) {
+            uploadKymoTexture(m_sim_tex, sim.y.data(), sim.nt, sim.nx, sim.n_ode, (size_t)m_sim_state, 0.0, 1.0, false, m_sim_vmin, m_sim_vmax);
+            m_sim_tex_key = key;
+            m_fit_sim_slice_next = true;
         }
 
-        // Downsample heatmap display cleanly if simulation grid is very large (keeps 60 FPS)
-        const size_t stride_t = std::max<size_t>(1, sim.nt / 256);
-        const size_t stride_x = std::max<size_t>(1, sim.nx / 256);
-        const size_t h_nt = (sim.nt + stride_t - 1) / stride_t;
-        const size_t h_nx = (sim.nx + stride_x - 1) / stride_x;
-
-        m_heatmap_buf.resize(h_nt * h_nx);
-        double vmin = std::numeric_limits<double>::infinity();
-        double vmax = -std::numeric_limits<double>::infinity();
-        for (size_t jt = 0; jt < h_nt; jt++) {
-            const size_t it = std::min(sim.nt - 1, jt * stride_t);
-            const size_t dst_row = h_nt - 1 - jt;
-            for (size_t jx = 0; jx < h_nx; jx++) {
-                const size_t ix = std::min(sim.nx - 1, jx * stride_x);
-                const double val = sim.y[(it * sim.nx + ix) * sim.n_ode + (size_t)m_sim_state];
-                m_heatmap_buf[dst_row * h_nx + jx] = val;
-                vmin = std::min(vmin, val);
-                vmax = std::max(vmax, val);
-            }
-        }
-        if (!(vmax > vmin)) {
-            vmax = vmin + 1.0;
-        }
+        const double x0 = sim.x.front();
+        const double x1 = sim.x.back();
+        const double t0 = sim.t.front();
+        const double t1 = (sim.t.back() > t0) ? sim.t.back() : (t0 + 1.0);
 
         const float total_h = ImGui::GetContentRegionAvail().y;
-        const float kymo_h = std::max(120.0f, total_h * 0.56f);
+        const float kymo_h = std::max(140.0f, total_h * 0.56f);
+        const float scale_w = 68.0f;
+        const float plot_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - scale_w - ImGui::GetStyle().ItemSpacing.x);
 
-        ImPlot::PushColormap(ImPlotColormap_Viridis);
-        if (ImPlot::BeginPlot("##sim_kymo", ImVec2(-1.0f, kymo_h))) {
-            const ImPlotAxisFlags s_flags = m_fit_sim_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes("x", "t", s_flags, s_flags);
-            ImPlot::PlotHeatmap("##sim_hm", m_heatmap_buf.data(), (int)h_nt, (int)h_nx, vmin, vmax, nullptr, ImPlotPoint(sim.x.front(), sim.t.front()), ImPlotPoint(sim.x.back(), sim.t.back()));
+        // Disable scroll zooming on simulation kymograph
+        ImPlotInputMap &imap = ImPlot::GetInputMap();
+        const float saved_zoom = imap.ZoomRate;
+        imap.ZoomRate = 0.0f;
+
+        if (ImPlot::BeginPlot("##sim_kymo", ImVec2(plot_w, kymo_h), ImPlotFlags_NoLegend | ImPlotFlags_NoBoxSelect)) {
+            ImPlot::SetupAxes("x", "t", ImPlotAxisFlags_Lock, ImPlotAxisFlags_Lock);
+            ImPlot::SetupAxesLimits(x0, x1, t0, t1, ImGuiCond_Always);
+            ImPlot::PlotImage("##sim_img", (ImTextureID)(intptr_t)m_sim_tex, ImPlotPoint(x0, t0), ImPlotPoint(x1, t1), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+
             const double t_sel = sim.t[m_sim_time_idx];
-            ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), 1.5f);
+            ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.92f), 1.8f);
             ImPlot::PlotInfLines("##sim_t_cursor", &t_sel, 1, ImPlotInfLinesFlags_Horizontal);
+
+            if (ImPlot::IsPlotHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                const double my = ImPlot::GetPlotMousePos().y;
+                const double frac = std::clamp((my - t0) / (t1 - t0), 0.0, 1.0);
+                m_sim_time_idx = std::clamp((int)std::round(frac * (double)(sim.nt - 1)), 0, (int)sim.nt - 1);
+            }
             ImPlot::EndPlot();
         }
-        ImPlot::PopColormap();
+        imap.ZoomRate = saved_zoom;
 
-        // Spatial frame slice
+        ImGui::SameLine();
+        ImPlot::ColormapScale("##sim_scale", m_sim_vmin, m_sim_vmax, ImVec2(scale_w, kymo_h), "%g", ImPlotColormapScaleFlags_None, to_implot_colormap(m_colormap));
+
+        // Spatial frame slice underneath simulation kymograph — consistent fixed color across all frames
         m_tmp_y.resize(sim.nx);
         for (size_t ix = 0; ix < sim.nx; ix++) {
             m_tmp_y[ix] = sim.y[((size_t)m_sim_time_idx * sim.nx + ix) * sim.n_ode + (size_t)m_sim_state];
         }
         if (ImPlot::BeginPlot("##sim_slice", ImVec2(-1.0f, -1.0f))) {
-            const ImPlotAxisFlags s_flags = m_fit_sim_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
+            const ImPlotAxisFlags s_flags = m_fit_sim_slice_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
             ImPlot::SetupAxes("x", sim_var_name(m_sim_state).c_str(), s_flags, s_flags);
-            m_fit_sim_next = false;
-            ImPlot::PlotLine(fmt::format("t = {:.4f}", sim.t[m_sim_time_idx]).c_str(), sim.x.data(), m_tmp_y.data(), (int)sim.nx);
+            if (m_fit_sim_slice_next) {
+                const double pad = 0.05 * (m_sim_vmax - m_sim_vmin);
+                ImPlot::SetupAxesLimits(x0, x1, m_sim_vmin - pad, m_sim_vmax + pad, ImGuiCond_Always);
+                m_fit_sim_slice_next = false;
+            }
+            ImPlot::SetNextLineStyle(ImVec4(0.28f, 0.64f, 0.96f, 1.0f), 2.2f);
+            const std::string lbl = fmt::format("t = {:.4f}###sim_slice", sim.t[m_sim_time_idx]);
+            ImPlot::PlotLine(lbl.c_str(), sim.x.data(), m_tmp_y.data(), (int)sim.nx);
             ImPlot::EndPlot();
         }
     }
@@ -350,7 +511,7 @@ namespace TWIST::Gui
                 ImGui::EndTabItem();
             }
             if (sol && sol->branch_type == BranchType::modulating) {
-                if (ImGui::BeginTabItem("Modulating Kymograph")) {
+                if (ImGui::BeginTabItem("Kymograph")) {
                     drawModulatingKymograph(info, *sol, dt_seconds);
                     ImGui::EndTabItem();
                 }

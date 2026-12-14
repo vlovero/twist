@@ -84,7 +84,7 @@ namespace TWIST::Gui
         }
     } // namespace
 
-    void DispersionPanel::draw(const ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel)
+    void DispersionPanel::draw(ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel, bool allow_h5_reads)
     {
         if (!ImGui::Begin("Dispersion / Bifurcation Diagram")) {
             ImGui::End();
@@ -111,6 +111,15 @@ namespace TWIST::Gui
         ImGui::Checkbox("Stability", &m_show_stability);
         ImGui::SameLine();
         ImGui::Checkbox("Bifurcations", &m_show_bifurcations);
+        if (m_y_axis == DispersionYAxis::wave_speed) {
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Speed Extrema", &m_speed_extrema)) {
+                m_fit_next_frame = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Plot min and max instantaneous wave speed envelopes for modulating branches (--speed-extrema)");
+            }
+        }
         ImGui::SameLine();
         ImGui::Checkbox("Live Auto-Fit", &m_live_autofit);
         ImGui::SameLine();
@@ -191,6 +200,18 @@ namespace TWIST::Gui
                 }
             }
 
+            // Lazily compute speed extrema for visible modulating branches when enabled
+            if (m_speed_extrema && m_y_axis == DispersionYAxis::wave_speed && allow_h5_reads) {
+                for (int ai = 0; ai < (int)doc.archives().size(); ai++) {
+                    for (int bi = 0; bi < (int)doc.archives()[ai].branches.size(); bi++) {
+                        const auto &br = doc.archives()[ai].branches[bi];
+                        if (br.visible && br.info.type == BranchType::modulating && !br.has_speed_extrema) {
+                            doc.ensureSpeedExtrema(ai, bi);
+                        }
+                    }
+                }
+            }
+
             // Plot all visible archive branches
             for (int ai = 0; ai < (int)doc.archives().size(); ai++) {
                 const auto &arc = doc.archives()[ai];
@@ -200,7 +221,8 @@ namespace TWIST::Gui
                         continue;
                     }
                     const auto &xs = br.parameter;
-                    const auto &ys = br.ySeries(m_y_axis);
+                    const bool use_extrema = m_speed_extrema && (m_y_axis == DispersionYAxis::wave_speed) && (br.info.type == BranchType::modulating) && br.has_speed_extrema && (br.wave_speed_min.size() == xs.size()) && (br.wave_speed_max.size() == xs.size());
+                    const auto &ys = use_extrema ? br.wave_speed_min : br.ySeries(m_y_axis);
                     if (ys.size() != xs.size()) {
                         continue;
                     }
@@ -208,46 +230,60 @@ namespace TWIST::Gui
                     const std::string legend_base = fmt::format("{}:{}", arc.display_name, br.info.name);
                     const ImVec4 base_col = branch_palette_color(br.color_index);
 
-                    if (m_show_stability && br.has_stability && !br.segments.empty()) {
-                        bool labeled = false;
-                        for (size_t si = 0; si < br.segments.size(); si++) {
-                            const auto &seg = br.segments[si];
-                            const int count = seg.end_idx - seg.start_idx + 1;
-                            if (count <= 0) {
-                                continue;
+                    auto plot_curve_series = [&](const std::vector<double> &y_data, const std::string &id_prefix, bool show_legend) {
+                        if (m_show_stability && br.has_stability && !br.segments.empty()) {
+                            bool labeled = !show_legend;
+                            for (size_t si = 0; si < br.segments.size(); si++) {
+                                const auto &seg = br.segments[si];
+                                const int count = seg.end_idx - seg.start_idx + 1;
+                                if (count <= 0) {
+                                    continue;
+                                }
+                                ImVec4 col = base_col;
+                                float weight = 2.4f;
+                                if (seg.stability == 1) {
+                                    col = ImVec4(0.90f, 0.24f, 0.24f, 1.0f);
+                                    weight = 3.0f;
+                                }
+                                else if (seg.stability == 2) {
+                                    col = ImVec4(0.55f, 0.58f, 0.65f, 0.85f);
+                                    weight = 1.6f;
+                                }
+                                ImPlot::SetNextLineStyle(col, weight);
+                                const std::string seg_label = labeled ? fmt::format("##{}_{}", id_prefix, si) : legend_base;
+                                ImPlot::PlotLine(seg_label.c_str(), &xs[seg.start_idx], &y_data[seg.start_idx], count);
+                                labeled = true;
                             }
-                            ImVec4 col = base_col;
-                            float weight = 2.4f;
-                            if (seg.stability == 1) {
-                                col = ImVec4(0.90f, 0.24f, 0.24f, 1.0f); // Stable: bold red (matches TWIST visualize)
-                                weight = 3.0f;
-                            }
-                            else if (seg.stability == 2) {
-                                col = ImVec4(0.55f, 0.58f, 0.65f, 0.85f); // Unstable: muted slate
-                                weight = 1.6f;
-                            }
-                            ImPlot::SetNextLineStyle(col, weight);
-                            const std::string seg_label = labeled ? fmt::format("##{}_{}", legend_base, si) : legend_base;
-                            ImPlot::PlotLine(seg_label.c_str(), &xs[seg.start_idx], &ys[seg.start_idx], count);
-                            labeled = true;
                         }
-                    }
-                    else {
-                        ImPlot::SetNextLineStyle(base_col, 2.4f);
-                        ImPlot::PlotLine(legend_base.c_str(), xs.data(), ys.data(), (int)xs.size());
+                        else {
+                            ImPlot::SetNextLineStyle(base_col, 2.4f);
+                            const std::string lbl = show_legend ? legend_base : fmt::format("##{}", id_prefix);
+                            ImPlot::PlotLine(lbl.c_str(), xs.data(), y_data.data(), (int)xs.size());
+                        }
+                    };
+
+                    plot_curve_series(ys, legend_base, true);
+                    if (use_extrema) {
+                        plot_curve_series(br.wave_speed_max, fmt::format("{}_upper", legend_base), false);
                     }
 
                     // Plot bifurcation markers
                     if (m_show_bifurcations && !br.markers.empty()) {
                         for (const auto &m : br.markers) {
                             const double mx = m.parameter;
-                            const double my = marker_y_value(m, m_y_axis);
+                            const double my = use_extrema ? br.wave_speed_min[m.solution_index] : marker_y_value(m, m_y_axis);
                             ImPlot::SetNextMarkerStyle(marker_shape_for_type(m.type), 6.5f, marker_color_for_type(m.type), 1.5f);
                             const std::string mlabel = fmt::format("##bif_{}_{}_{}", ai, bi, m.solution_index);
                             ImPlot::PlotScatter(mlabel.c_str(), &mx, &my, 1);
                             const char *abbr = bifurcation_short_label(m.type);
                             if (abbr[0] != '\0') {
                                 ImPlot::Annotation(mx, my, marker_color_for_type(m.type), ImVec2(6.0f, -10.0f), false, "%s", abbr);
+                            }
+                            if (use_extrema) {
+                                const double my_hi = br.wave_speed_max[m.solution_index];
+                                ImPlot::SetNextMarkerStyle(marker_shape_for_type(m.type), 6.5f, marker_color_for_type(m.type), 1.5f);
+                                const std::string mlabel_hi = fmt::format("##bif_hi_{}_{}_{}", ai, bi, m.solution_index);
+                                ImPlot::PlotScatter(mlabel_hi.c_str(), &mx, &my_hi, 1);
                             }
                         }
                     }
@@ -279,12 +315,18 @@ namespace TWIST::Gui
                 const auto &arc = doc.archives()[sel.archive_index];
                 if (sel.branch_index < (int)arc.branches.size()) {
                     const auto &br = arc.branches[sel.branch_index];
-                    const auto &ys = br.ySeries(m_y_axis);
+                    const bool use_extrema = m_speed_extrema && (m_y_axis == DispersionYAxis::wave_speed) && (br.info.type == BranchType::modulating) && br.has_speed_extrema && (sel.solution_index < (int)br.wave_speed_min.size()) && (sel.solution_index < (int)br.wave_speed_max.size());
+                    const auto &ys = use_extrema ? br.wave_speed_min : br.ySeries(m_y_axis);
                     if (sel.solution_index < (int)br.parameter.size() && sel.solution_index < (int)ys.size()) {
                         const double sx = br.parameter[sel.solution_index];
                         const double sy = ys[sel.solution_index];
                         ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 7.0f, ImVec4(1.0f, 0.88f, 0.15f, 1.0f), 2.2f);
                         ImPlot::PlotScatter("##selected_pt", &sx, &sy, 1);
+                        if (use_extrema) {
+                            const double sy_hi = br.wave_speed_max[sel.solution_index];
+                            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 7.0f, ImVec4(1.0f, 0.88f, 0.15f, 1.0f), 2.2f);
+                            ImPlot::PlotScatter("##selected_pt_hi", &sx, &sy_hi, 1);
+                        }
                     }
                 }
             }
@@ -295,6 +337,19 @@ namespace TWIST::Gui
                 double best_dist_sq = 18.0 * 18.0; // 18px picking radius
                 SelectionState best_sel;
 
+                auto consider_point = [&](int ai, int bi, int k, double px_val, double py_val) {
+                    const ImVec2 pt_px = ImPlot::PlotToPixels(px_val, py_val);
+                    const double dx = (double)(pt_px.x - mouse_px.x);
+                    const double dy = (double)(pt_px.y - mouse_px.y);
+                    const double d2 = dx * dx + dy * dy;
+                    if (d2 < best_dist_sq) {
+                        best_dist_sq = d2;
+                        best_sel.archive_index = ai;
+                        best_sel.branch_index = bi;
+                        best_sel.solution_index = k;
+                    }
+                };
+
                 for (int ai = 0; ai < (int)doc.archives().size(); ai++) {
                     const auto &arc = doc.archives()[ai];
                     for (int bi = 0; bi < (int)arc.branches.size(); bi++) {
@@ -302,18 +357,13 @@ namespace TWIST::Gui
                         if (!br.visible) {
                             continue;
                         }
-                        const auto &ys = br.ySeries(m_y_axis);
+                        const bool use_extrema = m_speed_extrema && (m_y_axis == DispersionYAxis::wave_speed) && (br.info.type == BranchType::modulating) && br.has_speed_extrema && (br.wave_speed_min.size() == br.parameter.size()) && (br.wave_speed_max.size() == br.parameter.size());
+                        const auto &ys = use_extrema ? br.wave_speed_min : br.ySeries(m_y_axis);
                         const int n = (int)std::min(br.parameter.size(), ys.size());
                         for (int k = 0; k < n; k++) {
-                            const ImVec2 pt_px = ImPlot::PlotToPixels(br.parameter[k], ys[k]);
-                            const double dx = (double)(pt_px.x - mouse_px.x);
-                            const double dy = (double)(pt_px.y - mouse_px.y);
-                            const double d2 = dx * dx + dy * dy;
-                            if (d2 < best_dist_sq) {
-                                best_dist_sq = d2;
-                                best_sel.archive_index = ai;
-                                best_sel.branch_index = bi;
-                                best_sel.solution_index = k;
+                            consider_point(ai, bi, k, br.parameter[k], ys[k]);
+                            if (use_extrema) {
+                                consider_point(ai, bi, k, br.parameter[k], br.wave_speed_max[k]);
                             }
                         }
                     }

@@ -12,7 +12,7 @@ namespace TWIST::Gui
         DispersionPanel() = default;
 
         /// @brief Render the dispersion/bifurcation plot panel, updating @p sel on click or scrubber drag.
-        void draw(const ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel);
+        void draw(ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel, bool allow_h5_reads = true);
 
         DispersionYAxis yAxis() const
         {
@@ -27,6 +27,7 @@ namespace TWIST::Gui
         DispersionYAxis m_y_axis = DispersionYAxis::wave_speed;
         bool m_show_stability = true;
         bool m_show_bifurcations = true;
+        bool m_speed_extrema = false;
         bool m_live_autofit = false;
         bool m_fit_next_frame = false;
         bool m_fit_live_next_frame = false;

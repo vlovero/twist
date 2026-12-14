@@ -2,15 +2,27 @@
 
 #include "gui/archive_document.h"
 #include "gui/gui_types.h"
+#include <cstdint>
+#include <string>
 #include <vector>
 
 namespace TWIST::Gui
 {
+    /// @brief Colormap presets for kymograph visualization.
+    enum class KymoColormap : int
+    {
+        viridis = 0,
+        plasma,
+        hot,
+        jet
+    };
+
     /// @brief Right-top dock panel rendering wave profiles, modulating-wave kymographs, and simulation playback.
     class ProfilePanel
     {
     public:
         ProfilePanel() = default;
+        ~ProfilePanel();
 
         /// @brief Render the Profile / Kymograph / Simulation panel.
         void draw(const ArchiveDocument &doc, const SelectionState &sel, const SolutionCacheEntry *sol, const LiveBranchState &live, const SimulationData &sim, float dt_seconds);
@@ -34,7 +46,11 @@ namespace TWIST::Gui
         void drawModulatingKymograph(const ArchiveInfo *info, const SolutionCacheEntry &sol, float dt_seconds);
         void drawSimulationView(const SimulationData &sim, float dt_seconds);
 
+        /// @brief Upload a smooth RGBA8 OpenGL texture (GL_LINEAR) for a 2D kymograph field.
+        void uploadKymoTexture(unsigned int &tex_id, const double *field, size_t nt, size_t nx, size_t stride_comp, size_t comp_idx, double shift, double scale, bool apply_xform, double &out_vmin, double &out_vmax);
+
         ProfileXAxis m_x_mode = ProfileXAxis::physical_0_L;
+        KymoColormap m_colormap = KymoColormap::viridis;
         bool m_apply_transforms = false;
         bool m_show_live_preview = true;
         std::vector<bool> m_state_visible;
@@ -47,12 +63,23 @@ namespace TWIST::Gui
         float m_playback_accum = 0.0f;
         bool m_select_sim_tab = false;
         bool m_fit_profile_next = true;
-        bool m_fit_kymo_next = true;
-        bool m_fit_sim_next = true;
+        bool m_fit_kymo_slice_next = true;
+        bool m_fit_sim_slice_next = true;
+
+        // Cached OpenGL textures for smooth bilinear kymograph rendering
+        unsigned int m_mod_tex = 0;
+        std::string m_mod_tex_key;
+        double m_mod_vmin = 0.0;
+        double m_mod_vmax = 1.0;
+
+        unsigned int m_sim_tex = 0;
+        std::string m_sim_tex_key;
+        double m_sim_vmin = 0.0;
+        double m_sim_vmax = 1.0;
 
         // Reusable flat buffers to avoid per-frame heap churn
         std::vector<double> m_tmp_x;
         std::vector<double> m_tmp_y;
-        std::vector<double> m_heatmap_buf;
+        std::vector<uint8_t> m_rgba_buf;
     };
 } // namespace TWIST::Gui

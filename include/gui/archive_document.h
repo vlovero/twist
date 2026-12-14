@@ -58,6 +58,9 @@ namespace TWIST::Gui
         /// @brief Invalidate all cached solutions belonging to a specific archive id.
         void invalidateArchiveCache(int archive_id);
 
+        /// @brief Lazily compute and cache min/max instantaneous wave speeds (--speed-extrema) for a modulating branch.
+        bool ensureSpeedExtrema(int archive_index, int branch_index, std::string *err_out = nullptr);
+
         /// @brief Load a simulation HDF5 file (`x`, `t`, `Y`) into a SimulationData struct.
         static bool loadSimulationFile(const std::string &filepath, SimulationData &out, std::string *err_out = nullptr);
 

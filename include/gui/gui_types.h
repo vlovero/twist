@@ -99,6 +99,11 @@ namespace TWIST::Gui
         std::vector<double> amplitude;
         std::vector<size_t> nt;
 
+        // Lazily computed min/max instantaneous wave speed envelopes for modulating branches (--speed-extrema)
+        bool has_speed_extrema = false;
+        std::vector<double> wave_speed_min;
+        std::vector<double> wave_speed_max;
+
         // Derived plot helpers
         std::vector<StabilitySegment> segments;
         std::vector<BifurcationMarker> markers;

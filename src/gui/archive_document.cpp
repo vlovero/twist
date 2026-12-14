@@ -753,6 +753,167 @@ namespace TWIST::Gui
         return &m_cache.front();
     }
 
+    bool ArchiveDocument::ensureSpeedExtrema(int archive_index, int branch_index, std::string *err_out)
+    {
+        if (archive_index < 0 || archive_index >= (int)m_archives.size()) {
+            return false;
+        }
+        OpenArchive &arc = m_archives[archive_index];
+        if (branch_index < 0 || branch_index >= (int)arc.branches.size()) {
+            return false;
+        }
+        BranchPlotData &br = arc.branches[branch_index];
+        if (br.info.type != BranchType::modulating) {
+            return false;
+        }
+        const size_t nsol = br.info.nsolutions;
+        if (br.has_speed_extrema && br.wave_speed_min.size() == nsol && br.wave_speed_max.size() == nsol) {
+            return true;
+        }
+
+        br.wave_speed_min = br.wave_speed;
+        br.wave_speed_max = br.wave_speed;
+        if (nsol == 0) {
+            br.has_speed_extrema = true;
+            return true;
+        }
+
+        // Determine physical (non-derivative) state indices matching _visualize.py
+        const size_t node = arc.info.node;
+        std::vector<int> diff_idx;
+        diff_idx.reserve(arc.info.diffusion.size());
+        for (const auto &[idx, _] : arc.info.diffusion) {
+            diff_idx.push_back(idx);
+        }
+        std::sort(diff_idx.begin(), diff_idx.end());
+        std::vector<bool> is_phys(node, true);
+        for (size_t i = 0; i < diff_idx.size(); i++) {
+            const int aux_i = diff_idx[i] + 1 + (int)i;
+            if (aux_i >= 0 && (size_t)aux_i < node) {
+                is_phys[(size_t)aux_i] = false;
+            }
+        }
+        std::vector<size_t> phys_idx;
+        for (size_t d = 0; d < node; d++) {
+            if (is_phys[d]) {
+                phys_idx.push_back(d);
+            }
+        }
+        if (phys_idx.empty()) {
+            br.has_speed_extrema = true;
+            return true;
+        }
+
+        try {
+            std::lock_guard<std::mutex> lock(h5_global_mutex());
+            H5::H5File file(arc.filepath, H5F_ACC_RDONLY);
+            H5::Group sols = open_solutions_group(file, br.info);
+
+            std::vector<double> kymo;
+            std::vector<double> tau_k;
+            for (size_t k = 0; k < nsol; k++) {
+                const double c_mean = br.wave_speed[k];
+                const double T_val = (k < br.period.size()) ? br.period[k] : 0.0;
+                const double L = (k < br.domain_length.size()) ? br.domain_length[k] : arc.info.base_spatial_period;
+                if (T_val <= 0.0) {
+                    br.wave_speed_min[k] = c_mean;
+                    br.wave_speed_max[k] = c_mean;
+                    continue;
+                }
+
+                const std::string key = fmt::format("{}", k);
+                if (!sols.nameExists(key)) {
+                    continue;
+                }
+                H5::Group g = sols.openGroup(key);
+                if (!g.nameExists("kymograph")) {
+                    continue;
+                }
+                H5::DataSet kds = g.openDataSet("kymograph");
+                H5::DataSpace ksp = kds.getSpace();
+                if (ksp.getSimpleExtentNdims() != 3) {
+                    continue;
+                }
+                hsize_t dims[3] = { 0, 0, 0 };
+                ksp.getSimpleExtentDims(dims);
+                const size_t nt_full = (size_t)dims[0];
+                const size_t nx_full = (size_t)dims[1];
+                const size_t n_comp = (size_t)dims[2];
+                if (nt_full < 3 || nx_full < 3 || n_comp == 0) {
+                    continue;
+                }
+
+                kymo.resize(nt_full * nx_full * n_comp);
+                kds.read(kymo.data(), H5::PredType::NATIVE_DOUBLE);
+
+                const size_t nt_k = nt_full - 1;
+                const size_t nx_k = nx_full - 1;
+                const bool has_tau = read_1d_dataset<double>(g, "tau", tau_k) && (tau_k.size() == nt_k + 1);
+
+                double c_lo = std::numeric_limits<double>::infinity();
+                double c_hi = -std::numeric_limits<double>::infinity();
+
+                for (size_t it = 0; it < nt_k; it++) {
+                    const size_t it_prev = (it + nt_k - 1) % nt_k;
+                    const size_t it_next = (it + 1) % nt_k;
+                    double inv_dt = (double)nt_k * 0.5;
+                    if (has_tau) {
+                        const double dt_fwd = tau_k[it + 1] - tau_k[it];
+                        const double dt_bwd = tau_k[it_prev + 1] - tau_k[it_prev];
+                        const double dt_sum = dt_fwd + dt_bwd;
+                        if (dt_sum > 1e-15) {
+                            inv_dt = 1.0 / dt_sum;
+                        }
+                    }
+
+                    double num = 0.0;
+                    double den = 0.0;
+                    const double scale_x = 0.5 * (double)nx_k;
+                    for (size_t ix = 0; ix < nx_k; ix++) {
+                        const size_t ix_prev = (ix + nx_k - 1) % nx_k;
+                        const size_t ix_next = (ix + 1) % nx_k;
+                        const size_t base_cur = (it * nx_full + ix) * n_comp;
+                        const size_t base_xp = (it * nx_full + ix_prev) * n_comp;
+                        const size_t base_xn = (it * nx_full + ix_next) * n_comp;
+                        const size_t base_tp = (it_prev * nx_full + ix) * n_comp;
+                        const size_t base_tn = (it_next * nx_full + ix) * n_comp;
+                        (void)base_cur;
+
+                        for (size_t d : phys_idx) {
+                            if (d >= n_comp) {
+                                continue;
+                            }
+                            const double du_dxi = (kymo[base_xn + d] - kymo[base_xp + d]) * scale_x;
+                            const double du_dtau = (kymo[base_tn + d] - kymo[base_tp + d]) * inv_dt;
+                            num += du_dtau * du_dxi;
+                            den += du_dxi * du_dxi;
+                        }
+                    }
+
+                    const double c_inst = (den > 1e-30) ? (c_mean + (L / T_val) * (num / den)) : c_mean;
+                    if (std::isfinite(c_inst)) {
+                        c_lo = std::min(c_lo, c_inst);
+                        c_hi = std::max(c_hi, c_inst);
+                    }
+                }
+
+                if (std::isfinite(c_lo) && std::isfinite(c_hi)) {
+                    br.wave_speed_min[k] = c_lo;
+                    br.wave_speed_max[k] = c_hi;
+                }
+            }
+            file.close();
+            br.has_speed_extrema = true;
+            return true;
+        }
+        catch (const std::exception &e) {
+            if (err_out) {
+                *err_out = fmt::format("Failed to compute speed extrema: {}", e.what());
+            }
+            return false;
+        }
+    }
+
     bool ArchiveDocument::loadSimulationFile(const std::string &filepath, SimulationData &out, std::string *err_out)
     {
         try {
