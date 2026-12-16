@@ -278,7 +278,7 @@ namespace TWIST
         m_cfg = cfg;
         m_st = cfg.st;
         if (m_st < 2 || m_st > Modulating::MAX_RADAU_STAGES) {
-            throw std::invalid_argument("RadauDGSimulator: st must be 2, 3, 4, 5, or 6");
+            throw std::invalid_argument("RadauDGSimulator: st must be between 2 and 10");
         }
         if (np == 0 || !p_in || !y_init) {
             throw std::invalid_argument("RadauDGSimulator: invalid initial state or parameter vector");

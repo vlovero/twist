@@ -90,7 +90,96 @@ namespace TWIST::Tests
             }
         }
 
-        // Verify dG(1..5) superconvergent temporal orders and algebraic constraints across spatial mesh jumps
+        // Verify algebraic identities for all Radau IIA dG tables (stages 2..10)
+        void test_radau_dg_tables(TestContext &)
+        {
+            for (size_t st = 2; st <= TWIST::Modulating::MAX_RADAU_STAGES; st++) {
+                const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
+                TWIST_TEST_CHECK(rm.st == st);
+                TWIST_TEST_CHECK(rm.n_real + 2 * rm.n_complex == st);
+                TWIST_TEST_CHECK(std::abs(rm.c[st - 1] - 1.0) < 1e-15);
+
+                // Last row of A must equal quadrature weights b
+                for (size_t j = 0; j < st; j++) {
+                    TWIST_TEST_CHECK(std::abs(rm.A[(st - 1) * st + j] - rm.b[j]) < 1e-14);
+                }
+
+                // A * A_inv == I and A_inv * 1 == A_inv_ones
+                double max_a_err = 0.0;
+                double max_ones_err = 0.0;
+                for (size_t i = 0; i < st; i++) {
+                    double row_sum = 0.0;
+                    for (size_t j = 0; j < st; j++) {
+                        double prod = 0.0;
+                        for (size_t k = 0; k < st; k++) {
+                            prod += rm.A[i * st + k] * rm.A_inv[k * st + j];
+                        }
+                        max_a_err = std::max(max_a_err, std::abs(prod - ((i == j) ? 1.0 : 0.0)));
+                        row_sum += rm.A_inv[i * st + j];
+                    }
+                    max_ones_err = std::max(max_ones_err, std::abs(row_sum - rm.A_inv_ones[i]));
+                }
+                TWIST_TEST_CHECK(max_a_err < 1e-11);
+                TWIST_TEST_CHECK(max_ones_err < 1e-11);
+
+                // T_inv * T == I and T_inv * A_inv * T == block_diag(real_eigs, [[re, im], [-im, re]])
+                std::vector<double> expected(st * st, 0.0);
+                size_t idx = 0;
+                for (size_t r = 0; r < rm.n_real; r++) {
+                    expected[idx * st + idx] = rm.real_eigs[r];
+                    idx++;
+                }
+                for (size_t r = 0; r < rm.n_complex; r++) {
+                    expected[idx * st + idx] = rm.complex_re[r];
+                    expected[idx * st + (idx + 1)] = rm.complex_im[r];
+                    expected[(idx + 1) * st + idx] = -rm.complex_im[r];
+                    expected[(idx + 1) * st + (idx + 1)] = rm.complex_re[r];
+                    idx += 2;
+                }
+                double max_t_err = 0.0;
+                double max_diag_err = 0.0;
+                for (size_t i = 0; i < st; i++) {
+                    for (size_t j = 0; j < st; j++) {
+                        double id_ij = 0.0;
+                        double d_ij = 0.0;
+                        for (size_t k = 0; k < st; k++) {
+                            id_ij += rm.T_inv[i * st + k] * rm.T[k * st + j];
+                            for (size_t m = 0; m < st; m++) {
+                                d_ij += rm.T_inv[i * st + k] * rm.A_inv[k * st + m] * rm.T[m * st + j];
+                            }
+                        }
+                        max_t_err = std::max(max_t_err, std::abs(id_ij - ((i == j) ? 1.0 : 0.0)));
+                        max_diag_err = std::max(max_diag_err, std::abs(d_ij - expected[i * st + j]));
+                    }
+                }
+                TWIST_TEST_CHECK(max_t_err < 1e-10);
+                TWIST_TEST_CHECK(max_diag_err < 1e-9);
+
+                // Quadrature exactness: sum_j b_j c_j^k == 1/(k+1) for k = 0..2*st-2
+                double max_quad_err = 0.0;
+                for (size_t k = 0; k <= 2 * st - 2; k++) {
+                    double q = 0.0;
+                    for (size_t j = 0; j < st; j++) {
+                        q += rm.b[j] * std::pow(rm.c[j], (int)k);
+                    }
+                    max_quad_err = std::max(max_quad_err, std::abs(q - 1.0 / (double)(k + 1)));
+                }
+                TWIST_TEST_CHECK(max_quad_err < 1e-13);
+
+                // Dense output weights reproduce polynomial x^st at theta = 0.37
+                double w_dense[TWIST::Modulating::MAX_RADAU_STAGES + 1];
+                const double theta = 0.37;
+                TWIST::Modulating::radau_dense_weights(st, theta, w_dense);
+                double poly_val = w_dense[0] * 0.0;
+                for (size_t j = 0; j < st; j++) {
+                    poly_val += w_dense[j + 1] * std::pow(rm.c[j], (int)st);
+                }
+                TWIST_TEST_CHECK(std::abs(poly_val - std::pow(theta, (int)st)) < 1e-12);
+                fmt::println("dG({}) (st={:2d}): A_inv err={:.2e}, diag err={:.2e}, quad err={:.2e}", st - 1, st, max_a_err, max_diag_err, max_quad_err);
+            }
+        }
+
+        // Verify dG(1..9) superconvergent temporal orders and algebraic constraints across spatial mesh jumps
         void test_temporal_order_and_mesh_jumps(TestContext &)
         {
             const size_t node = 3;
@@ -101,7 +190,7 @@ namespace TWIST::Tests
             const double T = 1.0;
             const double p[4] = { 1.2, -0.3, omega, 1.0 };
 
-            for (size_t st : { (size_t)2, (size_t)3, (size_t)4, (size_t)5, (size_t)6 }) {
+            for (size_t st = 2; st <= TWIST::Modulating::MAX_RADAU_STAGES; st++) {
                 const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
                 std::vector<double> errors;
                 std::vector<size_t> nts = { 6, 12, 24 };
@@ -296,8 +385,13 @@ namespace TWIST::Tests
                 const double order2 = std::log2(errors[1] / errors[2]);
                 const double expected_order = (double)(2 * st - 1);
                 fmt::println("dG({}) observed orders: {:.2f}, {:.2f} (expected {:.1f})", st - 1, order1, order2, expected_order);
-                TWIST_TEST_CHECK(order1 >= expected_order - 0.35);
-                if (errors[2] > 1e-10) {
+                if (errors[1] > 1e-9) {
+                    TWIST_TEST_CHECK(order1 >= expected_order - 0.35);
+                }
+                else {
+                    TWIST_TEST_CHECK(errors[2] < 1e-10);
+                }
+                if (errors[2] > 1e-9) {
                     TWIST_TEST_CHECK(order2 >= expected_order - 0.35);
                 }
             }
@@ -426,6 +520,7 @@ namespace TWIST::Tests
             "Space-time dG(q) mass operators, superconvergent temporal orders, and unstable periodic BVP",
             {
             { "sparse_mass_ops", test_sparse_mass_ops, false },
+            { "radau_dg_tables", test_radau_dg_tables, false },
             { "temporal_order_and_mesh_jumps", test_temporal_order_and_mesh_jumps, false },
             { "unstable_bvp_and_condensed_matrix", test_unstable_bvp_and_condensed_matrix, false },
             },

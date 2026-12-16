@@ -24,7 +24,11 @@ enum PreprocessingMethods
     RADAU_DG2,
     RADAU_DG3,
     RADAU_DG4,
-    RADAU_DG5
+    RADAU_DG5,
+    RADAU_DG6,
+    RADAU_DG7,
+    RADAU_DG8,
+    RADAU_DG9
 };
 
 enum class SimulationMethods
@@ -38,8 +42,51 @@ enum class SimulationMethods
     RADAU_DG2,
     RADAU_DG3,
     RADAU_DG4,
-    RADAU_DG5
+    RADAU_DG5,
+    RADAU_DG6,
+    RADAU_DG7,
+    RADAU_DG8,
+    RADAU_DG9
 };
+
+/**
+ * @brief Returns true if the given PreprocessingMethods enum value selects a Radau IIA dG initializer.
+ */
+inline bool is_radau_dg_preprocessing_method(const PreprocessingMethods method)
+{
+    return (method >= PreprocessingMethods::RADAU_DG1) && (method <= PreprocessingMethods::RADAU_DG9);
+}
+
+/**
+ * @brief Maps a Radau IIA dG PreprocessingMethods enum value to its number of temporal stages s_t.
+ *
+ * Mapping: RADAU_DG1 -> 2, ..., RADAU_DG9 -> 10.
+ */
+inline size_t radau_dg_stages_for_preprocessing_method(const PreprocessingMethods method)
+{
+    switch (method) {
+    case PreprocessingMethods::RADAU_DG1:
+        return 2;
+    case PreprocessingMethods::RADAU_DG2:
+        return 3;
+    case PreprocessingMethods::RADAU_DG3:
+        return 4;
+    case PreprocessingMethods::RADAU_DG4:
+        return 5;
+    case PreprocessingMethods::RADAU_DG5:
+        return 6;
+    case PreprocessingMethods::RADAU_DG6:
+        return 7;
+    case PreprocessingMethods::RADAU_DG7:
+        return 8;
+    case PreprocessingMethods::RADAU_DG8:
+        return 9;
+    case PreprocessingMethods::RADAU_DG9:
+        return 10;
+    default:
+        return 0;
+    }
+}
 
 double *add_velocities(const int nside, const double *x, const double *y, const ptrdiff_t Nx, const ptrdiff_t node, const std::vector<std::pair<int, double>> &diffusion);
 

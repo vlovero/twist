@@ -26,7 +26,7 @@
 
 #define TWIST_VERSION_MAJOR 0
 #define TWIST_VERSION_MINOR 3
-#define TWIST_VERSION_PATCH 2
+#define TWIST_VERSION_PATCH 3
 
 struct TWISTArgs : public argparse::Args
 {

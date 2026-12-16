@@ -351,7 +351,7 @@ namespace TWIST::Gui
                 p[params.size() + 2] = 1.0;
 #endif
 
-                const bool is_radau = (req.method == PreprocessingMethods::RADAU_DG1) || (req.method == PreprocessingMethods::RADAU_DG2) || (req.method == PreprocessingMethods::RADAU_DG3) || (req.method == PreprocessingMethods::RADAU_DG4) || (req.method == PreprocessingMethods::RADAU_DG5);
+                const bool is_radau = is_radau_dg_preprocessing_method(req.method);
                 pushLog(fmt::format("Running initial wave simulation for '{}' ({})...", name, req.parameter_set), false);
 
                 if (is_radau) {
@@ -359,19 +359,7 @@ namespace TWIST::Gui
                     func_t func = load_symbol<func_t>(lib, "func");
                     func_t fjac = load_symbol<func_t>(lib, "fjac");
                     pjac_t pjac = load_symbol<pjac_t>(lib, "pjac");
-                    size_t st = 3;
-                    if (req.method == PreprocessingMethods::RADAU_DG1) {
-                        st = 2;
-                    }
-                    else if (req.method == PreprocessingMethods::RADAU_DG3) {
-                        st = 4;
-                    }
-                    else if (req.method == PreprocessingMethods::RADAU_DG4) {
-                        st = 5;
-                    }
-                    else if (req.method == PreprocessingMethods::RADAU_DG5) {
-                        st = 6;
-                    }
+                    const size_t st = radau_dg_stages_for_preprocessing_method(req.method);
                     const double use_max_time = (req.max_time > 0.0) ? req.max_time : req.tf_pde;
                     OpenBLASThreadContext __openblas_context(1);
                     generate_initial_guess_radau(func_ode, fjac_ode, func, fjac, pjac, name.c_str(), req.parameter_set.c_str(), L, p.data(), p.size(), (size_t)req.nx, node, rest_state.data(), req.tf_ode, { req.stim_time, req.stim_dur, req.stim_amp }, diffusion, st, (size_t)req.ncol, (size_t)req.min_nodes, (size_t)req.max_nodes, req.geps, req.steady_tol, req.rtol, req.atol, use_max_time, req.max_steps, req.init_speed, !req.no_adapt, req.center_wave, false, req.refine_rest_state, req.stop_at_ode, false, true);

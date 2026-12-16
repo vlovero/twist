@@ -58,7 +58,7 @@ namespace TWIST::Tests
                 }
             };
 
-            for (size_t st : { (size_t)2, (size_t)3, (size_t)4, (size_t)5, (size_t)6 }) {
+            for (size_t st = 2; st <= TWIST::Modulating::MAX_RADAU_STAGES; st++) {
                 const TWIST::Modulating::RadauDGMethod &rm = TWIST::Modulating::get_radau_dg(st);
                 std::vector<size_t> nsteps_list = (st >= 5) ? std::vector<size_t>{ 2, 4, 8 } : ((st == 4) ? std::vector<size_t>{ 4, 8, 16 } : std::vector<size_t>{ 6, 12, 24 });
                 std::vector<double> errors;

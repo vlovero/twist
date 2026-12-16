@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "libloader.h"
 #include "magic_enum.hpp"
+#include "modulating/radau_dg.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -409,6 +410,7 @@ namespace TWIST::Gui
             ImGui::InputInt("Spatial Stages (ncol, 0=auto)", &m_hopf_req.ncol);
             ImGui::InputInt("Temporal Elements (nt)", &m_hopf_req.nt);
             ImGui::InputInt("Temporal Stages (ncol-time)", &m_hopf_req.ncol_time);
+            m_hopf_req.ncol_time = std::clamp(m_hopf_req.ncol_time, 2, (int)Modulating::MAX_RADAU_STAGES);
             ImGui::InputDouble("Space-Time Tol (geps)", &m_hopf_req.geps, 0.0, 0.0, "%.2e");
             ImGui::Checkbox("Adaptive Space-Time Mesh", &m_hopf_req.allow_adapt);
             ImGui::InputInt("Min Spatial Nodes##hopf", &m_hopf_req.min_nodes);

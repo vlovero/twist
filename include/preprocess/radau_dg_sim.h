@@ -16,13 +16,13 @@ namespace TWIST
      */
     inline bool is_radau_dg_simulation_method(const SimulationMethods method)
     {
-        return (method == SimulationMethods::RADAU_DG1) || (method == SimulationMethods::RADAU_DG2) || (method == SimulationMethods::RADAU_DG3) || (method == SimulationMethods::RADAU_DG4) || (method == SimulationMethods::RADAU_DG5);
+        return (method >= SimulationMethods::RADAU_DG1) && (method <= SimulationMethods::RADAU_DG9);
     }
 
     /**
      * @brief Maps a Radau IIA dG SimulationMethods enum value to its number of temporal stages s_t.
      *
-     * Mapping: RADAU_DG1 -> 2, RADAU_DG2 -> 3, RADAU_DG3 -> 4, RADAU_DG4 -> 5, RADAU_DG5 -> 6.
+     * Mapping: RADAU_DG1 -> 2, ..., RADAU_DG9 -> 10.
      */
     inline size_t radau_dg_stages_for_simulation_method(const SimulationMethods method)
     {
@@ -37,6 +37,14 @@ namespace TWIST
             return 5;
         case SimulationMethods::RADAU_DG5:
             return 6;
+        case SimulationMethods::RADAU_DG6:
+            return 7;
+        case SimulationMethods::RADAU_DG7:
+            return 8;
+        case SimulationMethods::RADAU_DG8:
+            return 9;
+        case SimulationMethods::RADAU_DG9:
+            return 10;
         default:
             return 0;
         }
@@ -48,7 +56,7 @@ namespace TWIST
      */
     struct RadauDGSimConfig
     {
-        size_t st = 3;            // Radau IIA temporal stages: 2 (dG1), 3 (dG2), 4 (dG3), 5 (dG4), 6 (dG5)
+        size_t st = 3;            // Radau IIA temporal stages: 2 (dG1) .. 10 (dG9)
         double rtol = 2e-3;       // Temporal relative error tolerance
         double atol = 1e-6;       // Temporal absolute error tolerance
         double geps = 1e-6;       // Spatial adaptive mesh error tolerance (used when allow_adapt is true)

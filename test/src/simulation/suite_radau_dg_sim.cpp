@@ -78,13 +78,29 @@ namespace TWIST::Tests
             TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG3));
             TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG4));
             TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG5));
+            TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG6));
+            TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG7));
+            TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG8));
+            TWIST_TEST_CHECK(TWIST::is_radau_dg_simulation_method(SimulationMethods::RADAU_DG9));
 
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG1) == 2);
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG2) == 3);
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG3) == 4);
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG4) == 5);
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG5) == 6);
+            TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG6) == 7);
+            TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG7) == 8);
+            TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG8) == 9);
+            TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::RADAU_DG9) == 10);
             TWIST_TEST_CHECK(TWIST::radau_dg_stages_for_simulation_method(SimulationMethods::DIRK965) == 0);
+
+            TWIST_TEST_CHECK(!is_radau_dg_preprocessing_method(PreprocessingMethods::DIRK965_N));
+            TWIST_TEST_CHECK(is_radau_dg_preprocessing_method(PreprocessingMethods::RADAU_DG1));
+            TWIST_TEST_CHECK(is_radau_dg_preprocessing_method(PreprocessingMethods::RADAU_DG9));
+            TWIST_TEST_CHECK(radau_dg_stages_for_preprocessing_method(PreprocessingMethods::RADAU_DG6) == 7);
+            TWIST_TEST_CHECK(radau_dg_stages_for_preprocessing_method(PreprocessingMethods::RADAU_DG7) == 8);
+            TWIST_TEST_CHECK(radau_dg_stages_for_preprocessing_method(PreprocessingMethods::RADAU_DG8) == 9);
+            TWIST_TEST_CHECK(radau_dg_stages_for_preprocessing_method(PreprocessingMethods::RADAU_DG9) == 10);
         }
 
         void test_manufactured_all_dg_orders(TestContext &)
@@ -114,7 +130,7 @@ namespace TWIST::Tests
             std::vector<double> xeval = linspace(0.0, L, nx);
             std::vector<double> yeval(nt * nx * 2, 0.0);
 
-            for (size_t st = 2; st <= 6; st++) {
+            for (size_t st = 2; st <= TWIST::Modulating::MAX_RADAU_STAGES; st++) {
                 TWIST::RadauDGSimConfig cfg;
                 cfg.st = st;
                 cfg.atol = 1e-9;
@@ -214,7 +230,7 @@ namespace TWIST::Tests
             std::vector<double> teval = linspace(0.0, T_loop, nt);
             std::vector<double> yeval_dg(nt * nx * 2, 0.0);
 
-            for (size_t st = 2; st <= 6; st++) {
+            for (size_t st = 2; st <= TWIST::Modulating::MAX_RADAU_STAGES; st++) {
                 TWIST::RadauDGSimConfig cfg;
                 cfg.st = st;
                 cfg.atol = 1e-7;

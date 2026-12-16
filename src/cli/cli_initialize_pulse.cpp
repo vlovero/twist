@@ -38,6 +38,18 @@ namespace
         case PulseInitMethod::RADAU_DG5:
             cfg.st = 6;
             break;
+        case PulseInitMethod::RADAU_DG6:
+            cfg.st = 7;
+            break;
+        case PulseInitMethod::RADAU_DG7:
+            cfg.st = 8;
+            break;
+        case PulseInitMethod::RADAU_DG8:
+            cfg.st = 9;
+            break;
+        case PulseInitMethod::RADAU_DG9:
+            cfg.st = 10;
+            break;
         default:
             cfg.st = 3;
             break;

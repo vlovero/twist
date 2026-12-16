@@ -283,7 +283,7 @@ namespace TWIST
         m_cfg = cfg;
         m_st = cfg.st;
         if (m_st < 2 || m_st > Modulating::MAX_RADAU_STAGES) {
-            throw std::invalid_argument("RadauIVPInitializer: st must be 2, 3, 4, 5, or 6");
+            throw std::invalid_argument("RadauIVPInitializer: st must be between 2 and 10");
         }
         m_node_ode = node_ode;
         m_node = node_ode + diffusion.size();
@@ -390,7 +390,7 @@ namespace TWIST
         m_cfg = cfg;
         m_st = cfg.st;
         if (m_st < 2 || m_st > Modulating::MAX_RADAU_STAGES) {
-            throw std::invalid_argument("RadauIVPInitializer: st must be 2, 3, 4, 5, or 6");
+            throw std::invalid_argument("RadauIVPInitializer: st must be between 2 and 10");
         }
         m_node = node_dae;
         m_node_ode = node_dae - diffusion.size();

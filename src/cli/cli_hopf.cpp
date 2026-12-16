@@ -170,6 +170,9 @@ int HopfArgs::run()
     if (windows && windows.value() <= 0) {
         throw std::runtime_error("--windows must be positive");
     }
+    if (resume.empty() && (ncol_time < 2 || ncol_time > (int)TWIST::Modulating::MAX_RADAU_STAGES)) {
+        throw std::runtime_error(fmt::format("--ncol-time must be between 2 and {}", TWIST::Modulating::MAX_RADAU_STAGES));
+    }
 
     TWIST::Modulating::HopfBranchSolver solver;
     TWIST::Modulating::HopfSolverConfig solver_cfg;
