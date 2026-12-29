@@ -37,6 +37,7 @@ option(WITH_LOCAL_CONTINUATION OFF)
 option(WITH_TRAVELING_PULSE OFF)
 option(USE_BETTER_AUX OFF)
 option(WITH_GUI OFF)
+option(TWIST_PORTABLE OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,7 +52,10 @@ elseif(TWIST_THREAD_SANITIZE)
 endif()
 
 if(NOT MSVC)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=native -fdiagnostics-color=always -Wall -Wextra")
+    if(NOT TWIST_PORTABLE)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=native")
+    endif()
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fdiagnostics-color=always -Wall -Wextra")
     if (TWIST_CAN_DISABLE_VLA_WARNING)
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-vla-cxx-extension")
     endif()
@@ -149,6 +153,10 @@ endif()
 
 if(WITH_GUI)
     target_compile_definitions(_twistlib PUBLIC TWIST_WITH_GUI)
+endif()
+
+if(TWIST_PORTABLE)
+    target_compile_definitions(_twistlib PUBLIC TWIST_PORTABLE)
 endif()
 
 # libs/includes for twist lib

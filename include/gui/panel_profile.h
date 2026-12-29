@@ -55,7 +55,7 @@ namespace TWIST::Gui
         bool m_show_live_preview = true;
         std::vector<bool> m_state_visible;
         int m_kymo_state = 0;
-        int m_kymo_time_idx = 0;
+        double m_kymo_tau = 0.5;
         int m_sim_state = 0;
         int m_sim_time_idx = 0;
         bool m_playing = false;
@@ -72,12 +72,18 @@ namespace TWIST::Gui
         double m_mod_vmin = 0.0;
         double m_mod_vmax = 1.0;
 
+        // Cached exact spatial profile slice for modulating waves (avoids recomputation on idle frames)
+        std::string m_mod_slice_key;
+        std::vector<double> m_mod_slice_x;
+        std::vector<double> m_mod_slice_y;
+
         unsigned int m_sim_tex = 0;
         std::string m_sim_tex_key;
         double m_sim_vmin = 0.0;
         double m_sim_vmax = 1.0;
 
         // Reusable flat buffers to avoid per-frame heap churn
+        std::vector<double> m_mod_kymo_buf;
         std::vector<double> m_tmp_x;
         std::vector<double> m_tmp_y;
         std::vector<uint8_t> m_rgba_buf;

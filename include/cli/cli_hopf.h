@@ -33,18 +33,18 @@ struct HopfArgs : public argparse::Args
     double &parmin = kwarg("parmin", "minimum continuation parameter value");
     double &parmax = kwarg("parmax", "maximum continuation parameter value");
 
-    double &ds = kwarg("ds", "initial continuation step size").set_default(0.05);
+    double &ds = kwarg("ds", "initial continuation step size").set_default(1e-2);
     double &dsmin = kwarg("dsmin", "minimum continuation step size").set_default(1e-6);
-    double &dsmax = kwarg("dsmax", "maximum continuation step size").set_default(0.2);
+    double &dsmax = kwarg("dsmax", "maximum continuation step size").set_default(1e-1);
     double &geps = kwarg("geps", "unified space-time global error tolerance").set_default(1e-10);
 
     std::optional<int> &ncol = kwarg("ncol", "spatial GL collocation stages (auto-inferred from HDF5 if omitted)");
-    int &ncol_time = kwarg("ncol-time", "temporal Radau IIA dG stages (2=dG1 .. 10=dG9)").set_default(3);
+    int &ncol_time = kwarg("ncol-time", "temporal Radau IIA dG stages (2=dG1 .. 10=dG9)").set_default(10);
     int &nt = kwarg("nt", "initial number of temporal elements").set_default(20);
     int &min_nodes = kwarg("min-nodes", "minimum spatial nodes during adaptation").set_default(20);
     int &max_nodes = kwarg("max-nodes", "maximum spatial nodes during adaptation").set_default(200);
     int &min_nt = kwarg("min-nt", "minimum temporal elements during adaptation").set_default(16);
-    int &max_nt = kwarg("max-nt", "maximum temporal elements during adaptation").set_default(200);
+    int &max_nt = kwarg("max-nt", "maximum temporal elements during adaptation").set_default(30);
     bool &no_adapt = flag("no-adapt", "disable adaptive space-time mesh refinement").set_default(false);
     int &max_steps = kwarg("max-steps", "maximum number of continuation steps").set_default(5000);
 

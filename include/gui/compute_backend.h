@@ -101,17 +101,17 @@ namespace TWIST::Gui
         bool resume = false;
         double parmin = 0.1;
         double parmax = 5.0;
-        double ds = 0.05;
+        double ds = 1e-2;
         double dsmin = 1e-6;
-        double dsmax = 0.2;
+        double dsmax = 1e-1;
         double geps = 1e-10;
         int ncol = 0; ///< 0 = auto-infer from HDF5
         int nt = 20;
-        int ncol_time = 3;
+        int ncol_time = 10;
         int min_nodes = 20;
         int max_nodes = 200;
         int min_nt = 16;
-        int max_nt = 200;
+        int max_nt = 30;
         bool allow_adapt = true;
         int max_steps = 5000;
         HopfPrecondOption precond = HopfPrecondOption::direct_lagged;

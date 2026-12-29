@@ -67,6 +67,14 @@ namespace TWIST::Gui
         /// @brief Compute transformed or raw x-coordinates and single-component y-values for a loaded solution.
         static void extractProfileSeries(const SolutionCacheEntry &sol, const ArchiveInfo &info, int state_idx, ProfileXAxis x_mode, bool apply_transforms, std::vector<double> &x_out, std::vector<double> &y_out);
 
+        /// @brief Reconstruct a uniform high-resolution (nt_kymo x nx_kymo) kymograph for one state component
+        ///        from serialized Radau IIA / Gauss-Legendre space-time elements.
+        static bool reconstructModulatingKymograph(const SolutionCacheEntry &sol, int state_idx, size_t nt_kymo, size_t nx_kymo, std::vector<double> &kymo_out);
+
+        /// @brief Evaluate the exact Radau IIA temporal profile at tau in [0, 1] on the element's native adaptive
+        ///        Gauss-Legendre spatial mesh (falling back to linear kymograph interpolation if elements are absent).
+        static bool sampleModulatingProfileExact(const SolutionCacheEntry &sol, int state_idx, double tau_val, ProfileXAxis x_mode, double shift, double scale, bool apply_transforms, std::vector<double> &x_out, std::vector<double> &y_out);
+
         /// @brief Build contiguous stability segments and bifurcation markers for a BranchPlotData.
         static void rebuildBranchDerivedData(BranchPlotData &br);
 

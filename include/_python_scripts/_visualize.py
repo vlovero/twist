@@ -435,7 +435,7 @@ def gen_hopf_apds(entry, apd_value, apd_thresh=None):
     return np.array(apds_mean), np.array(apds_min), np.array(apds_max)
 
 
-def gen_hopf_speed_extrema(entry, n_tau_sub=8):
+def gen_hopf_speed_extrema(entry, n_tau_sub=32):
     """Compute min and max instantaneous wave speed over one modulation period.
 
     Uses the freezing-frame L2 projection in co-moving/rescaled coordinates:

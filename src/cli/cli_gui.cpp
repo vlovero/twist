@@ -31,6 +31,14 @@ namespace
                     return sibling.string();
                 }
             }
+            // Also resolve symlinks (e.g., a top-level symlink into TWIST.app/Contents/MacOS/twist)
+            std::filesystem::path canonical_self = std::filesystem::weakly_canonical(self_path, ec);
+            if (!ec && canonical_self.has_parent_path()) {
+                std::filesystem::path sibling = canonical_self.parent_path() / gui_name;
+                if (std::filesystem::exists(sibling, ec)) {
+                    return sibling.string();
+                }
+            }
         }
         return gui_name;
     }

@@ -42,8 +42,16 @@ GUI_CMAKE_BUILDS = {
     "glfw": "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGLFW_BUILD_DOCS=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} ..",
 }
 
-FFTW_SIMD_FLAGS = "-DENABLE_SSE=ON -DENABLE_SSE2=ON -DENABLE_AVX=ON -DENABLE_AVX2=ON " if platform.machine().lower() in ("x86_64", "amd64", "i386", "i686") else ""
+MACHINE = platform.machine().lower()
+IS_X86 = MACHINE in ("x86_64", "amd64", "i386", "i686")
+IS_ARM64 = MACHINE in ("arm64", "aarch64")
+
+FFTW_SIMD_FLAGS = "-DENABLE_SSE=ON -DENABLE_SSE2=ON -DENABLE_AVX=ON -DENABLE_AVX2=ON " if IS_X86 else ""
+FFTW_PORTABLE_SIMD_FLAGS = "-DENABLE_SSE=ON -DENABLE_SSE2=ON " if IS_X86 else ""
 FFTW_WIN_FLAGS = "-DCMAKE_C_FLAGS=-DWITH_OUR_MALLOC " if platform.system() == "Windows" else ""
+OPENBLAS_PORTABLE_FLAGS = (
+    "-DDYNAMIC_ARCH=ON -DNUM_THREADS=64 " if IS_X86 else ("-DTARGET=ARMV8 -DNUM_THREADS=64 " if IS_ARM64 else "-DNUM_THREADS=64 ")
+)
 
 ALL_CMAKE_BUILDS = {
     "Caliper": "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX={PREFIX} -DBUILD_SHARED_LIBS=OFF ..",
@@ -61,7 +69,7 @@ ALL_CMAKE_BUILDS = {
     "xtgevc3": "-Dfmt_DIR={PREFIX}/lib/cmake/fmt -Dbenchmark_DIR={PREFIX}/lib/cmake/benchmark -DBLA_STATIC=ON -DLAPACK_LIBRARIES={PREFIX}/lib/libopenblas.a -DBLAS_LIBRARIES={PREFIX}/lib/libopenblas.a -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} ..",
 }
 
-TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DWITH_TRAVELING_PULSE={WITH_TRAVELING_PULSE} -DUSE_BETTER_AUX={USE_BETTER_AUX} -DWITH_GUI={WITH_GUI} ../.."
+TWIST_CMAKE_ARGS = "-DCMAKE_BUILD_TYPE={BUILD_TYPE} -DCMAKE_INSTALL_PREFIX:PATH={PREFIX} -DPYTHON_EXEC={PYTHON_EXEC} -DBUILD_BENCHMARKS={BUILD_BENCHMARKS} -DTWIST_SANITIZE={TWIST_SANITIZE} -DWITH_WAVE_NUMBER={WITH_WAVE_NUMBER} -DCMAKE_POLICY_VERSION_MINIMUM=4.0 -DBUILD_TESTS={BUILD_TESTS} -DTWIST_GLOBAL_INSTALL={TWIST_GLOBAL_INSTALL} -DTWIST_THREAD_SANITIZE={TWIST_THREAD_SANITIZE} -DTWIST_PROFILING={TWIST_PROFILING} -DWITH_LOCAL_CONTINUATION={WITH_LOCAL_CONTINUATION} -DWITH_TRAVELING_PULSE={WITH_TRAVELING_PULSE} -DUSE_BETTER_AUX={USE_BETTER_AUX} -DWITH_GUI={WITH_GUI} -DTWIST_PORTABLE={TWIST_PORTABLE} ../.."
 _BETTER_AUX_EXAMPLE = '''"auxillary": {
     "aux1": {
         "inputs": ["arg1", "arg2", "..."],
@@ -169,7 +177,7 @@ def run_process(name, what, env, cmd, show_output, _exit=True):
             return 1
 
 
-def run_base_checks(env, show_output):
+def run_base_checks(env, show_output, portable=False):
     # check for cli tools that are needed
     required_cmds = ["cmake", "git", "gfortran", "make"]
     if platform.system() == "Windows":
@@ -181,9 +189,10 @@ def run_base_checks(env, show_output):
             exit(1)
         log_status(cmd, built=False)
 
-    # check for python packages that are needed for plotting
-    check_python_dependency("matplotlib", "visualize command", env, False)
-    check_python_dependency("h5py", "visualize command", env, False)
+    # check for python packages that are needed for plotting (skipped for portable builds)
+    if not portable:
+        check_python_dependency("matplotlib", "visualize command", env, False)
+        check_python_dependency("h5py", "visualize command", env, False)
 
     # cmake checks
     for name in ("openmp",):
@@ -214,7 +223,7 @@ def build_cmake_dependency(name: str, env: dict, cache: set, parallel: bool, sho
         run_process(name, "build", env, cmd, show_output)
 
 
-def build_gmp(prefix: str, env: dict, cache: set, show_output: bool):
+def build_gmp(prefix: str, env: dict, cache: set, show_output: bool, portable: bool = False):
     if "gmp" in cache:
         log_status("gmp", True)
         return
@@ -236,6 +245,8 @@ def build_gmp(prefix: str, env: dict, cache: set, show_output: bool):
             "--enable-static",
             f"CFLAGS={gmp_cflags}",
         ]
+        if portable and IS_X86:
+            cmd.append("--enable-fat")
         run_process("gmp", "configure", env, cmd, show_output)
         run_process("gmp", "build", env, ["make", f"-j{os.cpu_count() or 1}"], show_output)
         run_process("gmp", "install", env, ["make", "install"], show_output)
@@ -317,7 +328,7 @@ def stage_gui_sources(prefix: str, cache: set):
     cache.add("gui_sources")
 
 
-def setup():
+def setup(portable: bool = False, local_openmp: bool = False):
     prefix = pathlib.Path(os.getcwd()) / "build"
     prefix.mkdir(exist_ok=True)
     env = dict(os.environ)
@@ -326,15 +337,18 @@ def setup():
     env["USE_OPENMP"] = "1"
 
     if platform.system() == "Darwin":
-        env["MACOSX_DEPLOYMENT_TARGET"] = check_output(["sw_vers", "-productVersion"]).decode().strip()
-        env["OpenMP_ROOT"] = check_output(["brew", "--prefix", "libomp"]).decode().strip()
+        if "MACOSX_DEPLOYMENT_TARGET" not in env:
+            macos_ver = check_output(["sw_vers", "-productVersion"]).decode().strip()
+            env["MACOSX_DEPLOYMENT_TARGET"] = f"{macos_ver.split('.')[0]}.0" if portable else macos_ver
+        if not local_openmp and "OpenMP_ROOT" not in env:
+            env["OpenMP_ROOT"] = check_output(["brew", "--prefix", "libomp"]).decode().strip()
 
     if shutil.which("ninja") is not None:
         env["CLICOLOR_FORCE"] = "1"
         env["CMAKE_GENERATOR"] = "Ninja"
         parallel_builds = True
 
-    run_base_checks(env, prefix)
+    run_base_checks(env, prefix, portable=portable)
 
     return prefix, env, parallel_builds
 
@@ -400,6 +414,12 @@ if __name__ == "__main__":
         "--local-install", action="store_true", default=False, help=f"install TWIST to {os.getcwd()}/build/bin/ instead of /usr/local/bin/"
     )
     parser.add_argument("--local-openmp", action="store_true", default=False, help="download, build, and use this OpenMP instead of system")
+    parser.add_argument(
+        "--portable",
+        action="store_true",
+        default=False,
+        help="build portable binaries (no -march=native, portable OpenBLAS/GMP/FFTW, runtime Python lookup)",
+    )
     parser.add_argument("--remove-git-dependencies", action="store_true", default=False, help="delete downloaded git repos")
     parser.add_argument("--clean-bin-folder", action="store_true", default=False, help="delete all binaries created by dependencies")
     parser.add_argument("--verbose", action="store_true", default=False, help="show output for everything")
@@ -422,6 +442,7 @@ if __name__ == "__main__":
     WITH_TRAVELING_PULSE = CMAKE_ONOFF[args.with_traveling_pulse]
     USE_BETTER_AUX = CMAKE_ONOFF[args.use_better_aux]
     WITH_GUI = CMAKE_ONOFF[args.with_gui]
+    TWIST_PORTABLE = CMAKE_ONOFF[args.portable]
     if args.debug:
         BUILD_TYPE = "Debug"
     elif args.optimized:
@@ -431,19 +452,24 @@ if __name__ == "__main__":
     else:
         BUILD_TYPE = "MinSizeRel"
 
-    # try to use python3 by default just in case python 2 is being used
-    # extension stuff is for windows
-    PYTHON_EXEC = sys.executable
-    exe_dir = os.path.dirname(PYTHON_EXEC)
-    name, ext = os.path.splitext(os.path.basename(PYTHON_EXEC))
-    if name.lower() == "python":
-        possible_py3 = os.path.join(exe_dir, "python3" + ext)
-        if os.path.exists(possible_py3):
-            PYTHON_EXEC = possible_py3
-    # again just for windows...
-    PYTHON_EXEC = PYTHON_EXEC.replace('\\', '/')
+    if args.portable:
+        ALL_CMAKE_BUILDS["fftw"] = f"-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF {FFTW_PORTABLE_SIMD_FLAGS}{FFTW_WIN_FLAGS}-DDISABLE_FORTRAN=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_INSTALL_PREFIX:PATH={{PREFIX}} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .."
+        ALL_CMAKE_BUILDS["OpenBLAS"] = f"-DCMAKE_BUILD_TYPE=Release {OPENBLAS_PORTABLE_FLAGS}-DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_INSTALL_PREFIX:PATH={{PREFIX}} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .."
+        PYTHON_EXEC = ""
+    else:
+        # try to use python3 by default just in case python 2 is being used
+        # extension stuff is for windows
+        PYTHON_EXEC = sys.executable
+        exe_dir = os.path.dirname(PYTHON_EXEC)
+        name, ext = os.path.splitext(os.path.basename(PYTHON_EXEC))
+        if name.lower() == "python":
+            possible_py3 = os.path.join(exe_dir, "python3" + ext)
+            if os.path.exists(possible_py3):
+                PYTHON_EXEC = possible_py3
+        # again just for windows...
+        PYTHON_EXEC = PYTHON_EXEC.replace('\\', '/')
 
-    prefix, env, parallel_builds = setup()
+    prefix, env, parallel_builds = setup(portable=args.portable, local_openmp=args.local_openmp)
 
     with dir_as(prefix):
         if not os.path.exists(SUCCESS_FILE):
@@ -452,6 +478,12 @@ if __name__ == "__main__":
 
         with open(SUCCESS_FILE, "r") as cache_file:
             cache = set(map(lambda line: line.strip(), cache_file.readlines()))
+
+        if args.portable:
+            if cache and "__portable__" not in cache:
+                print(f"{BOLD_RED}[warning]{RESET} Existing build/ dependencies were not built with --portable. Delete build/ for fully portable dependencies.")
+            elif not cache:
+                cache.add("__portable__")
 
         if "__downloaded__" not in cache:
             download_all_repos()
@@ -462,7 +494,7 @@ if __name__ == "__main__":
         if args.local_openmp:
             download_local_openmp(prefix, env, args.verbose)
 
-        build_gmp(prefix.as_posix(), env, cache, args.verbose)
+        build_gmp(prefix.as_posix(), env, cache, args.verbose, portable=args.portable)
         build_magic_enum(prefix.as_posix(), env, cache, args.verbose)
 
         for name, cmake_str in ALL_CMAKE_BUILDS.items():
@@ -480,7 +512,8 @@ if __name__ == "__main__":
                 cache_file.write("\n".join(cache))
 
         if args.with_gui:
-            download_gui_repos()
+            if "gui_sources" not in cache or any(name not in cache for name in GUI_CMAKE_BUILDS):
+                download_gui_repos()
             stage_gui_sources(prefix.as_posix(), cache)
             for name, cmake_str in GUI_CMAKE_BUILDS.items():
                 cmake_args = cmake_str.format(PREFIX=prefix.as_posix()).split()
@@ -506,7 +539,8 @@ if __name__ == "__main__":
                 WITH_LOCAL_CONTINUATION=WITH_LOCAL_CONTINUATION,
                 WITH_TRAVELING_PULSE=WITH_TRAVELING_PULSE,
                 USE_BETTER_AUX=USE_BETTER_AUX,
-                WITH_GUI=WITH_GUI
+                WITH_GUI=WITH_GUI,
+                TWIST_PORTABLE=TWIST_PORTABLE
             ).split()
             run_process("TWIST", "configure", env, ["cmake", *cmake_args], True)
             cmd = ["cmake", "--build", ".", "--target", "install"]

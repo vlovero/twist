@@ -127,6 +127,27 @@ namespace TWIST::Gui
         }
     };
 
+    /// @brief Single temporal Radau IIA dG element's spatial mesh and stage states for exact space-time evaluation.
+    struct HopfTemporalElement
+    {
+        size_t npts = 0;              ///< Spatial collocation points: (nnodes - 1) * (nstages + 1) + 1
+        std::vector<double> t;        ///< Spatial subinterval nodes in [0, 1], length nnodes
+        std::vector<double> h;        ///< Spatial subinterval widths, length nnodes - 1
+        std::vector<double> y_stages; ///< Flat row-major [st * npts * node]
+    };
+
+    /// @brief Serialized space-time Radau IIA / Gauss-Legendre element representation of a modulating wave.
+    struct HopfSpaceTimeData
+    {
+        bool valid = false;
+        size_t nt = 0;                             ///< Number of temporal elements
+        size_t nstages = 0;                        ///< Spatial Gauss-Legendre collocation stages
+        size_t ncol_time = 0;                      ///< Temporal Radau IIA stages (2..10)
+        size_t node = 0;                           ///< Number of ODE state components
+        std::vector<double> tau;                   ///< Temporal element boundaries in [0, 1], length nt + 1
+        std::vector<HopfTemporalElement> elements; ///< Length nt
+    };
+
     /// @brief On-demand loaded data for a single inspected solution (cached in LRU).
     struct SolutionCacheEntry
     {
@@ -163,13 +184,16 @@ namespace TWIST::Gui
         std::vector<double> mu_real;
         std::vector<double> mu_imag;
 
-        // Modulating wave kymograph: flat row-major kymo_u[(k * kymo_nx + j) * node + d]
+        // Modulating wave kymograph: flat row-major kymo_u[(k * kymo_nx + j) * node + d] (fallback when elements absent)
         bool has_kymograph = false;
         size_t kymo_nt = 0;
         size_t kymo_nx = 0;
         std::vector<double> kymo_t;
         std::vector<double> kymo_x;
         std::vector<double> kymo_u;
+
+        // Full space-time Radau/GL element data for high-resolution kymograph and exact profile reconstruction
+        HopfSpaceTimeData spacetime;
     };
 
     /// @brief Loaded or freshly computed PDE simulation result (for kymograph + animated playback).

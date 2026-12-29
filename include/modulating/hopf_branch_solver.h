@@ -60,16 +60,16 @@ namespace TWIST::Modulating
 
     struct HopfContinuationBounds
     {
-        double ds = 0.05;
+        double ds = 1e-2;
         double dsmin = 1e-6;
-        double dsmax = 0.2;
+        double dsmax = 1e-1;
         double parmin = 0.0;
         double parmax = 1.0;
         double geps = 1e-10;
         size_t min_nodes_adapt = 16;
         size_t max_nodes_adapt = 200;
         size_t min_nt_adapt = 16;
-        size_t max_nt_adapt = 96;
+        size_t max_nt_adapt = 30;
         bool allow_mesh_adaptation = true;
     };
 

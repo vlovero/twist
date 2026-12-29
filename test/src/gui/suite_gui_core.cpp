@@ -1,8 +1,11 @@
+#include "GL/gl.h"
 #include "H5Cpp.h"
 #include "collocator.h"
 #include "continuation.h"
 #include "gui/archive_document.h"
+#include "gui/compute_backend.h"
 #include "h5_archive.h"
+#include "modulating/radau_dg.h"
 #include "observer.h"
 #include "serialize.h"
 #include "suites.h"
@@ -291,6 +294,100 @@ namespace TWIST::Tests
             TWIST_TEST_CHECK(obs.shouldStop());
             TWIST_TEST_CHECK(obs.steps.size() == (size_t)2);
         }
+
+        void test_modulating_kymograph_and_profile_reconstruction(TestContext &)
+        {
+            // Verify updated HopfRequest GUI defaults
+            TWIST::Gui::HopfRequest req;
+            TWIST_TEST_CHECK(std::abs(req.ds - 1e-2) < 1e-15);
+            TWIST_TEST_CHECK(std::abs(req.dsmax - 1e-1) < 1e-15);
+            TWIST_TEST_CHECK(req.ncol_time == 10);
+            TWIST_TEST_CHECK(req.max_nt == 30);
+
+            // Synthetic periodic-in-time degree-2 polynomial: u(xi, tau) = (1 + xi + 0.5*xi^2) * (1 + 4*tau*(1 - tau))
+            // Exact for spatial GL nstages = 2 and temporal Radau IIA st = 3 on two non-uniform elements with distinct spatial meshes.
+            auto exact_u = [](double xi, double tau) -> double { return (1.0 + xi + 0.5 * xi * xi) * (1.0 + 4.0 * tau * (1.0 - tau)); };
+
+            TWIST::Gui::SolutionCacheEntry sol;
+            sol.branch_type = TWIST::BranchType::modulating;
+            sol.domain_length = 20.0;
+            sol.period = 5.0;
+            sol.node = 2;
+
+            auto &st_data = sol.spacetime;
+            st_data.valid = true;
+            st_data.nt = 2;
+            st_data.nstages = 2;
+            st_data.ncol_time = 3;
+            st_data.node = 2;
+            st_data.tau = { 0.0, 0.4, 1.0 };
+            st_data.elements.resize(2);
+
+            const double *gl_c = std::get<3>(GL_methods[st_data.nstages]);
+            const double *rad_c = TWIST::Modulating::get_radau_dg(st_data.ncol_time).c;
+            const std::vector<std::vector<double>> meshes = { { 0.0, 0.35, 1.0 }, { 0.0, 0.25, 0.7, 1.0 } };
+
+            for (size_t e = 0; e < 2; e++) {
+                auto &el = st_data.elements[e];
+                el.t = meshes[e];
+                const size_t nsub = el.t.size() - 1;
+                el.h.resize(nsub);
+                for (size_t k = 0; k < nsub; k++) {
+                    el.h[k] = el.t[k + 1] - el.t[k];
+                }
+                const size_t n_basis = st_data.nstages + 1;
+                el.npts = nsub * n_basis + 1;
+                el.y_stages.resize(st_data.ncol_time * el.npts * st_data.node, 0.0);
+
+                std::vector<double> xi_pts(el.npts);
+                size_t pos = 0;
+                for (size_t k = 0; k < nsub; k++) {
+                    xi_pts[pos++] = el.t[k];
+                    for (size_t j = 0; j < st_data.nstages; j++) {
+                        xi_pts[pos++] = el.t[k] + el.h[k] * gl_c[j];
+                    }
+                }
+                xi_pts[pos] = el.t[nsub];
+
+                const double dtau = st_data.tau[e + 1] - st_data.tau[e];
+                for (size_t s = 0; s < st_data.ncol_time; s++) {
+                    const double tau_s = st_data.tau[e] + dtau * rad_c[s];
+                    for (size_t i = 0; i < el.npts; i++) {
+                        el.y_stages[(s * el.npts + i) * st_data.node + 0] = exact_u(xi_pts[i], tau_s);
+                        el.y_stages[(s * el.npts + i) * st_data.node + 1] = -2.0 * exact_u(xi_pts[i], tau_s);
+                    }
+                }
+            }
+
+            // Reconstruct high-res kymograph and verify exactness
+            std::vector<double> kymo;
+            const size_t nt_k = 64;
+            const size_t nx_k = 96;
+            TWIST_TEST_CHECK(TWIST::Gui::ArchiveDocument::reconstructModulatingKymograph(sol, 0, nt_k, nx_k, kymo));
+            TWIST_TEST_CHECK(kymo.size() == nt_k * nx_k);
+            double max_err = 0.0;
+            for (size_t it = 0; it < nt_k; it++) {
+                const double tau_v = (double)it / (double)(nt_k - 1);
+                for (size_t ix = 0; ix < nx_k; ix++) {
+                    const double xi_v = (double)ix / (double)(nx_k - 1);
+                    max_err = std::max(max_err, std::abs(kymo[it * nx_k + ix] - exact_u(xi_v, tau_v)));
+                }
+            }
+            TWIST_TEST_CHECK(max_err < 1e-12);
+
+            // Sample exact spatial profile on native adaptive GL mesh across both elements (testing mesh transfer)
+            std::vector<double> px, py;
+            for (double tau_sample : { 0.0, 0.25, 0.73, 1.0 }) {
+                TWIST_TEST_CHECK(TWIST::Gui::ArchiveDocument::sampleModulatingProfileExact(sol, 0, tau_sample, TWIST::Gui::ProfileXAxis::physical_0_L, 0.0, 1.0, false, px, py));
+                TWIST_TEST_CHECK(!px.empty() && px.size() == py.size());
+                double prof_err = 0.0;
+                for (size_t i = 0; i < px.size(); i++) {
+                    const double xi_v = px[i] / sol.domain_length;
+                    prof_err = std::max(prof_err, std::abs(py[i] - exact_u(xi_v, tau_sample)));
+                }
+                TWIST_TEST_CHECK(prof_err < 1e-12);
+            }
+        }
     } // namespace
 
     TestSuite make_gui_core_suite()
@@ -303,6 +400,7 @@ namespace TWIST::Tests
         s.cases.push_back({ "close_first_archive_after_opening_second", test_close_first_archive_after_opening_second });
         s.cases.push_back({ "delete_solution_and_branch_v2", test_delete_solution_and_branch_v2 });
         s.cases.push_back({ "observer_cancellation_contract", test_observer_cancellation_contract });
+        s.cases.push_back({ "modulating_kymograph_and_profile_reconstruction", test_modulating_kymograph_and_profile_reconstruction });
         return s;
     }
 } // namespace TWIST::Tests

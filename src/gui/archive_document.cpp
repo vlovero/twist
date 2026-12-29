@@ -1,5 +1,7 @@
 #include "gui/archive_document.h"
+#include "GL/gl.h"
 #include "fmt/core.h"
+#include "modulating/radau_dg.h"
 #include "serialize.h"
 #include <algorithm>
 #include <cmath>
@@ -36,6 +38,170 @@ namespace TWIST::Gui
             std::error_code ec;
             auto p = std::filesystem::weakly_canonical(std::filesystem::path(path), ec);
             return ec ? path : p.string();
+        }
+
+        /// @brief Compute 1D Lagrange interpolation weights w_out[0..n-1] at theta on nodes[0..n-1].
+        void lagrange_weights_1d(const double *nodes, size_t n, double theta, double *w_out)
+        {
+            for (size_t l = 0; l < n; l++) {
+                double prod = 1.0;
+                const double nl = nodes[l];
+                for (size_t q = 0; q < n; q++) {
+                    if (q != l) {
+                        prod *= (theta - nodes[q]) / (nl - nodes[q]);
+                    }
+                }
+                w_out[l] = prod;
+            }
+        }
+
+        /// @brief Evaluate all `st` temporal stages of one spatial element for state component `comp`
+        ///        at monotonically non-decreasing `xi_eval[0..nx-1]` in [0, 1].
+        ///        Writes row-major `out[s * nx + ix]`.
+        void eval_spatial_element_stages(const HopfTemporalElement &el, size_t st, size_t nstages, size_t node, size_t comp, const double *gl_nodes, const double *xi_eval, size_t nx, double *out)
+        {
+            const size_t nsub = el.t.size() - 1;
+            const size_t n_basis = nstages + 1;
+            const size_t npts = el.npts;
+            const double *t_el = el.t.data();
+            const double *h_el = el.h.data();
+            const double *ys_all = el.y_stages.data();
+            double w_gl[18];
+
+            size_t sub_idx = 0;
+            for (size_t ix = 0; ix < nx; ix++) {
+                const double xi = xi_eval[ix];
+                if (xi >= 1.0 - 1e-15) {
+                    const size_t last_p = npts - 1;
+                    for (size_t s = 0; s < st; s++) {
+                        out[s * nx + ix] = ys_all[(s * npts + last_p) * node + comp];
+                    }
+                    continue;
+                }
+                // Two-pointer sweep over adaptive spatial subintervals
+                while (sub_idx + 1 < nsub && t_el[sub_idx + 1] <= xi) {
+                    sub_idx++;
+                }
+                const double h_sub = h_el[sub_idx];
+                const double theta = (h_sub > 0.0) ? ((xi - t_el[sub_idx]) / h_sub) : 0.0;
+                lagrange_weights_1d(gl_nodes, n_basis, theta, w_gl);
+                const size_t base_p = sub_idx * n_basis;
+                for (size_t s = 0; s < st; s++) {
+                    const double *ys = &ys_all[(s * npts + base_p) * node + comp];
+                    double acc = 0.0;
+                    for (size_t b = 0; b < n_basis; b++) {
+                        acc += w_gl[b] * ys[b * node];
+                    }
+                    out[s * nx + ix] = acc;
+                }
+            }
+        }
+
+        /// @brief Evaluate a single temporal stage `stage_idx` of one spatial element for state component `comp`
+        ///        at monotonically non-decreasing `xi_eval[0..nx-1]` in [0, 1].
+        void eval_spatial_element_single_stage(const HopfTemporalElement &el, size_t stage_idx, size_t nstages, size_t node, size_t comp, const double *gl_nodes, const double *xi_eval, size_t nx, double *out)
+        {
+            const size_t nsub = el.t.size() - 1;
+            const size_t n_basis = nstages + 1;
+            const size_t npts = el.npts;
+            const double *t_el = el.t.data();
+            const double *h_el = el.h.data();
+            const double *ys_stage = &el.y_stages[stage_idx * npts * node + comp];
+            double w_gl[18];
+
+            size_t sub_idx = 0;
+            for (size_t ix = 0; ix < nx; ix++) {
+                const double xi = xi_eval[ix];
+                if (xi >= 1.0 - 1e-15) {
+                    out[ix] = ys_stage[(npts - 1) * node];
+                    continue;
+                }
+                while (sub_idx + 1 < nsub && t_el[sub_idx + 1] <= xi) {
+                    sub_idx++;
+                }
+                const double h_sub = h_el[sub_idx];
+                const double theta = (h_sub > 0.0) ? ((xi - t_el[sub_idx]) / h_sub) : 0.0;
+                lagrange_weights_1d(gl_nodes, n_basis, theta, w_gl);
+                const double *ys = &ys_stage[(sub_idx * n_basis) * node];
+                double acc = 0.0;
+                for (size_t b = 0; b < n_basis; b++) {
+                    acc += w_gl[b] * ys[b * node];
+                }
+                out[ix] = acc;
+            }
+        }
+
+        /// @brief Load serialized Radau IIA / Gauss-Legendre space-time elements for a modulating wave solution.
+        bool read_hopf_spacetime_elements(H5::Group &g, const BranchInfo &binfo, size_t node, HopfSpaceTimeData &out)
+        {
+            out = HopfSpaceTimeData{};
+            const size_t nstages = binfo.nstages;
+            const size_t st = (binfo.ncol_time > 0) ? binfo.ncol_time : 3;
+            if (node == 0 || nstages < 1 || nstages >= GL_methods.size() || st < 2 || st > Modulating::MAX_RADAU_STAGES) {
+                return false;
+            }
+
+            H5::Group elems;
+            if (g.nameExists("solver")) {
+                H5::Group sg = g.openGroup("solver");
+                if (!sg.nameExists("elements")) {
+                    return false;
+                }
+                elems = sg.openGroup("elements");
+            }
+            else if (g.nameExists("elements")) {
+                elems = g.openGroup("elements");
+            }
+            else {
+                return false;
+            }
+
+            size_t nt = 0;
+            if (g.attrExists("nt")) {
+                read_attr<size_t>(g, "nt", nt);
+            }
+            else if (g.nameExists("nt")) {
+                deserialize(g, "nt", nt);
+            }
+            if (nt == 0 || !read_1d_dataset<double>(g, "tau", out.tau) || out.tau.size() != nt + 1) {
+                return false;
+            }
+
+            out.nt = nt;
+            out.nstages = nstages;
+            out.ncol_time = st;
+            out.node = node;
+            out.elements.resize(nt);
+            const size_t n_basis = nstages + 1;
+
+            for (size_t e = 0; e < nt; e++) {
+                const std::string ename = fmt::format("{}", e);
+                if (!elems.nameExists(ename)) {
+                    out = HopfSpaceTimeData{};
+                    return false;
+                }
+                H5::Group elg = elems.openGroup(ename);
+                HopfTemporalElement &el = out.elements[e];
+                if (!read_1d_dataset<double>(elg, "t", el.t) || el.t.size() < 2) {
+                    out = HopfSpaceTimeData{};
+                    return false;
+                }
+                const size_t nsub = el.t.size() - 1;
+                if (!read_1d_dataset<double>(elg, "h", el.h) || el.h.size() != nsub) {
+                    el.h.resize(nsub);
+                    for (size_t k = 0; k < nsub; k++) {
+                        el.h[k] = el.t[k + 1] - el.t[k];
+                    }
+                }
+                el.npts = nsub * n_basis + 1;
+                if (!read_1d_dataset<double>(elg, "y_stages", el.y_stages) || el.y_stages.size() != st * el.npts * node) {
+                    out = HopfSpaceTimeData{};
+                    return false;
+                }
+            }
+
+            out.valid = true;
+            return true;
         }
     } // namespace
 
@@ -603,8 +769,19 @@ namespace TWIST::Gui
             }
 
             if (br.info.type == BranchType::modulating) {
-                // Read pre-sampled kymograph [nt+1, nx_kymo, node]
-                if (g.nameExists("kymograph")) {
+                // Prefer full serialized Radau IIA / Gauss-Legendre space-time elements for exact high-res rendering
+                if (read_hopf_spacetime_elements(g, br.info, out.node, out.spacetime)) {
+                    out.has_kymograph = true;
+                    // Populate default spatial profile from exact tau = 0 (periodic endpoint of last element)
+                    const HopfTemporalElement &el_last = out.spacetime.elements[out.spacetime.nt - 1];
+                    const size_t st = out.spacetime.ncol_time;
+                    reconstruct_collocation_grid(el_last.t.data(), el_last.t.size(), out.spacetime.nstages, out.domain_length, out.x);
+                    out.npts = el_last.npts;
+                    const size_t stage_offset = (st - 1) * el_last.npts * out.node;
+                    out.u.assign(el_last.y_stages.begin() + (ptrdiff_t)stage_offset, el_last.y_stages.begin() + (ptrdiff_t)(stage_offset + el_last.npts * out.node));
+                }
+                else if (g.nameExists("kymograph")) {
+                    // Fallback: read pre-sampled kymograph [nt+1, nx_kymo, node]
                     H5::DataSet kds = g.openDataSet("kymograph");
                     H5::DataSpace ksp = kds.getSpace();
                     if (ksp.getSimpleExtentNdims() == 3) {
@@ -993,5 +1170,226 @@ namespace TWIST::Gui
             const double val = sol.u[i * sol.node + (size_t)state_idx];
             y_out[i] = apply_transforms ? (val * scale - shift) : val;
         }
+    }
+
+    bool ArchiveDocument::reconstructModulatingKymograph(const SolutionCacheEntry &sol, int state_idx, size_t nt_kymo, size_t nx_kymo, std::vector<double> &kymo_out)
+    {
+        const HopfSpaceTimeData &st_data = sol.spacetime;
+        if (!st_data.valid || nt_kymo == 0 || nx_kymo == 0 || state_idx < 0 || state_idx >= (int)st_data.node) {
+            return false;
+        }
+
+        const size_t nt = st_data.nt;
+        const size_t st = st_data.ncol_time;
+        const size_t nstages = st_data.nstages;
+        const size_t node = st_data.node;
+        const size_t comp = (size_t)state_idx;
+
+        const double *gl_c = std::get<3>(GL_methods[nstages]);
+        double gl_nodes[18];
+        gl_nodes[0] = 0.0;
+        for (size_t j = 0; j < nstages; j++) {
+            gl_nodes[j + 1] = gl_c[j];
+        }
+
+        // Uniform spatial evaluation grid xi in [0, 1]
+        std::vector<double> xi_eval(nx_kymo);
+        for (size_t ix = 0; ix < nx_kymo; ix++) {
+            xi_eval[ix] = (nx_kymo > 1) ? ((double)ix / (double)(nx_kymo - 1)) : 0.0;
+        }
+
+        // Evaluate each temporal element's st stages onto xi_eval: flat Y_grid[(e * st + s) * nx_kymo + ix]
+        std::vector<double> y_grid(nt * st * nx_kymo);
+        for (size_t e = 0; e < nt; e++) {
+            eval_spatial_element_stages(st_data.elements[e], st, nstages, node, comp, gl_nodes, xi_eval.data(), nx_kymo, &y_grid[e * st * nx_kymo]);
+        }
+
+        // Evaluate exact Radau IIA temporal polynomial onto uniform tau in [0, 1]
+        kymo_out.resize(nt_kymo * nx_kymo);
+        const double *tau = st_data.tau.data();
+        double wt[Modulating::MAX_RADAU_STAGES + 1];
+
+        size_t el_idx = 0;
+        for (size_t it = 0; it < nt_kymo; it++) {
+            const double tau_val = (nt_kymo > 1) ? ((double)it / (double)(nt_kymo - 1)) : 0.0;
+            while (el_idx + 1 < nt && tau[el_idx + 1] <= tau_val) {
+                el_idx++;
+            }
+            const double dtau = tau[el_idx + 1] - tau[el_idx];
+            const double theta_t = (dtau > 0.0) ? ((tau_val - tau[el_idx]) / dtau) : 0.0;
+            Modulating::radau_dense_weights(st, theta_t, wt);
+
+            const size_t prev_idx = (el_idx + nt - 1) % nt;
+            const double *y_left = &y_grid[(prev_idx * st + (st - 1)) * nx_kymo];
+            double *row = &kymo_out[it * nx_kymo];
+
+            const double w0 = wt[0];
+            for (size_t ix = 0; ix < nx_kymo; ix++) {
+                row[ix] = w0 * y_left[ix];
+            }
+            for (size_t s = 0; s < st; s++) {
+                const double ws = wt[s + 1];
+                const double *ys = &y_grid[(el_idx * st + s) * nx_kymo];
+                for (size_t ix = 0; ix < nx_kymo; ix++) {
+                    row[ix] += ws * ys[ix];
+                }
+            }
+        }
+        return true;
+    }
+
+    bool ArchiveDocument::sampleModulatingProfileExact(const SolutionCacheEntry &sol, int state_idx, double tau_val, ProfileXAxis x_mode, double shift, double scale, bool apply_transforms, std::vector<double> &x_out, std::vector<double> &y_out)
+    {
+        x_out.clear();
+        y_out.clear();
+        if (state_idx < 0 || state_idx >= (int)sol.node) {
+            return false;
+        }
+
+        const double L = (sol.domain_length > 0.0) ? sol.domain_length : 1.0;
+        const double tau_clamped = std::clamp(tau_val, 0.0, 1.0);
+        const size_t comp = (size_t)state_idx;
+
+        if (sol.spacetime.valid) {
+            const HopfSpaceTimeData &st_data = sol.spacetime;
+            const size_t nt = st_data.nt;
+            const size_t st = st_data.ncol_time;
+            const size_t nstages = st_data.nstages;
+            const size_t node = st_data.node;
+            const double *tau = st_data.tau.data();
+
+            size_t el_idx = 0;
+            while (el_idx + 1 < nt && tau[el_idx + 1] <= tau_clamped) {
+                el_idx++;
+            }
+            const double dtau = tau[el_idx + 1] - tau[el_idx];
+            const double theta_t = (dtau > 0.0) ? ((tau_clamped - tau[el_idx]) / dtau) : 0.0;
+
+            double wt[Modulating::MAX_RADAU_STAGES + 1];
+            Modulating::radau_dense_weights(st, theta_t, wt);
+
+            const HopfTemporalElement &el = st_data.elements[el_idx];
+            const size_t npts = el.npts;
+            const size_t nsub = el.t.size() - 1;
+            const double *gl_c = std::get<3>(GL_methods[nstages]);
+
+            // Build native adaptive GL collocation nodes xi_el in [0, 1]
+            std::vector<double> xi_el(npts);
+            size_t pos = 0;
+            for (size_t k = 0; k < nsub; k++) {
+                const double tk = el.t[k];
+                const double hk = el.h[k];
+                xi_el[pos++] = tk;
+                for (size_t j = 0; j < nstages; j++) {
+                    xi_el[pos++] = tk + hk * gl_c[j];
+                }
+            }
+            xi_el[pos] = el.t[nsub];
+
+            const HopfTemporalElement &el_prev = st_data.elements[(el_idx + nt - 1) % nt];
+            const bool same_mesh = (el_prev.t.size() == el.t.size()) && (memcmp(el_prev.t.data(), el.t.data(), el.t.size() * sizeof(double)) == 0);
+
+            y_out.resize(npts);
+            if (same_mesh) {
+                const double *ys_prev = &el_prev.y_stages[(st - 1) * npts * node + comp];
+                const double w0 = wt[0];
+                for (size_t i = 0; i < npts; i++) {
+                    y_out[i] = w0 * ys_prev[i * node];
+                }
+            }
+            else {
+                double gl_nodes[18];
+                gl_nodes[0] = 0.0;
+                for (size_t j = 0; j < nstages; j++) {
+                    gl_nodes[j + 1] = gl_c[j];
+                }
+                eval_spatial_element_single_stage(el_prev, st - 1, nstages, node, comp, gl_nodes, xi_el.data(), npts, y_out.data());
+                const double w0 = wt[0];
+                for (size_t i = 0; i < npts; i++) {
+                    y_out[i] *= w0;
+                }
+            }
+
+            for (size_t s = 0; s < st; s++) {
+                const double ws = wt[s + 1];
+                const double *ys = &el.y_stages[s * npts * node + comp];
+                for (size_t i = 0; i < npts; i++) {
+                    y_out[i] += ws * ys[i * node];
+                }
+            }
+
+            x_out.resize(npts);
+            for (size_t i = 0; i < npts; i++) {
+                switch (x_mode) {
+                case ProfileXAxis::normalized_0_1:
+                    x_out[i] = xi_el[i];
+                    break;
+                case ProfileXAxis::physical_0_L:
+                    x_out[i] = xi_el[i] * L;
+                    break;
+                case ProfileXAxis::centered_half_L:
+                    x_out[i] = (xi_el[i] - 0.5) * L;
+                    break;
+                }
+                if (apply_transforms) {
+                    y_out[i] = y_out[i] * scale - shift;
+                }
+            }
+            return true;
+        }
+
+        // Fallback when serialized elements are absent: linear interpolation in stored kymograph
+        if (!sol.has_kymograph || sol.kymo_nt == 0 || sol.kymo_nx == 0) {
+            return false;
+        }
+        const size_t nt = sol.kymo_nt;
+        const size_t nx = sol.kymo_nx;
+        const double t_period = (sol.period > 0.0) ? sol.period : 1.0;
+        const double t_target = tau_clamped * t_period;
+
+        size_t idx_lo = 0;
+        size_t idx_hi = 0;
+        double alpha = 0.0;
+        if (nt > 1) {
+            if (sol.kymo_t.size() == nt && sol.kymo_t.back() > sol.kymo_t.front()) {
+                while (idx_hi + 1 < nt && sol.kymo_t[idx_hi] < t_target) {
+                    idx_hi++;
+                }
+                idx_lo = (idx_hi > 0) ? (idx_hi - 1) : 0;
+                const double dt = sol.kymo_t[idx_hi] - sol.kymo_t[idx_lo];
+                alpha = (dt > 0.0) ? std::clamp((t_target - sol.kymo_t[idx_lo]) / dt, 0.0, 1.0) : 0.0;
+            }
+            else {
+                const double fidx = tau_clamped * (double)(nt - 1);
+                idx_lo = (size_t)std::floor(fidx);
+                idx_hi = std::min(idx_lo + 1, nt - 1);
+                alpha = fidx - (double)idx_lo;
+            }
+        }
+
+        x_out.resize(nx);
+        y_out.resize(nx);
+        for (size_t ix = 0; ix < nx; ix++) {
+            const double xi = (nx > 1) ? ((double)ix / (double)(nx - 1)) : 0.0;
+            switch (x_mode) {
+            case ProfileXAxis::normalized_0_1:
+                x_out[ix] = xi;
+                break;
+            case ProfileXAxis::physical_0_L:
+                x_out[ix] = xi * L;
+                break;
+            case ProfileXAxis::centered_half_L:
+                x_out[ix] = (xi - 0.5) * L;
+                break;
+            }
+            const double v0 = sol.kymo_u[(idx_lo * nx + ix) * sol.node + comp];
+            const double v1 = sol.kymo_u[(idx_hi * nx + ix) * sol.node + comp];
+            double val = (1.0 - alpha) * v0 + alpha * v1;
+            if (apply_transforms) {
+                val = val * scale - shift;
+            }
+            y_out[ix] = val;
+        }
+        return true;
     }
 } // namespace TWIST::Gui

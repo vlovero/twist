@@ -1,0 +1,297 @@
+name: Build Portable Releases
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (leave blank to use version from CMakeLists.txt)"
+        required: false
+        default: ""
+        type: string
+      include_macos_intel:
+        description: "Also build for Intel Macs (x86_64)"
+        required: false
+        default: true
+        type: boolean
+      with_wave_number:
+        description: "Enable --with-wave-number"
+        required: false
+        default: false
+        type: boolean
+      with_local_continuation:
+        description: "Enable --with-local-continuation"
+        required: false
+        default: false
+        type: boolean
+      with_traveling_pulse:
+        description: "Enable --with-traveling-pulse (experimental)"
+        required: false
+        default: false
+        type: boolean
+      create_release:
+        description: "Publish a GitHub Release with these binaries attached"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  configure:
+    name: Configure build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      unix_matrix: ${{ steps.set-matrix.outputs.unix_matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.include_macos_intel }}" = "true" ]; then
+            echo 'unix_matrix={"include":[{"label":"macos-arm64","os":"macos-15","platform":"macos","arch":"arm64"},{"label":"macos-x86_64","os":"macos-15-intel","platform":"macos","arch":"x86_64"},{"label":"linux-x86_64","os":"ubuntu-22.04","platform":"linux","arch":"x86_64"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'unix_matrix={"include":[{"label":"macos-arm64","os":"macos-15","platform":"macos","arch":"arm64"},{"label":"linux-x86_64","os":"ubuntu-22.04","platform":"linux","arch":"x86_64"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
+  build-unix:
+    name: Build (${{ matrix.label }})
+    needs: configure
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.configure.outputs.unix_matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install macOS build dependencies
+        if: matrix.platform == 'macos'
+        run: |
+          brew install gcc libomp ninja
+          cmake --version
+          gfortran --version
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            gfortran \
+            ninja-build \
+            m4 \
+            patchelf \
+            pkg-config \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            wayland-protocols
+          cmake --version
+          gfortran --version
+
+      - name: Restore cached dependencies
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: build
+          key: portable-deps-${{ matrix.label }}-${{ hashFiles('build.py', 'external/**') }}
+
+      - name: Build TWIST (portable CLI + GUI)
+        run: |
+          ARGS="--optimized --local-install --with-gui --portable --remove-git-dependencies"
+          if [ "${{ inputs.with_wave_number }}" = "true" ]; then
+            ARGS="$ARGS --with-wave-number"
+          fi
+          if [ "${{ inputs.with_local_continuation }}" = "true" ]; then
+            ARGS="$ARGS --with-local-continuation"
+          fi
+          if [ "${{ inputs.with_traveling_pulse }}" = "true" ]; then
+            ARGS="$ARGS --with-traveling-pulse"
+          fi
+          echo "Running: python3 build.py $ARGS"
+          python3 build.py $ARGS
+
+      - name: Determine package version
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+            VER="${VER#v}"
+          else
+            VER=$(python3 -c 'import re, pathlib; m = re.search(r"project\s*\(\s*twist.*?VERSION\s+([0-9.]+)", pathlib.Path("CMakeLists.txt").read_text(), re.DOTALL); print(m.group(1) if m else "dev")')
+          fi
+          echo "value=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Package portable archive
+        run: |
+          python3 .github/scripts/package.py \
+            --bin-dir build/bin \
+            --out-dir dist \
+            --version "${{ steps.version.outputs.value }}" \
+            --os "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}"
+          ls -lh dist/
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: twist-${{ matrix.label }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Prepare slim dependency cache
+        if: steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('build/successful_dependencies.txt') != ''
+        run: |
+          rm -rf build/TWIST_* build/bin
+
+      - name: Save dependency cache
+        if: steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('build/successful_dependencies.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: portable-deps-${{ matrix.label }}-${{ hashFiles('build.py', 'external/**') }}
+
+  build-windows:
+    name: Build (windows-x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            m4
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Restore cached dependencies
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: build
+          key: portable-deps-windows-x86_64-${{ hashFiles('build.py', 'external/**') }}
+
+      - name: Build TWIST (portable CLI + GUI)
+        run: |
+          ARGS="--optimized --local-install --with-gui --portable --remove-git-dependencies"
+          if [ "${{ inputs.with_wave_number }}" = "true" ]; then
+            ARGS="$ARGS --with-wave-number"
+          fi
+          if [ "${{ inputs.with_local_continuation }}" = "true" ]; then
+            ARGS="$ARGS --with-local-continuation"
+          fi
+          if [ "${{ inputs.with_traveling_pulse }}" = "true" ]; then
+            ARGS="$ARGS --with-traveling-pulse"
+          fi
+          echo "Running: python3 build.py $ARGS"
+          python3 build.py $ARGS
+
+      - name: Determine package version
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+            VER="${VER#v}"
+          else
+            VER=$(python3 -c 'import re, pathlib; m = re.search(r"project\s*\(\s*twist.*?VERSION\s+([0-9.]+)", pathlib.Path("CMakeLists.txt").read_text(), re.DOTALL); print(m.group(1) if m else "dev")')
+          fi
+          echo "value=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Package portable archive
+        run: |
+          python3 .github/scripts/package.py \
+            --bin-dir build/bin \
+            --out-dir dist \
+            --version "${{ steps.version.outputs.value }}" \
+            --os windows \
+            --arch x86_64
+          ls -lh dist/
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: twist-windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Prepare slim dependency cache
+        if: steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('build/successful_dependencies.txt') != ''
+        run: |
+          rm -rf build/TWIST_* build/bin
+
+      - name: Save dependency cache
+        if: steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('build/successful_dependencies.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: portable-deps-windows-x86_64-${{ hashFiles('build.py', 'external/**') }}
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-unix, build-windows]
+    if: github.ref_type == 'tag' || inputs.create_release == true
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+            TAG="v${VER#v}"
+          else
+            VER=$(python3 -c 'import re, pathlib; m = re.search(r"project\s*\(\s*twist.*?VERSION\s+([0-9.]+)", pathlib.Path("CMakeLists.txt").read_text(), re.DOTALL); print(m.group(1) if m else "dev")')
+            TAG="v${VER}"
+          fi
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          ls -lh release-assets/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: TWIST ${{ steps.tag.outputs.name }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.zip
+            release-assets/*.tar.gz
