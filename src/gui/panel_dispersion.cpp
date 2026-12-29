@@ -88,12 +88,13 @@ namespace TWIST::Gui
         }
     } // namespace
 
-    void DispersionPanel::draw(ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel, bool allow_h5_reads)
+    void DispersionPanel::draw(ArchiveDocument &doc, const LiveBranchState &live, SelectionState &sel, const std::vector<SelectionState> &pinned, PlotShortcutFrameState &frame_state, bool allow_h5_reads)
     {
         if (!ImGui::Begin("Dispersion / Bifurcation Diagram")) {
             ImGui::End();
             return;
         }
+        const bool win_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
         // Top toolbar
         ImGui::SetNextItemWidth(190.0f);
@@ -129,6 +130,12 @@ namespace TWIST::Gui
         ImGui::SameLine();
         if (ImGui::Button("Fit View")) {
             m_fit_next_frame = true;
+            m_view.requestHome();
+        }
+        m_view.drawModeBadge();
+        if (!pinned.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.56f, 0.16f, 1.0f), "[%zu Pinned]", pinned.size());
         }
         if (live.active && !live.parameter.empty()) {
             ImGui::SameLine();
@@ -179,10 +186,11 @@ namespace TWIST::Gui
         // Only trigger one-shot AutoFit on explicit Fit View, or on the exact frame new live points arrive (never locking user pan/zoom)
         const bool should_autofit_all = m_fit_next_frame || (new_live_points && m_live_autofit);
 
+        m_view.beginInputMap();
         if (ImPlot::BeginPlot("##dispersion_plot", plot_size)) {
-            const ImPlotAxisFlags ax_flags = should_autofit_all ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes(x_label.c_str(), dispersion_y_axis_label(m_y_axis), ax_flags, ax_flags);
+            m_view.setupAxes(x_label.c_str(), dispersion_y_axis_label(m_y_axis), should_autofit_all);
             m_fit_next_frame = false;
+            m_view.drawMinorGrid();
 
             // One-shot zoom onto just the live streaming branch (especially helpful for emerging Hopf branches)
             if (m_fit_live_next_frame && live.active && !live.parameter.empty()) {
@@ -206,8 +214,7 @@ namespace TWIST::Gui
 
             // If the user manually pans or zooms the plot, immediately yield control by turning off Live Auto-Fit
             if (ImPlot::IsPlotHovered()) {
-                const ImGuiIO &io = ImGui::GetIO();
-                if (io.MouseWheel != 0.0f || ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
                     m_live_autofit = false;
                 }
             }
@@ -322,6 +329,35 @@ namespace TWIST::Gui
                 }
             }
 
+            // Highlight Tab-pinned solutions with distinct cycle colors
+            for (int pi = 0; pi < (int)pinned.size(); pi++) {
+                const auto &ps = pinned[pi];
+                if (!ps.hasSelection() || ps.archive_index >= (int)doc.archives().size()) {
+                    continue;
+                }
+                const auto &arc = doc.archives()[ps.archive_index];
+                if (ps.branch_index >= (int)arc.branches.size()) {
+                    continue;
+                }
+                const auto &br = arc.branches[ps.branch_index];
+                const bool use_extrema = m_speed_extrema && (m_y_axis == DispersionYAxis::wave_speed) && (br.info.type == BranchType::modulating) && br.has_speed_extrema && (ps.solution_index < (int)br.wave_speed_min.size()) && (ps.solution_index < (int)br.wave_speed_max.size());
+                const auto &ys = use_extrema ? br.wave_speed_min : br.ySeries(m_y_axis);
+                if (ps.solution_index < (int)br.parameter.size() && ps.solution_index < (int)ys.size()) {
+                    const double px = br.parameter[ps.solution_index];
+                    const double py = ys[ps.solution_index];
+                    const ImVec4 pcol = pinned_solution_color(pi);
+                    ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 6.5f, pcol, 2.0f);
+                    const std::string plbl = fmt::format("##pinned_pt_{}", pi);
+                    ImPlot::PlotScatter(plbl.c_str(), &px, &py, 1);
+                    if (use_extrema) {
+                        const double py_hi = br.wave_speed_max[ps.solution_index];
+                        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 6.5f, pcol, 2.0f);
+                        const std::string plbl_hi = fmt::format("##pinned_pt_hi_{}", pi);
+                        ImPlot::PlotScatter(plbl_hi.c_str(), &px, &py_hi, 1);
+                    }
+                }
+            }
+
             // Highlight currently selected solution
             if (sel.hasSelection() && sel.archive_index < (int)doc.archives().size()) {
                 const auto &arc = doc.archives()[sel.archive_index];
@@ -343,8 +379,8 @@ namespace TWIST::Gui
                 }
             }
 
-            // Click-to-select nearest point on any visible branch
-            if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+            // Click-to-select nearest point on any visible branch (disabled while Zoom-to-Rect mode is active)
+            if (!m_view.isZoomRectMode() && ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 const ImVec2 mouse_px = ImGui::GetMousePos();
                 double best_dist_sq = 18.0 * 18.0; // 18px picking radius
                 SelectionState best_sel;
@@ -386,8 +422,10 @@ namespace TWIST::Gui
                 }
             }
 
+            m_view.afterPlotItems(win_focused, frame_state);
             ImPlot::EndPlot();
         }
+        m_view.endInputMap();
 
         // Bottom solution index scrubber
         if (sel.hasSelection() && sel.archive_index < (int)doc.archives().size()) {

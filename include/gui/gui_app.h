@@ -10,6 +10,8 @@
 #include "gui/panel_explorer.h"
 #include "gui/panel_profile.h"
 #include "gui/panel_spectrum.h"
+#include "gui/plot_shortcuts.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,7 +37,12 @@ namespace TWIST::Gui
         void applyTheme(ThemeMode mode);
         void buildDefaultDockLayout(unsigned int dockspace_id);
         void drawMenuBar();
-        void handleShortcuts();
+        void handleShortcuts(const SolutionCacheEntry *selected_sol);
+        void toggleFullscreen();
+        void pinCurrentSolution(const SolutionCacheEntry *selected_sol);
+        void clearPinnedSolutions();
+        void logSelectedSolutionInfo(const SolutionCacheEntry *selected_sol);
+        void capturePlotRegionToPendingBuffer(const PlotCaptureRegion &region);
         void pumpBackendEvents();
         void validateSelection();
         void drawConfirmDeleteModal();
@@ -71,6 +78,29 @@ namespace TWIST::Gui
         bool m_open_delete_modal = false;
         PendingDelete m_pending_delete;
         double m_last_watch_time = 0.0;
+
+#ifndef __APPLE__
+        // Fullscreen window restore state ('f' / Ctrl+F) on non-macOS platforms
+        bool m_is_fullscreen = false;
+        int m_windowed_x = 100;
+        int m_windowed_y = 100;
+        int m_windowed_w = 1480;
+        int m_windowed_h = 920;
+#endif
+
+        // _visualize.py Shift+<digits>+Shift state-variable selector
+        bool m_shift_activated = false;
+        std::string m_digits_entered;
+
+        // Tab-pinned solution overlays (copied to avoid LRU pointer invalidation)
+        std::vector<SelectionState> m_pinned_solutions;
+        std::vector<SolutionCacheEntry> m_pinned_cache;
+
+        // Per-frame plot shortcut state and pending PNG capture buffer ('s' / Ctrl+S)
+        PlotShortcutFrameState m_plot_frame;
+        std::vector<uint8_t> m_pending_capture_rgba;
+        int m_pending_capture_w = 0;
+        int m_pending_capture_h = 0;
 
         ArchiveDocument m_doc;
         SelectionState m_selection;

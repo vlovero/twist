@@ -1,14 +1,24 @@
 #include "gui/gui_app.h"
 #include "cli/cli.h"
 #include "fmt/core.h"
+#include "gui/embedded_font.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_internal.h"
 #include "implot.h"
 #include <GLFW/glfw3.h>
+#ifdef __APPLE__
+#define GLFW_EXPOSE_NATIVE_COCOA
+#include <GLFW/glfw3native.h>
+#include <objc/message.h>
+#endif
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <limits>
 
 namespace TWIST::Gui
 {
@@ -106,6 +116,9 @@ namespace TWIST::Gui
         ImGui::CreateContext();
         ImPlot::CreateContext();
 
+        // Disable scroll-wheel zooming across all plots (use box-zoom 'o' or right-drag instead)
+        ImPlot::GetInputMap().ZoomRate = 0.0f;
+
         ImGuiIO &io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
@@ -117,15 +130,24 @@ namespace TWIST::Gui
         io.IniFilename = m_ini_path.c_str();
         m_layout_initialized = std::filesystem::exists(m_ini_path, ec);
 
-        // Apply HiDPI scaling cleanly
+        // Apply HiDPI scaling cleanly with embedded cross-platform Roboto-Medium TrueType font
         float xscale = 1.0f;
         float yscale = 1.0f;
         glfwGetWindowContentScale(m_window, &xscale, &yscale);
         const float dpi_scale = std::max(1.0f, std::max(xscale, yscale));
-        if (dpi_scale > 1.01f) {
-            ImFontConfig cfg;
-            cfg.SizePixels = 13.0f * dpi_scale;
-            io.Fonts->AddFontDefault(&cfg);
+
+        ImFontConfig font_cfg;
+        font_cfg.OversampleH = 3;
+        font_cfg.OversampleV = 2;
+        font_cfg.PixelSnapH = true;
+        constexpr float kBaseFontSizePx = 15.0f;
+        if (io.Fonts->AddFontFromMemoryCompressedBase85TTF(embedded_ui_font_base85(), kBaseFontSizePx * dpi_scale, &font_cfg) != nullptr) {
+            io.FontGlobalScale = 1.0f / dpi_scale;
+        }
+        else if (dpi_scale > 1.01f) {
+            ImFontConfig fallback_cfg;
+            fallback_cfg.SizePixels = 13.0f * dpi_scale;
+            io.Fonts->AddFontDefault(&fallback_cfg);
             io.FontGlobalScale = 1.0f / dpi_scale;
         }
 
@@ -254,14 +276,211 @@ namespace TWIST::Gui
         ImGui::EndMainMenuBar();
     }
 
-    void GuiApp::handleShortcuts()
+    void GuiApp::toggleFullscreen()
+    {
+        if (!m_window) {
+            return;
+        }
+#ifdef __APPLE__
+        // Use native macOS Cocoa fullscreen so Retina/HiDPI backing scale stays crisp
+        // without triggering GLFW's legacy CGDisplaySetDisplayMode resolution switch.
+        id ns_window = glfwGetCocoaWindow(m_window);
+        if (ns_window) {
+            using ToggleFullScreenFn = void (*)(id, SEL, id);
+            ((ToggleFullScreenFn)objc_msgSend)(ns_window, sel_registerName("toggleFullScreen:"), nullptr);
+        }
+#else
+        if (!m_is_fullscreen) {
+            glfwGetWindowPos(m_window, &m_windowed_x, &m_windowed_y);
+            glfwGetWindowSize(m_window, &m_windowed_w, &m_windowed_h);
+
+            GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+            int nmon = 0;
+            GLFWmonitor **monitors = glfwGetMonitors(&nmon);
+            if (monitors && nmon > 0) {
+                const int cx = m_windowed_x + m_windowed_w / 2;
+                const int cy = m_windowed_y + m_windowed_h / 2;
+                for (int i = 0; i < nmon; i++) {
+                    int mx = 0, my = 0;
+                    glfwGetMonitorPos(monitors[i], &mx, &my);
+                    const GLFWvidmode *vm = glfwGetVideoMode(monitors[i]);
+                    if (vm && cx >= mx && cx < mx + vm->width && cy >= my && cy < my + vm->height) {
+                        monitor = monitors[i];
+                        break;
+                    }
+                }
+            }
+            if (monitor) {
+                const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+                if (mode) {
+                    glfwSetWindowMonitor(m_window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+                    m_is_fullscreen = true;
+                }
+            }
+        }
+        else {
+            glfwSetWindowMonitor(m_window, nullptr, m_windowed_x, m_windowed_y, m_windowed_w, m_windowed_h, GLFW_DONT_CARE);
+            m_is_fullscreen = false;
+        }
+#endif
+    }
+
+    void GuiApp::pinCurrentSolution(const SolutionCacheEntry *selected_sol)
+    {
+        if (!m_selection.hasSelection() || !selected_sol) {
+            return;
+        }
+        constexpr size_t kMaxPinned = 16;
+        if (m_pinned_solutions.size() >= kMaxPinned) {
+            m_pinned_solutions.erase(m_pinned_solutions.begin());
+            m_pinned_cache.erase(m_pinned_cache.begin());
+        }
+        m_pinned_solutions.push_back(m_selection);
+        m_pinned_cache.push_back(*selected_sol);
+        m_console.addLog(fmt::format("Pinned solution #{} ({} pinned; press Escape to clear).", m_selection.solution_index, m_pinned_solutions.size()), false);
+    }
+
+    void GuiApp::clearPinnedSolutions()
+    {
+        m_pinned_solutions.clear();
+        m_pinned_cache.clear();
+    }
+
+    void GuiApp::logSelectedSolutionInfo(const SolutionCacheEntry *selected_sol)
+    {
+        if (!m_selection.hasSelection() || m_selection.archive_index >= (int)m_doc.archives().size()) {
+            m_console.addLog("No solution currently selected.", false);
+            return;
+        }
+        const auto &arc = m_doc.archives()[m_selection.archive_index];
+        if (m_selection.branch_index >= (int)arc.branches.size()) {
+            return;
+        }
+        const auto &br = arc.branches[m_selection.branch_index];
+        const int idx = m_selection.solution_index;
+        const double param = (idx < (int)br.parameter.size()) ? br.parameter[idx] : 0.0;
+        const double speed = (idx < (int)br.wave_speed.size()) ? br.wave_speed[idx] : 0.0;
+
+        auto emit_line = [&](const std::string &line) {
+            m_console.addLog(line, false);
+            fmt::println("{}", line);
+        };
+
+        emit_line("--- Solution Info ---");
+        emit_line(fmt::format("file                   : {}", arc.filepath));
+        emit_line(fmt::format("branch                 : {} ({})", br.info.name, branch_type_name(br.info.type)));
+        emit_line(fmt::format("solution index         : {}", idx));
+        emit_line(fmt::format("parameter value        : {:.10g}", param));
+        emit_line(fmt::format("wave speed             : {:.10g}", speed));
+
+        if (selected_sol) {
+            if (selected_sol->branch_type == BranchType::modulating) {
+                emit_line(fmt::format("period T               : {:.10g}", selected_sol->period));
+                emit_line(fmt::format("amplitude A            : {:.10g}", selected_sol->amplitude));
+                if (selected_sol->has_floquet && !selected_sol->mu_real.empty()) {
+                    double min_err = std::numeric_limits<double>::infinity();
+                    int n_unst = 0;
+                    std::string unst_str;
+                    for (size_t k = 0; k < selected_sol->mu_real.size(); k++) {
+                        const double re = selected_sol->mu_real[k];
+                        const double im = selected_sol->mu_imag[k];
+                        const double mag = std::hypot(re, im);
+                        min_err = std::min(min_err, std::abs(mag - 1.0));
+                        if (mag > 1.0 + 1e-4) {
+                            if (n_unst > 0) {
+                                unst_str += ", ";
+                            }
+                            unst_str += fmt::format("{:.5g}{:+.5g}j", re, im);
+                            n_unst++;
+                        }
+                    }
+                    emit_line(fmt::format("unstable multipliers   : [{}]", unst_str));
+                    emit_line(fmt::format("# unstable multipliers : {}", n_unst));
+                    emit_line(fmt::format("approximate error      : {:.6e}", min_err));
+                }
+            }
+            else if (selected_sol->has_spectrum && !selected_sol->lambda_real.empty()) {
+                double min_mag = std::numeric_limits<double>::infinity();
+                size_t min_idx = 0;
+                for (size_t k = 0; k < selected_sol->lambda_real.size(); k++) {
+                    const double mag = std::hypot(selected_sol->lambda_real[k], selected_sol->lambda_imag[k]);
+                    if (mag < min_mag) {
+                        min_mag = mag;
+                        min_idx = k;
+                    }
+                }
+                const double shift_re = selected_sol->lambda_real[min_idx];
+                int n_unst = 0;
+                std::string unst_str;
+                for (size_t k = 0; k < selected_sol->lambda_real.size(); k++) {
+                    const double wr = selected_sol->lambda_real[k] - shift_re;
+                    const double wi = selected_sol->lambda_imag[k];
+                    if (wr > 0.0) {
+                        if (n_unst > 0) {
+                            unst_str += ", ";
+                        }
+                        unst_str += fmt::format("{:.5g}{:+.5g}j", wr, wi);
+                        n_unst++;
+                    }
+                }
+                emit_line(fmt::format("unstable eigenvalues   : [{}]", unst_str));
+                emit_line(fmt::format("# unstable eigenvalues : {}", n_unst));
+                emit_line(fmt::format("approximate error      : {:.6e}", min_mag));
+            }
+        }
+    }
+
+    void GuiApp::capturePlotRegionToPendingBuffer(const PlotCaptureRegion &region)
+    {
+        if (!m_window) {
+            return;
+        }
+        int fb_w = 0, fb_h = 0;
+        int win_w = 0, win_h = 0;
+        glfwGetFramebufferSize(m_window, &fb_w, &fb_h);
+        glfwGetWindowSize(m_window, &win_w, &win_h);
+        if (fb_w <= 0 || fb_h <= 0 || win_w <= 0 || win_h <= 0) {
+            return;
+        }
+
+        const double sx = (double)fb_w / (double)win_w;
+        const double sy = (double)fb_h / (double)win_h;
+
+        int rx = 0;
+        int ry_top = 0;
+        int rw = fb_w;
+        int rh = fb_h;
+        if (region.valid) {
+            rx = std::clamp((int)std::round((double)region.x * sx), 0, fb_w - 1);
+            ry_top = std::clamp((int)std::round((double)region.y * sy), 0, fb_h - 1);
+            rw = std::clamp((int)std::round((double)region.width * sx), 1, fb_w - rx);
+            rh = std::clamp((int)std::round((double)region.height * sy), 1, fb_h - ry_top);
+        }
+
+        const int ry_gl = std::clamp(fb_h - (ry_top + rh), 0, fb_h - 1);
+        std::vector<uint8_t> bottom_up((size_t)rw * (size_t)rh * 4);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(rx, ry_gl, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, bottom_up.data());
+
+        m_pending_capture_rgba.resize(bottom_up.size());
+        const size_t row_bytes = (size_t)rw * 4;
+        for (int y = 0; y < rh; y++) {
+            memcpy(&m_pending_capture_rgba[(size_t)y * row_bytes], &bottom_up[(size_t)(rh - 1 - y) * row_bytes], row_bytes);
+        }
+        m_pending_capture_w = rw;
+        m_pending_capture_h = rh;
+    }
+
+    void GuiApp::handleShortcuts(const SolutionCacheEntry *selected_sol)
     {
         const ImGuiIO &io = ImGui::GetIO();
-        if (io.WantTextInput) {
+        if (io.WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
             return;
         }
 
         const bool mod = io.KeyCtrl || io.KeySuper;
+        const bool shift = io.KeyShift;
+
         if (mod && ImGui::IsKeyPressed(ImGuiKey_O, false)) {
             m_file_browser.open(FileBrowserMode::open_archive, "Open HDF5 Archive", { ".h5", ".hdf5" }, ".cache/continuation_data");
         }
@@ -269,29 +488,119 @@ namespace TWIST::Gui
             for (int i = 0; i < (int)m_doc.archives().size(); i++) {
                 m_doc.reloadArchive(i);
             }
+            clearPinnedSolutions();
             validateSelection();
         }
-        if (mod && ImGui::IsKeyPressed(ImGuiKey_Q, false)) {
+        // Matplotlib keymap.quit: Ctrl/Cmd+Q, Ctrl/Cmd+W, or 'q'
+        if ((mod && (ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_W, false))) || (!mod && !shift && ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
             glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+            return;
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && m_backend->isRunning()) {
-            m_backend->requestCancel();
+        // Matplotlib keymap.fullscreen: 'f' or Ctrl/Cmd+F
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !shift) {
+            toggleFullscreen();
         }
+        // Matplotlib keymap.help: F1
+        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
+            m_show_shortcuts_modal = true;
+        }
+        // Fallback Save Figure ('s' or Ctrl/Cmd+S) when no plot panel handled it
+        if (!m_plot_frame.request_save_figure && !shift && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+            m_plot_frame.request_save_figure = true;
+            m_plot_frame.capture_region.valid = false;
+        }
+
+        // Escape: stop active job, or reset pinned overlays & plot views (matches _visualize.py)
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            if (m_backend->isRunning()) {
+                m_backend->requestCancel();
+            }
+            else {
+                const bool had_pins = !m_pinned_solutions.empty();
+                clearPinnedSolutions();
+                m_dispersion.resetView();
+                m_profile.resetViews();
+                m_spectrum.resetViews();
+                m_shift_activated = false;
+                m_digits_entered.clear();
+                if (had_pins) {
+                    m_console.addLog("Cleared pinned solutions and reset plot views.", false);
+                }
+            }
+        }
+
+        if (mod) {
+            return;
+        }
+
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
             m_profile.togglePlayback();
         }
 
-        // Step through solutions along selected branch (XPPAUT-like keyboard navigation)
+        // _visualize.py 'Tab': pin / overlay current solution across plots
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+            pinCurrentSolution(selected_sol);
+        }
+
+        // _visualize.py 'i': print detailed solution & stability info
+        if (!shift && ImGui::IsKeyPressed(ImGuiKey_I, false)) {
+            logSelectedSolutionInfo(selected_sol);
+        }
+
+        // _visualize.py Shift + <digits> + Shift: select state variable / profile index
+        static const ImGuiKey kDigitKeys[10] = { ImGuiKey_0, ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5, ImGuiKey_6, ImGuiKey_7, ImGuiKey_8, ImGuiKey_9 };
+        static const ImGuiKey kKeypadKeys[10] = { ImGuiKey_Keypad0, ImGuiKey_Keypad1, ImGuiKey_Keypad2, ImGuiKey_Keypad3, ImGuiKey_Keypad4, ImGuiKey_Keypad5, ImGuiKey_Keypad6, ImGuiKey_Keypad7, ImGuiKey_Keypad8, ImGuiKey_Keypad9 };
+        for (int d = 0; d < 10; d++) {
+            if (ImGui::IsKeyPressed(kDigitKeys[d], false) || ImGui::IsKeyPressed(kKeypadKeys[d], false)) {
+                if (m_digits_entered.size() < 6) {
+                    m_digits_entered.push_back((char)('0' + d));
+                }
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftShift, false) || ImGui::IsKeyPressed(ImGuiKey_RightShift, false)) {
+            if (m_shift_activated && !m_digits_entered.empty()) {
+                const int raw_idx = atoi(m_digits_entered.c_str());
+                m_digits_entered.clear();
+                size_t node_count = selected_sol ? selected_sol->node : 0;
+                if (node_count == 0 && m_selection.hasSelection() && m_selection.archive_index < (int)m_doc.archives().size()) {
+                    node_count = m_doc.archives()[m_selection.archive_index].info.state_names.size();
+                }
+                const size_t sim_node_count = m_sim.valid ? m_sim.n_ode : 0;
+                if (node_count > 0 || sim_node_count > 0) {
+                    const int resolved = m_profile.selectStateIndex(raw_idx, node_count, sim_node_count);
+                    std::string var_name = fmt::format("u[{}]", resolved);
+                    if (m_selection.hasSelection() && m_selection.archive_index < (int)m_doc.archives().size()) {
+                        const auto &snames = m_doc.archives()[m_selection.archive_index].info.state_names;
+                        if (resolved >= 0 && resolved < (int)snames.size() && !snames[resolved].empty()) {
+                            var_name = snames[resolved];
+                        }
+                    }
+                    m_console.addLog(fmt::format("Selected profile state variable {} ({}).", resolved, var_name), false);
+                }
+            }
+            else {
+                m_shift_activated = true;
+                m_digits_entered.clear();
+            }
+        }
+
+        // Step through solutions along selected branch:
+        // _visualize.py: Up / 'n' (+1, wrapping), Down / 'b' (-1, wrapping); Shift+Up/Down for +-10.
+        // Outside hovered plots, Left/Right also step solutions (inside hovered plots, Left/Right navigates view history).
         if (m_selection.hasSelection() && m_selection.archive_index < (int)m_doc.archives().size()) {
             const auto &arc = m_doc.archives()[m_selection.archive_index];
             if (m_selection.branch_index < (int)arc.branches.size()) {
-                const int max_idx = std::max(0, (int)arc.branches[m_selection.branch_index].info.nsolutions - 1);
-                const int step = io.KeyShift ? 10 : 1;
-                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
-                    m_selection.solution_index = std::max(0, m_selection.solution_index - step);
-                }
-                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
-                    m_selection.solution_index = std::min(max_idx, m_selection.solution_index + step);
+                const int nsol = (int)arc.branches[m_selection.branch_index].info.nsolutions;
+                if (nsol > 0) {
+                    const int step = shift ? 10 : 1;
+                    const bool step_next = ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) || (!shift && ImGui::IsKeyPressed(ImGuiKey_N, true)) || (!m_plot_frame.prev_any_plot_hovered && ImGui::IsKeyPressed(ImGuiKey_RightArrow, true));
+                    const bool step_prev = ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) || (!shift && ImGui::IsKeyPressed(ImGuiKey_B, true)) || (!m_plot_frame.prev_any_plot_hovered && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true));
+                    if (step_next) {
+                        m_selection.solution_index = ((m_selection.solution_index + step) % nsol + nsol) % nsol;
+                    }
+                    if (step_prev) {
+                        m_selection.solution_index = ((m_selection.solution_index - step) % nsol + nsol) % nsol;
+                    }
                 }
             }
         }
@@ -500,7 +809,12 @@ namespace TWIST::Gui
             ImGui::NewFrame();
 
             drawMenuBar();
-            handleShortcuts();
+
+            // Prepare per-frame plot shortcut state (carry previous frame's hover flag)
+            m_plot_frame.prev_any_plot_hovered = m_plot_frame.any_plot_hovered;
+            m_plot_frame.any_plot_hovered = false;
+            m_plot_frame.request_save_figure = false;
+            m_plot_frame.capture_region = PlotCaptureRegion{};
 
             // Full-viewport dockspace
             const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
@@ -514,6 +828,12 @@ namespace TWIST::Gui
 
             // Load currently selected solution from bounded LRU cache (skip if worker holds H5 mutex)
             const SolutionCacheEntry *selected_sol = nullptr;
+            if (m_selection.hasSelection() && !m_backend->isRunning()) {
+                selected_sol = m_doc.loadSolution(m_selection.archive_index, m_selection.branch_index, m_selection.solution_index);
+            }
+
+            handleShortcuts(selected_sol);
+            validateSelection();
             if (m_selection.hasSelection() && !m_backend->isRunning()) {
                 selected_sol = m_doc.loadSolution(m_selection.archive_index, m_selection.branch_index, m_selection.solution_index);
             }
@@ -548,6 +868,7 @@ namespace TWIST::Gui
             if (doc_mutated) {
                 // Closing or reloading invalidates pointers into ArchiveDocument::m_cache
                 selected_sol = nullptr;
+                clearPinnedSolutions();
                 validateSelection();
             }
             if (exp_act.request_continue_from_selection) {
@@ -594,7 +915,7 @@ namespace TWIST::Gui
             }
 
             const SelectionState sel_before_dispersion = m_selection;
-            m_dispersion.draw(m_doc, m_live, m_selection, !m_backend->isRunning());
+            m_dispersion.draw(m_doc, m_live, m_selection, m_pinned_solutions, m_plot_frame, !m_backend->isRunning());
 
             const bool selection_changed = (m_selection.archive_index != sel_before_explorer.archive_index || m_selection.branch_index != sel_before_explorer.branch_index || m_selection.solution_index != sel_before_explorer.solution_index || m_selection.archive_index != sel_before_dispersion.archive_index || m_selection.branch_index != sel_before_dispersion.branch_index || m_selection.solution_index != sel_before_dispersion.solution_index);
             if (doc_mutated || selection_changed) {
@@ -602,8 +923,14 @@ namespace TWIST::Gui
                 selected_sol = (m_selection.hasSelection() && !m_backend->isRunning()) ? m_doc.loadSolution(m_selection.archive_index, m_selection.branch_index, m_selection.solution_index) : nullptr;
             }
 
-            m_profile.draw(m_doc, m_selection, selected_sol, m_live, m_sim, dt);
-            if (m_spectrum.draw(selected_sol, m_backend->isRunning())) {
+            std::vector<const SolutionCacheEntry *> pinned_ptrs;
+            pinned_ptrs.reserve(m_pinned_cache.size());
+            for (const auto &entry : m_pinned_cache) {
+                pinned_ptrs.push_back(&entry);
+            }
+
+            m_profile.draw(m_doc, m_selection, selected_sol, pinned_ptrs, m_pinned_solutions, m_live, m_sim, dt, m_plot_frame);
+            if (m_spectrum.draw(selected_sol, pinned_ptrs, m_pinned_solutions, m_backend->isRunning(), m_plot_frame)) {
                 m_compute.prefillPostprocessFromSelection(m_doc, m_selection);
             }
             if (m_compute.draw(*m_backend, m_doc, m_selection, m_live)) {
@@ -620,9 +947,25 @@ namespace TWIST::Gui
                     m_compute.setModelSpec(chosen_path);
                     m_console.addLog(fmt::format("Selected model spec '{}'", chosen_path), false);
                 }
+                else if (m_file_browser.mode() == FileBrowserMode::save_export) {
+                    if (std::filesystem::path(chosen_path).extension().empty()) {
+                        chosen_path += ".png";
+                    }
+                    std::string save_err;
+                    if (write_rgba_image(chosen_path, m_pending_capture_w, m_pending_capture_h, m_pending_capture_rgba.data(), &save_err)) {
+                        m_console.addLog(fmt::format("Saved figure to '{}'", chosen_path), false);
+                    }
+                    else {
+                        m_console.addLog(save_err, true);
+                    }
+                    m_pending_capture_rgba.clear();
+                }
                 else {
                     openPathFromCliOrDialog(chosen_path);
                 }
+            }
+            if (!m_file_browser.isOpen() && !m_pending_capture_rgba.empty()) {
+                m_pending_capture_rgba.clear();
             }
 
             // Confirmation modal for destructive HDF5 deletions (runs after all panels finish using selected_sol)
@@ -634,14 +977,39 @@ namespace TWIST::Gui
                 m_show_shortcuts_modal = false;
             }
             if (ImGui::BeginPopupModal("Keyboard Shortcuts", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                ImGui::TextUnformatted("Left / Right        Step along selected branch");
-                ImGui::TextUnformatted("Shift+Left / Right  Jump 10 solutions along branch");
-                ImGui::TextUnformatted("Space               Play / Pause kymograph or simulation");
-                ImGui::TextUnformatted("Ctrl/Cmd + O        Open HDF5 archive");
-                ImGui::TextUnformatted("Ctrl/Cmd + R        Reload all open archives");
-                ImGui::TextUnformatted("Escape              Stop active computation");
+                ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "Solution Navigation (_visualize.py)");
+                ImGui::Separator();
+                ImGui::TextUnformatted("Up / n                Next solution along branch (wraps)");
+                ImGui::TextUnformatted("Down / b              Previous solution along branch (wraps)");
+                ImGui::TextUnformatted("Shift + Up / Down     Jump 10 solutions along branch");
+                ImGui::TextUnformatted("Left / Right          Step solutions (outside hovered plots)");
+                ImGui::TextUnformatted("Tab                   Pin / overlay current solution on plots");
+                ImGui::TextUnformatted("i                     Print selected solution & stability info");
+                ImGui::TextUnformatted("Shift+<digits>+Shift  Select state variable / profile index");
+                ImGui::TextUnformatted("Escape                Stop active job, or reset pins & views");
                 ImGui::Spacing();
-                if (ImGui::Button("Close", ImVec2(120.0f, 0.0f))) {
+                ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "Plot Navigation (Matplotlib Shortcuts)");
+                ImGui::Separator();
+                ImGui::TextUnformatted("h / r / Home          Reset hovered plot to Home (Fit View)");
+                ImGui::TextUnformatted("Left / c / Backspace  Back to previous plot view");
+                ImGui::TextUnformatted("Right / v             Forward to next plot view");
+                ImGui::TextUnformatted("p                     Pan mode (hold x or y to constrain axis)");
+                ImGui::TextUnformatted("o                     Toggle Zoom-to-Rectangle mode");
+                ImGui::TextUnformatted("g / Shift+g (G)       Toggle major / minor grid lines");
+                ImGui::TextUnformatted("l                     Toggle Y-axis logarithmic scale");
+                ImGui::TextUnformatted("k / Shift+l (L)       Toggle X-axis logarithmic scale");
+                ImGui::TextUnformatted("s / Ctrl+S            Save plot figure (.png/.bmp/.tga/.ppm/.pdf)");
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "Application & Playback");
+                ImGui::Separator();
+                ImGui::TextUnformatted("Space                 Play / Pause kymograph or simulation");
+                ImGui::TextUnformatted("f / Ctrl+F            Toggle fullscreen window");
+                ImGui::TextUnformatted("F1                    Show this keyboard shortcuts dialog");
+                ImGui::TextUnformatted("Ctrl/Cmd + O          Open HDF5 archive");
+                ImGui::TextUnformatted("Ctrl/Cmd + R          Reload all open archives");
+                ImGui::TextUnformatted("q / Ctrl+W / Ctrl+Q   Quit application");
+                ImGui::Spacing();
+                if (ImGui::Button("Close", ImVec2(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -675,6 +1043,10 @@ namespace TWIST::Gui
             }
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            if (m_plot_frame.request_save_figure) {
+                capturePlotRegionToPendingBuffer(m_plot_frame.capture_region);
+                m_file_browser.open(FileBrowserMode::save_export, "Save Plot Figure (.png, .bmp, .tga, .ppm, .pdf)", { ".png", ".bmp", ".tga", ".ppm", ".pdf" }, ".", "twist_plot.png");
+            }
             glfwSwapBuffers(m_window);
         }
 

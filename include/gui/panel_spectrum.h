@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui/gui_types.h"
+#include "gui/plot_shortcuts.h"
 #include <vector>
 
 namespace TWIST::Gui
@@ -12,9 +13,14 @@ namespace TWIST::Gui
         SpectrumPanel();
 
         /// @brief Render the Spectrum / Floquet panel. Returns true if the user clicked "Compute Spectrum / Floquet".
-        bool draw(const SolutionCacheEntry *sol, bool job_running);
+        bool draw(const SolutionCacheEntry *sol, const std::vector<const SolutionCacheEntry *> &pinned_sols, const std::vector<SelectionState> &pinned_sels, bool job_running, PlotShortcutFrameState &frame_state);
+
+        /// @brief Reset spectrum and Floquet plot views, grid, and scale settings.
+        void resetViews();
 
     private:
+        PlotViewController m_floquet_view;
+        PlotViewController m_spectrum_view;
         bool m_zoom_origin_next = false;
         bool m_fit_next = false;
         std::vector<double> m_circle_x;

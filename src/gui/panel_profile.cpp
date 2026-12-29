@@ -79,6 +79,12 @@ namespace TWIST::Gui
         }
     } // namespace
 
+    ProfilePanel::ProfilePanel()
+    {
+        m_kymo_img_view.configure(false, false);
+        m_sim_img_view.configure(false, false);
+    }
+
     ProfilePanel::~ProfilePanel()
     {
         if (m_mod_tex != 0) {
@@ -145,7 +151,44 @@ namespace TWIST::Gui
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
-    void ProfilePanel::drawSteadyProfile(const ArchiveInfo *info, const SolutionCacheEntry *sol, const LiveBranchState &live)
+    int ProfilePanel::selectStateIndex(int raw_index, size_t node_count, size_t sim_node_count)
+    {
+        int resolved = 0;
+        if (node_count > 0) {
+            const int n = (int)node_count;
+            resolved = ((raw_index % n) + n) % n;
+            m_state_visible.assign(node_count, false);
+            m_state_visible[(size_t)resolved] = true;
+            m_kymo_state = resolved;
+            m_fit_profile_next = true;
+            m_fit_kymo_slice_next = true;
+        }
+        if (sim_node_count > 0) {
+            const int sn = (int)sim_node_count;
+            const int sres = ((raw_index % sn) + sn) % sn;
+            m_sim_state = sres;
+            m_fit_sim_slice_next = true;
+            if (node_count == 0) {
+                resolved = sres;
+            }
+        }
+        return resolved;
+    }
+
+    void ProfilePanel::resetViews()
+    {
+        m_kymo_tau = 0.5;
+        m_profile_view.resetAll();
+        m_kymo_img_view.resetAll();
+        m_kymo_slice_view.resetAll();
+        m_sim_img_view.resetAll();
+        m_sim_slice_view.resetAll();
+        m_fit_profile_next = true;
+        m_fit_kymo_slice_next = true;
+        m_fit_sim_slice_next = true;
+    }
+
+    void ProfilePanel::drawSteadyProfile(const ArchiveDocument &doc, const ArchiveInfo *info, const SolutionCacheEntry *sol, const std::vector<const SolutionCacheEntry *> &pinned_sols, const std::vector<SelectionState> &pinned_sels, const LiveBranchState &live, bool is_window_focused, PlotShortcutFrameState &frame_state)
     {
         ImGui::SetNextItemWidth(155.0f);
         if (ImGui::BeginCombo("X-Axis", profile_x_axis_label(m_x_mode))) {
@@ -167,7 +210,9 @@ namespace TWIST::Gui
         ImGui::SameLine();
         if (ImGui::SmallButton("Fit##prof")) {
             m_fit_profile_next = true;
+            m_profile_view.requestHome();
         }
+        m_profile_view.drawModeBadge();
         if (live.active && !live.latest_x.empty()) {
             ImGui::SameLine();
             ImGui::Checkbox("Live Preview", &m_show_live_preview);
@@ -198,10 +243,33 @@ namespace TWIST::Gui
         }
 
         const char *x_lbl = (m_x_mode == ProfileXAxis::normalized_0_1) ? "xi" : "x";
+        m_profile_view.beginInputMap();
         if (ImPlot::BeginPlot("##wave_profile_plot", ImVec2(-1.0f, -1.0f))) {
-            const ImPlotAxisFlags prof_flags = m_fit_profile_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes(x_lbl, "State", prof_flags, prof_flags);
+            m_profile_view.setupAxes(x_lbl, "State", m_fit_profile_next);
             m_fit_profile_next = false;
+            m_profile_view.drawMinorGrid();
+
+            // Plot Tab-pinned steady solution overlays underneath the active selection
+            for (size_t pi = 0; pi < pinned_sols.size() && pi < pinned_sels.size(); pi++) {
+                const SolutionCacheEntry *psol = pinned_sols[pi];
+                const SelectionState &psel = pinned_sels[pi];
+                if (!psol || psol->branch_type == BranchType::modulating || psel.archive_index < 0 || psel.archive_index >= (int)doc.archives().size()) {
+                    continue;
+                }
+                const ArchiveInfo &pinfo = doc.archives()[psel.archive_index].info;
+                const ImVec4 pcol = pinned_solution_color((int)pi);
+                for (size_t d = 0; d < node && d < psol->node; d++) {
+                    if (!m_state_visible[d]) {
+                        continue;
+                    }
+                    ArchiveDocument::extractProfileSeries(*psol, pinfo, (int)d, m_x_mode, m_apply_transforms, m_tmp_x, m_tmp_y);
+                    if (!m_tmp_x.empty()) {
+                        const std::string lbl = fmt::format("{} (#{})", state_label_for(&pinfo, (int)d), psel.solution_index);
+                        ImPlot::SetNextLineStyle(pcol, 1.9f);
+                        ImPlot::PlotLine(lbl.c_str(), m_tmp_x.data(), m_tmp_y.data(), (int)m_tmp_x.size());
+                    }
+                }
+            }
 
             if (use_live) {
                 const size_t npts = live.latest_x.size();
@@ -246,11 +314,13 @@ namespace TWIST::Gui
                 }
             }
 
+            m_profile_view.afterPlotItems(is_window_focused, frame_state);
             ImPlot::EndPlot();
         }
+        m_profile_view.endInputMap();
     }
 
-    void ProfilePanel::drawModulatingKymograph(const ArchiveInfo *info, const SolutionCacheEntry &sol, float dt_seconds)
+    void ProfilePanel::drawModulatingKymograph(const ArchiveInfo *info, const SolutionCacheEntry &sol, float dt_seconds, bool is_window_focused, PlotShortcutFrameState &frame_state)
     {
         const bool has_exact = sol.spacetime.valid;
         const bool has_fallback = sol.has_kymograph && sol.kymo_nt > 0 && sol.kymo_nx > 0;
@@ -372,6 +442,7 @@ namespace TWIST::Gui
                 const double my = ImPlot::GetPlotMousePos().y;
                 m_kymo_tau = std::clamp((my - t0) / (t1 - t0), 0.0, 1.0);
             }
+            m_kymo_img_view.afterPlotItems(false, frame_state);
             ImPlot::EndPlot();
         }
         imap.ZoomRate = saved_zoom;
@@ -386,25 +457,28 @@ namespace TWIST::Gui
             m_mod_slice_key = slice_key;
         }
 
+        m_kymo_slice_view.beginInputMap();
         if (ImPlot::BeginPlot("##mod_slice", ImVec2(-1.0f, -1.0f))) {
-            const ImPlotAxisFlags s_flags = m_fit_kymo_slice_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes(x_lbl, state_label_for(info, m_kymo_state).c_str(), s_flags, s_flags);
+            m_kymo_slice_view.setupAxes(x_lbl, state_label_for(info, m_kymo_state).c_str(), m_fit_kymo_slice_next);
             if (m_fit_kymo_slice_next) {
                 const double pad = 0.05 * (m_mod_vmax - m_mod_vmin);
                 ImPlot::SetupAxesLimits(x0, x1, m_mod_vmin - pad, m_mod_vmax + pad, ImGuiCond_Always);
                 m_fit_kymo_slice_next = false;
             }
+            m_kymo_slice_view.drawMinorGrid();
             if (!m_mod_slice_x.empty()) {
                 ImPlot::SetNextLineStyle(ImVec4(0.28f, 0.64f, 0.96f, 1.0f), 2.2f);
                 const double t_sel = m_kymo_tau * t1;
                 const std::string lbl = fmt::format("t = {:.4f} (tau = {:.3f})###kymo_slice", t_sel, m_kymo_tau);
                 ImPlot::PlotLine(lbl.c_str(), m_mod_slice_x.data(), m_mod_slice_y.data(), (int)m_mod_slice_x.size());
             }
+            m_kymo_slice_view.afterPlotItems(is_window_focused, frame_state);
             ImPlot::EndPlot();
         }
+        m_kymo_slice_view.endInputMap();
     }
 
-    void ProfilePanel::drawSimulationView(const SimulationData &sim, float dt_seconds)
+    void ProfilePanel::drawSimulationView(const SimulationData &sim, float dt_seconds, bool is_window_focused, PlotShortcutFrameState &frame_state)
     {
         if (!sim.valid) {
             ImGui::TextDisabled("No simulation loaded. Run 'Simulate' from the Explorer or Compute panel.");
@@ -498,6 +572,7 @@ namespace TWIST::Gui
                 const double frac = std::clamp((my - t0) / (t1 - t0), 0.0, 1.0);
                 m_sim_time_idx = std::clamp((int)std::round(frac * (double)(sim.nt - 1)), 0, (int)sim.nt - 1);
             }
+            m_sim_img_view.afterPlotItems(false, frame_state);
             ImPlot::EndPlot();
         }
         imap.ZoomRate = saved_zoom;
@@ -510,27 +585,31 @@ namespace TWIST::Gui
         for (size_t ix = 0; ix < sim.nx; ix++) {
             m_tmp_y[ix] = sim.y[((size_t)m_sim_time_idx * sim.nx + ix) * sim.n_ode + (size_t)m_sim_state];
         }
+        m_sim_slice_view.beginInputMap();
         if (ImPlot::BeginPlot("##sim_slice", ImVec2(-1.0f, -1.0f))) {
-            const ImPlotAxisFlags s_flags = m_fit_sim_slice_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-            ImPlot::SetupAxes("x", sim_var_name(m_sim_state).c_str(), s_flags, s_flags);
+            m_sim_slice_view.setupAxes("x", sim_var_name(m_sim_state).c_str(), m_fit_sim_slice_next);
             if (m_fit_sim_slice_next) {
                 const double pad = 0.05 * (m_sim_vmax - m_sim_vmin);
                 ImPlot::SetupAxesLimits(x0, x1, m_sim_vmin - pad, m_sim_vmax + pad, ImGuiCond_Always);
                 m_fit_sim_slice_next = false;
             }
+            m_sim_slice_view.drawMinorGrid();
             ImPlot::SetNextLineStyle(ImVec4(0.28f, 0.64f, 0.96f, 1.0f), 2.2f);
             const std::string lbl = fmt::format("t = {:.4f}###sim_slice", sim.t[m_sim_time_idx]);
             ImPlot::PlotLine(lbl.c_str(), sim.x.data(), m_tmp_y.data(), (int)sim.nx);
+            m_sim_slice_view.afterPlotItems(is_window_focused, frame_state);
             ImPlot::EndPlot();
         }
+        m_sim_slice_view.endInputMap();
     }
 
-    void ProfilePanel::draw(const ArchiveDocument &doc, const SelectionState &sel, const SolutionCacheEntry *sol, const LiveBranchState &live, const SimulationData &sim, float dt_seconds)
+    void ProfilePanel::draw(const ArchiveDocument &doc, const SelectionState &sel, const SolutionCacheEntry *sol, const std::vector<const SolutionCacheEntry *> &pinned_sols, const std::vector<SelectionState> &pinned_sels, const LiveBranchState &live, const SimulationData &sim, float dt_seconds, PlotShortcutFrameState &frame_state)
     {
         if (!ImGui::Begin("Wave Profile & Kymograph")) {
             ImGui::End();
             return;
         }
+        const bool win_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
         const ArchiveInfo *info = nullptr;
         if (sel.hasSelection() && sel.archive_index < (int)doc.archives().size()) {
@@ -539,19 +618,19 @@ namespace TWIST::Gui
 
         if (ImGui::BeginTabBar("##profile_tabs")) {
             if (ImGui::BeginTabItem("Profile")) {
-                drawSteadyProfile(info, sol, live);
+                drawSteadyProfile(doc, info, sol, pinned_sols, pinned_sels, live, win_focused, frame_state);
                 ImGui::EndTabItem();
             }
             if (sol && sol->branch_type == BranchType::modulating) {
                 if (ImGui::BeginTabItem("Kymograph")) {
-                    drawModulatingKymograph(info, *sol, dt_seconds);
+                    drawModulatingKymograph(info, *sol, dt_seconds, win_focused, frame_state);
                     ImGui::EndTabItem();
                 }
             }
             ImGuiTabItemFlags sim_flags = m_select_sim_tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
             if (ImGui::BeginTabItem("Simulation", nullptr, sim_flags)) {
                 m_select_sim_tab = false;
-                drawSimulationView(sim, dt_seconds);
+                drawSimulationView(sim, dt_seconds, win_focused, frame_state);
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

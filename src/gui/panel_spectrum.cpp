@@ -1,4 +1,5 @@
 #include "gui/panel_spectrum.h"
+#include "fmt/core.h"
 #include "imgui.h"
 #include "implot.h"
 #include <cmath>
@@ -17,13 +18,21 @@ namespace TWIST::Gui
         }
     }
 
-    bool SpectrumPanel::draw(const SolutionCacheEntry *sol, bool job_running)
+    void SpectrumPanel::resetViews()
+    {
+        m_floquet_view.resetAll();
+        m_spectrum_view.resetAll();
+        m_fit_next = true;
+    }
+
+    bool SpectrumPanel::draw(const SolutionCacheEntry *sol, const std::vector<const SolutionCacheEntry *> &pinned_sols, const std::vector<SelectionState> &pinned_sels, bool job_running, PlotShortcutFrameState &frame_state)
     {
         bool request_compute = false;
         if (!ImGui::Begin("Spectrum & Floquet Plane")) {
             ImGui::End();
             return false;
         }
+        const bool win_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
         if (!sol) {
             ImGui::TextDisabled("Select a solution to inspect its spectrum or Floquet multipliers.");
@@ -49,7 +58,9 @@ namespace TWIST::Gui
             ImGui::SameLine();
             if (ImGui::SmallButton("Fit All")) {
                 m_fit_next = true;
+                m_floquet_view.requestHome();
             }
+            m_floquet_view.drawModeBadge();
 
             m_stable_re.clear();
             m_stable_im.clear();
@@ -68,18 +79,31 @@ namespace TWIST::Gui
                 }
             }
 
+            m_floquet_view.beginInputMap();
             if (ImPlot::BeginPlot("##floquet_plot", ImVec2(-1.0f, -1.0f), ImPlotFlags_Equal)) {
-                const ImPlotAxisFlags ax_flags = m_fit_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-                ImPlot::SetupAxes("Re(mu)", "Im(mu)", ax_flags, ax_flags);
+                m_floquet_view.setupAxes("Re(mu)", "Im(mu)", m_fit_next);
                 if (m_zoom_origin_next) {
                     ImPlot::SetupAxisLimits(ImAxis_X1, -1.5, 1.5, ImGuiCond_Always);
                     ImPlot::SetupAxisLimits(ImAxis_Y1, -1.5, 1.5, ImGuiCond_Always);
                 }
                 m_zoom_origin_next = false;
                 m_fit_next = false;
+                m_floquet_view.drawMinorGrid();
 
                 ImPlot::SetNextLineStyle(ImVec4(0.6f, 0.65f, 0.72f, 0.7f), 1.4f);
                 ImPlot::PlotLine("|mu| = 1", m_circle_x.data(), m_circle_y.data(), (int)m_circle_x.size());
+
+                // Plot Tab-pinned Floquet overlays
+                for (size_t pi = 0; pi < pinned_sols.size() && pi < pinned_sels.size(); pi++) {
+                    const SolutionCacheEntry *psol = pinned_sols[pi];
+                    if (!psol || psol->branch_type != BranchType::modulating || !psol->has_floquet || psol->mu_real.empty()) {
+                        continue;
+                    }
+                    const ImVec4 pcol = pinned_solution_color((int)pi);
+                    ImPlot::SetNextMarkerStyle(ImPlotMarker_Diamond, 5.0f, pcol);
+                    const std::string lbl = fmt::format("Sol #{}", pinned_sels[pi].solution_index);
+                    ImPlot::PlotScatter(lbl.c_str(), psol->mu_real.data(), psol->mu_imag.data(), (int)psol->mu_real.size());
+                }
 
                 if (!m_stable_re.empty()) {
                     ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 4.5f, ImVec4(0.28f, 0.64f, 0.96f, 1.0f));
@@ -89,8 +113,10 @@ namespace TWIST::Gui
                     ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 5.5f, ImVec4(0.95f, 0.25f, 0.25f, 1.0f));
                     ImPlot::PlotScatter("Unstable", m_unstable_re.data(), m_unstable_im.data(), (int)m_unstable_re.size());
                 }
+                m_floquet_view.afterPlotItems(win_focused, frame_state);
                 ImPlot::EndPlot();
             }
+            m_floquet_view.endInputMap();
         }
         else {
             if (!sol->has_spectrum) {
@@ -110,7 +136,9 @@ namespace TWIST::Gui
             ImGui::SameLine();
             if (ImGui::SmallButton("Fit All")) {
                 m_fit_next = true;
+                m_spectrum_view.requestHome();
             }
+            m_spectrum_view.drawModeBadge();
             ImGui::SameLine();
             ImGui::TextDisabled("(%zu eigenvalues)", sol->lambda_real.size());
 
@@ -131,19 +159,32 @@ namespace TWIST::Gui
                 }
             }
 
+            m_spectrum_view.beginInputMap();
             if (ImPlot::BeginPlot("##spectrum_plot", ImVec2(-1.0f, -1.0f))) {
-                const ImPlotAxisFlags ax_flags = m_fit_next ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-                ImPlot::SetupAxes("Re(lambda)", "Im(lambda)", ax_flags, ax_flags);
+                m_spectrum_view.setupAxes("Re(lambda)", "Im(lambda)", m_fit_next);
                 if (m_zoom_origin_next) {
                     ImPlot::SetupAxisLimits(ImAxis_X1, -1.0, 0.5, ImGuiCond_Always);
                     ImPlot::SetupAxisLimits(ImAxis_Y1, -2.0, 2.0, ImGuiCond_Always);
                 }
                 m_zoom_origin_next = false;
                 m_fit_next = false;
+                m_spectrum_view.drawMinorGrid();
 
                 const double zero = 0.0;
                 ImPlot::SetNextLineStyle(ImVec4(0.75f, 0.75f, 0.75f, 0.6f), 1.3f);
                 ImPlot::PlotInfLines("##re_zero", &zero, 1);
+
+                // Plot Tab-pinned spectrum overlays
+                for (size_t pi = 0; pi < pinned_sols.size() && pi < pinned_sels.size(); pi++) {
+                    const SolutionCacheEntry *psol = pinned_sols[pi];
+                    if (!psol || psol->branch_type == BranchType::modulating || !psol->has_spectrum || psol->lambda_real.empty()) {
+                        continue;
+                    }
+                    const ImVec4 pcol = pinned_solution_color((int)pi);
+                    ImPlot::SetNextMarkerStyle(ImPlotMarker_Diamond, 4.5f, pcol);
+                    const std::string lbl = fmt::format("Sol #{}", pinned_sels[pi].solution_index);
+                    ImPlot::PlotScatter(lbl.c_str(), psol->lambda_real.data(), psol->lambda_imag.data(), (int)psol->lambda_real.size());
+                }
 
                 if (!m_stable_re.empty()) {
                     ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 4.0f, ImVec4(0.28f, 0.64f, 0.96f, 1.0f));
@@ -153,8 +194,10 @@ namespace TWIST::Gui
                     ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 5.5f, ImVec4(0.95f, 0.25f, 0.25f, 1.0f));
                     ImPlot::PlotScatter("Unstable", m_unstable_re.data(), m_unstable_im.data(), (int)m_unstable_re.size());
                 }
+                m_spectrum_view.afterPlotItems(win_focused, frame_state);
                 ImPlot::EndPlot();
             }
+            m_spectrum_view.endInputMap();
         }
 
         ImGui::End();

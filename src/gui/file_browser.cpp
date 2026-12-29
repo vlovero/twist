@@ -28,13 +28,13 @@ namespace TWIST::Gui
         }
     }
 
-    void FileBrowser::open(FileBrowserMode mode, const std::string &title, const std::vector<std::string> &extensions, const std::string &start_dir)
+    void FileBrowser::open(FileBrowserMode mode, const std::string &title, const std::vector<std::string> &extensions, const std::string &start_dir, const std::string &default_filename)
     {
         m_mode = mode;
         m_title = title;
         m_extensions = extensions;
         m_selected_idx = -1;
-        m_filename_buf[0] = '\0';
+        snprintf(m_filename_buf, sizeof(m_filename_buf), "%s", default_filename.c_str());
         m_filter_buf[0] = '\0';
 
         std::error_code ec;

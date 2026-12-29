@@ -14,7 +14,7 @@ namespace TWIST::Gui
         FileBrowser();
 
         /// @brief Open the modal dialog for a specific purpose and extension filter.
-        void open(FileBrowserMode mode, const std::string &title, const std::vector<std::string> &extensions, const std::string &start_dir = "");
+        void open(FileBrowserMode mode, const std::string &title, const std::vector<std::string> &extensions, const std::string &start_dir = "", const std::string &default_filename = "");
 
         /// @brief Render the modal dialog if open. Returns true when the user confirmed a path (written to @p out_path).
         bool draw(std::string &out_path);

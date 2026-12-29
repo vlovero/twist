@@ -4,6 +4,7 @@
 #include "continuation.h"
 #include "gui/archive_document.h"
 #include "gui/compute_backend.h"
+#include "gui/plot_shortcuts.h"
 #include "h5_archive.h"
 #include "modulating/radau_dg.h"
 #include "observer.h"
@@ -12,6 +13,8 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -388,6 +391,145 @@ namespace TWIST::Tests
                 TWIST_TEST_CHECK(prof_err < 1e-12);
             }
         }
+
+        void test_plot_view_controller_shortcuts(TestContext &)
+        {
+            TWIST::Gui::PlotViewController ctrl;
+            TWIST_TEST_CHECK(ctrl.mode() == TWIST::Gui::PlotInteractionMode::pan);
+            TWIST_TEST_CHECK(ctrl.showGrid());
+            TWIST_TEST_CHECK(!ctrl.showMinorGrid());
+            TWIST_TEST_CHECK(!ctrl.logX());
+            TWIST_TEST_CHECK(!ctrl.logY());
+            TWIST_TEST_CHECK(!ctrl.canGoBack());
+            TWIST_TEST_CHECK(!ctrl.canGoForward());
+
+            // Push 3 distinct views and verify Back / Forward navigation
+            const TWIST::Gui::PlotLimitsRect r0{ 0.0, 10.0, -1.0, 1.0, true };
+            const TWIST::Gui::PlotLimitsRect r1{ 2.0, 8.0, -0.5, 0.5, true };
+            const TWIST::Gui::PlotLimitsRect r2{ 4.0, 6.0, -0.2, 0.2, true };
+            ctrl.pushHistory(r0);
+            ctrl.pushHistory(r1);
+            ctrl.pushHistory(r1); // duplicate should be ignored
+            ctrl.pushHistory(r2);
+            TWIST_TEST_CHECK(ctrl.historySize() == (size_t)3);
+            TWIST_TEST_CHECK(ctrl.canGoBack());
+            TWIST_TEST_CHECK(!ctrl.canGoForward());
+
+            TWIST::Gui::PlotLimitsRect out;
+            TWIST_TEST_CHECK(ctrl.stepBack(out));
+            TWIST_TEST_CHECK(out.approxEquals(r1));
+            TWIST_TEST_CHECK(ctrl.canGoBack());
+            TWIST_TEST_CHECK(ctrl.canGoForward());
+
+            TWIST_TEST_CHECK(ctrl.stepBack(out));
+            TWIST_TEST_CHECK(out.approxEquals(r0));
+            TWIST_TEST_CHECK(!ctrl.canGoBack());
+            TWIST_TEST_CHECK(ctrl.canGoForward());
+
+            TWIST_TEST_CHECK(ctrl.stepForward(out));
+            TWIST_TEST_CHECK(out.approxEquals(r1));
+
+            // Pushing a new view after stepping back truncates forward redo branch
+            const TWIST::Gui::PlotLimitsRect r3{ 1.0, 5.0, 0.0, 2.0, true };
+            ctrl.pushHistory(r3);
+            TWIST_TEST_CHECK(ctrl.historySize() == (size_t)3);
+            TWIST_TEST_CHECK(!ctrl.canGoForward());
+
+            // Toggle modes, grid, minor grid, log scales, and resetAll
+            ctrl.toggleZoomMode();
+            TWIST_TEST_CHECK(ctrl.isZoomRectMode());
+            ctrl.togglePanMode();
+            TWIST_TEST_CHECK(!ctrl.isZoomRectMode());
+            ctrl.toggleGrid();
+            TWIST_TEST_CHECK(!ctrl.showGrid());
+            ctrl.toggleMinorGrid(); // enables both grid and minor grid
+            TWIST_TEST_CHECK(ctrl.showGrid());
+            TWIST_TEST_CHECK(ctrl.showMinorGrid());
+            ctrl.toggleLogX();
+            ctrl.toggleLogY();
+            TWIST_TEST_CHECK(ctrl.logX());
+            TWIST_TEST_CHECK(ctrl.logY());
+
+            ctrl.resetAll();
+            TWIST_TEST_CHECK(ctrl.mode() == TWIST::Gui::PlotInteractionMode::pan);
+            TWIST_TEST_CHECK(ctrl.showGrid());
+            TWIST_TEST_CHECK(!ctrl.showMinorGrid());
+            TWIST_TEST_CHECK(!ctrl.logX());
+            TWIST_TEST_CHECK(!ctrl.logY());
+            TWIST_TEST_CHECK(ctrl.historySize() == (size_t)0);
+        }
+
+        void test_write_rgba_png(TestContext &)
+        {
+            const std::filesystem::path tmp_dir = std::filesystem::temp_directory_path() / "twist_gui_test";
+            std::filesystem::create_directories(tmp_dir);
+            const std::string png_path = (tmp_dir / "test_plot.png").string();
+
+            constexpr int w = 4;
+            constexpr int h = 3;
+            std::vector<uint8_t> rgba((size_t)w * (size_t)h * 4, 255u);
+            for (int i = 0; i < w * h; i++) {
+                rgba[(size_t)i * 4 + 0] = (uint8_t)(i * 20);
+                rgba[(size_t)i * 4 + 1] = (uint8_t)(255 - i * 15);
+                rgba[(size_t)i * 4 + 2] = 128u;
+                rgba[(size_t)i * 4 + 3] = 255u;
+            }
+
+            std::string err;
+            TWIST_TEST_CHECK(TWIST::Gui::write_rgba_png(png_path, w, h, rgba.data(), &err));
+            TWIST_TEST_CHECK(std::filesystem::exists(png_path));
+
+            FILE *fp = fopen(png_path.c_str(), "rb");
+            TWIST_TEST_CHECK(fp != nullptr);
+            uint8_t header[24] = { 0 };
+            const size_t nread = fread(header, 1, sizeof(header), fp);
+            fclose(fp);
+            TWIST_TEST_CHECK(nread == sizeof(header));
+            static const uint8_t kExpectedSig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+            TWIST_TEST_CHECK(memcmp(header, kExpectedSig, 8) == 0);
+            TWIST_TEST_CHECK(memcmp(header + 12, "IHDR", 4) == 0);
+            const uint32_t decoded_w = ((uint32_t)header[16] << 24) | ((uint32_t)header[17] << 16) | ((uint32_t)header[18] << 8) | (uint32_t)header[19];
+            const uint32_t decoded_h = ((uint32_t)header[20] << 24) | ((uint32_t)header[21] << 16) | ((uint32_t)header[22] << 8) | (uint32_t)header[23];
+            TWIST_TEST_CHECK(decoded_w == (uint32_t)w);
+            TWIST_TEST_CHECK(decoded_h == (uint32_t)h);
+
+            std::error_code ec;
+            std::filesystem::remove(png_path, ec);
+
+            // Verify BMP, TGA, PPM, and raster-embedded PDF via unified dispatcher
+            const std::string bmp_path = (tmp_dir / "test_plot.bmp").string();
+            const std::string tga_path = (tmp_dir / "test_plot.tga").string();
+            const std::string ppm_path = (tmp_dir / "test_plot.ppm").string();
+            const std::string pdf_path = (tmp_dir / "test_plot.pdf").string();
+
+            TWIST_TEST_CHECK(TWIST::Gui::detect_image_export_format(bmp_path) == TWIST::Gui::ImageExportFormat::bmp);
+            TWIST_TEST_CHECK(TWIST::Gui::detect_image_export_format(tga_path) == TWIST::Gui::ImageExportFormat::tga);
+            TWIST_TEST_CHECK(TWIST::Gui::detect_image_export_format(ppm_path) == TWIST::Gui::ImageExportFormat::ppm);
+            TWIST_TEST_CHECK(TWIST::Gui::detect_image_export_format(pdf_path) == TWIST::Gui::ImageExportFormat::pdf);
+
+            TWIST_TEST_CHECK(TWIST::Gui::write_rgba_image(bmp_path, w, h, rgba.data(), &err));
+            TWIST_TEST_CHECK(TWIST::Gui::write_rgba_image(tga_path, w, h, rgba.data(), &err));
+            TWIST_TEST_CHECK(TWIST::Gui::write_rgba_image(ppm_path, w, h, rgba.data(), &err));
+            TWIST_TEST_CHECK(TWIST::Gui::write_rgba_image(pdf_path, w, h, rgba.data(), &err));
+
+            auto check_magic = [&](const std::string &p, const char *magic, size_t len) {
+                FILE *f = fopen(p.c_str(), "rb");
+                TWIST_TEST_CHECK(f != nullptr);
+                char buf[16] = { 0 };
+                TWIST_TEST_CHECK(fread(buf, 1, len, f) == len);
+                fclose(f);
+                TWIST_TEST_CHECK(memcmp(buf, magic, len) == 0);
+            };
+            check_magic(bmp_path, "BM", 2);
+            check_magic(ppm_path, "P6\n", 3);
+            check_magic(pdf_path, "%PDF-1.4", 8);
+            TWIST_TEST_CHECK(std::filesystem::file_size(tga_path) == (uintmax_t)(18 + w * h * 4));
+
+            std::filesystem::remove(bmp_path, ec);
+            std::filesystem::remove(tga_path, ec);
+            std::filesystem::remove(ppm_path, ec);
+            std::filesystem::remove(pdf_path, ec);
+        }
     } // namespace
 
     TestSuite make_gui_core_suite()
@@ -401,6 +543,8 @@ namespace TWIST::Tests
         s.cases.push_back({ "delete_solution_and_branch_v2", test_delete_solution_and_branch_v2 });
         s.cases.push_back({ "observer_cancellation_contract", test_observer_cancellation_contract });
         s.cases.push_back({ "modulating_kymograph_and_profile_reconstruction", test_modulating_kymograph_and_profile_reconstruction });
+        s.cases.push_back({ "plot_view_controller_shortcuts", test_plot_view_controller_shortcuts });
+        s.cases.push_back({ "write_rgba_png", test_write_rgba_png });
         return s;
     }
 } // namespace TWIST::Tests
