@@ -318,6 +318,10 @@ namespace TWIST::ColMat
                     }
                     // if not bigger break
                     if (refmax <= dmax) {
+                        if (dmax == 0.0) {
+                            lacomp(n, m, A, ldA, ipiv, jpiv);
+                            return;
+                        }
                         break;
                     }
                     // else update row index
@@ -336,6 +340,10 @@ namespace TWIST::ColMat
                     }
                     // if not bigger break
                     if (refmax <= dmax) {
+                        if (dmax == 0.0) {
+                            lacomp(n, m, A, ldA, ipiv, jpiv);
+                            return;
+                        }
                         break;
                     }
                     // else update col index
@@ -507,6 +515,30 @@ namespace TWIST::ColMat
             }
         }
 
+        /**
+         * @brief Populate anti-periodic boundary condition blocks (y(0) + y(1) = 0)
+         *        for spatial period-doubling (Floquet multiplier -1) systems.
+         */
+        void makeAntiPeriodic(const ptrdiff_t node, const ptrdiff_t nparam)
+        {
+            ptrdiff_t i, j;
+            BC0 = (data_t *)realloc(BC0, node * (2 * node + nparam) * sizeof(data_t));
+            BC1 = BC0 + (node * node);
+            BCp = BC1 + (node * node);
+
+            for (i = 0; i < node; i++) {
+                for (j = 0; j < node; j++) {
+                    BC0[i * node + j] = (i == j) ? +1.0 : 0.0;
+                    BC1[i * node + j] = (i == j) ? +1.0 : 0.0;
+                }
+            }
+            for (i = 0; i < nparam; i++) {
+                for (j = 0; j < node; j++) {
+                    BCp[i * node + j] = 0.0;
+                }
+            }
+        }
+
         void makePhaseShift(const double gamma, const ptrdiff_t node, const ptrdiff_t nparam, const double *y0)
         {
             static_assert(is_complex<data_t>(), "phase shift boundaries requires complex data");
@@ -533,10 +565,10 @@ namespace TWIST::ColMat
                     BC1[i * node + j] = (i == j) ? -1.0 : 0.0;
                 }
             }
-            // fill parameter blockd
+            // fill parameter block
             for (i = 0; i < nparam; i++) {
                 for (j = 0; j < node; j++) {
-                    BCp[i * node + j] = val2 * y0[i];
+                    BCp[i * node + j] = (y0 != nullptr) ? (val2 * y0[j]) : data_t(0.0);
                 }
             }
         }
@@ -783,6 +815,34 @@ namespace TWIST::ColMat
                     }
                 }
             }
+
+            /**
+             * @brief Solve M^T x = b (real) or M^H x = b (complex) using existing complete-pivoted LU factors.
+             */
+            void solveTranspose(const data_t *b, data_t *x) const
+            {
+                const ptrdiff_t N = 2 * m_node + m_nparam;
+                const char *trans_op = is_complex<data_t>() ? "C" : "T";
+                ptrdiff_t i;
+
+                memcpy(x, b, (size_t)N * sizeof(data_t));
+                // Forward Q^T swaps (adjoint of reverse jpiv swaps)
+                for (i = 0; i < N; i++) {
+                    if (m_jpiv[i] != i) {
+                        std::swap(x[i], x[m_jpiv[i]]);
+                    }
+                }
+                // Solve U^H
+                trsm<data_t>("L", "U", trans_op, "N", (int)N, 1, 1.0, m_final, (int)N, x, (int)N);
+                // Solve L^H
+                trsm<data_t>("L", "L", trans_op, "U", (int)N, 1, 1.0, m_final, (int)N, x, (int)N);
+                // Reverse P^T swaps (adjoint of forward ipiv swaps)
+                for (i = N - 1; i >= 0; i--) {
+                    if (m_ipiv[i] != i) {
+                        std::swap(x[i], x[m_ipiv[i]]);
+                    }
+                }
+            }
         };
 
         struct Info
@@ -907,7 +967,7 @@ namespace TWIST::ColMat
             }
 
             // update method from collocator
-            void update(func_t fjac, pjac_t pjac, const ptrdiff_t node, const ptrdiff_t ncol, const ptrdiff_t nparam, const double h, const double *Y, const double *p, const int *pmask, const double *prow, double *work)
+            void update(func_t fjac, pjac_t pjac, const ptrdiff_t node, const ptrdiff_t ncol, const ptrdiff_t nparam, const double h, const double *Y, const double *p, const int *pmask, const data_t *prow, double *work)
             {
                 TWIST_CXX_MARK_FUNCTION;
                 // NOTE: h NEEDS TO BE PRESCALED BY DEFAULT SPATIAL PERIOD
@@ -1014,7 +1074,9 @@ namespace TWIST::ColMat
                     }
 
                     // fill in B
-                    std::copy(prow, &prow[ncol * nparam * node], &B[node * nparam]);
+                    if (prow != nullptr) {
+                        std::copy(prow, &prow[ncol * nparam * node], &B[node * nparam]);
+                    }
                     TWIST_MARK_END("fill in C and B");
                 }
             }
@@ -1220,7 +1282,7 @@ namespace TWIST::ColMat
                 if (nparam > 0) {
                     // copy C's
                     lacpy<data_t>("A", node, nparam, partition1->Cs(), partition1->ldA(), C, ldA());
-                    lacpy<data_t>("A", node, nparam, trailing->C, partition1->ldA(), &C[node], ldA());
+                    lacpy<data_t>("A", node, nparam, trailing->C, trailing->ldA, &C[node], ldA());
 
                     // copy B
                     lacpy<data_t>("A", nparam, node, prow, nparam, &B[node * nparam], nparam);
@@ -1442,6 +1504,67 @@ namespace TWIST::ColMat
                         if (jpiv[i] != i) {
                             std::swap(x_cj[i], x_cj[jpiv[i]]);
                         }
+                    }
+                }
+            }
+
+            /**
+             * @brief Adjoint of backsubstitute (applies U^{-T} / U^{-H} for one partition).
+             *
+             * Computes z_i = U_11^{-H} Q_i^T b_c, stores z_i into y_adj[partition_num * bsize .. +len],
+             * and subtracts A_L^H z_i, A_R^H z_i, and C^H z_i from the reduced RHS v_adj.
+             */
+            void condenseTranspose(const data_t *b, RP(data_t) y_adj, RP(data_t) v_adj, const ptrdiff_t Ns, const ptrdiff_t partition_num) const
+            {
+                const data_t *LU = &A[bsize * node];
+                const ptrdiff_t len = bsize - node;
+                const char *trans_op = is_complex<data_t>() ? "C" : "T";
+
+                const data_t *b_c = &b[partition_num * bsize + node];
+                data_t *z_i = &y_adj[partition_num * bsize];
+                memcpy(z_i, b_c, (size_t)len * sizeof(data_t));
+
+                // Apply Q_i^T (forward jpiv swaps)
+                for (ptrdiff_t k = 0; k < len; k++) {
+                    if (jpiv[k] != k) {
+                        std::swap(z_i[k], z_i[jpiv[k]]);
+                    }
+                }
+                // Solve U_11^H z_i = Q_i^T b_c
+                trsm<data_t>("L", "U", trans_op, "N", (int)len, 1, 1.0, LU, (int)bsize, z_i, (int)len);
+
+                // Accumulate into reduced RHS v_adj
+                gemv<data_t>(trans_op, (int)len, (int)node, -1.0, A, (int)bsize, z_i, 1, 1.0, &v_adj[partition_num * node], 1);
+                gemv<data_t>(trans_op, (int)len, (int)node, -1.0, &A[bsize * bsize], (int)bsize, z_i, 1, 1.0, &v_adj[(partition_num + 1) * node], 1);
+                if (nparam > 0) {
+                    gemv<data_t>(trans_op, (int)len, (int)nparam, -1.0, C, (int)bsize, z_i, 1, 1.0, &v_adj[Ns - nparam], 1);
+                }
+            }
+
+            /**
+             * @brief Adjoint of condenseVector (applies L^{-T} / L^{-H} for one partition).
+             */
+            void backsubstituteTranspose(RP(data_t) x, const data_t *y_adj, const data_t *w_adj, const ptrdiff_t Ns, const ptrdiff_t partition_num) const
+            {
+                const data_t *LU = &A[bsize * node];
+                const ptrdiff_t len = bsize - node;
+                const char *trans_op = is_complex<data_t>() ? "C" : "T";
+
+                data_t *Fx = &x[partition_num * bsize];
+                data_t *x_bot = &Fx[len];
+                memcpy(Fx, &y_adj[partition_num * bsize], (size_t)len * sizeof(data_t));
+                memcpy(x_bot, &w_adj[partition_num * node], (size_t)node * sizeof(data_t));
+
+                gemv<data_t>(trans_op, (int)node, (int)len, -1.0, &LU[len], (int)bsize, x_bot, 1, 1.0, Fx, 1);
+                if (nparam > 0) {
+                    gemv<data_t>(trans_op, (int)nparam, (int)len, -1.0, &B[node * nparam], (int)nparam, &w_adj[Ns - nparam], 1, 1.0, Fx, 1);
+                }
+                trsm<data_t>("L", "L", trans_op, "U", (int)len, 1, 1.0, LU, (int)bsize, Fx, (int)len);
+
+                // Apply P_i^T (reverse ipiv swaps)
+                for (ptrdiff_t k = len - 1; k >= 0; k--) {
+                    if (ipiv[k] != k) {
+                        std::swap(Fx[k], Fx[ipiv[k]]);
                     }
                 }
             }
@@ -1989,6 +2112,60 @@ namespace TWIST::ColMat
                 }
             }
 
+            /**
+             * @brief Solve S^T x = b (real) or S^H x = b (complex) recursively down the cyclic-reduction tree.
+             */
+            void solveTranspose(const data_t *b, data_t *x)
+            {
+                ptrdiff_t i;
+                data_t *y_adj, *v_adj, *w_adj;
+                const ptrdiff_t N = m_node * m_ngrid + m_nparam;
+                const ptrdiff_t Ns = m_info.getHasChild() ? (m_node * (m_child->m_ngrid) + m_nparam) : (2 * m_node + m_nparam);
+
+                y_adj = m_work;
+                v_adj = y_adj + N;
+                w_adj = v_adj + N;
+
+                factor();
+
+                // Step 1: Adjoint of backsubstitute (U^{-H})
+                for (i = 0; i < m_nblocks; i++) {
+                    memcpy(&v_adj[i * m_node], &b[2 * i * m_node], (size_t)m_node * sizeof(data_t));
+                }
+                if (hasTrailing()) {
+                    memcpy(&v_adj[Ns - 2 * m_node - m_nparam], &b[N - 2 * m_node - m_nparam], (size_t)(2 * m_node + m_nparam) * sizeof(data_t));
+                }
+                else {
+                    memcpy(&v_adj[Ns - m_node - m_nparam], &b[N - m_node - m_nparam], (size_t)(m_node + m_nparam) * sizeof(data_t));
+                }
+
+                for (i = 0; i < m_nblocks; i++) {
+                    m_partitions[i].condenseTranspose(b, y_adj, v_adj, Ns, i);
+                }
+
+                // Step 2: Solve child or final block adjoint
+                if (m_ngrid != 3) {
+                    m_child->solveTranspose(v_adj, w_adj);
+                }
+                else {
+                    m_final->solveTranspose(v_adj, w_adj);
+                }
+
+                // Step 3: Adjoint of condenseVector (L^{-H})
+                if (hasTrailing()) {
+                    memcpy(&x[N - 2 * m_node - m_nparam], &w_adj[Ns - 2 * m_node - m_nparam], (size_t)(2 * m_node + m_nparam) * sizeof(data_t));
+                }
+                else {
+                    memcpy(&x[N - m_node - m_nparam], &w_adj[Ns - m_node - m_nparam], (size_t)(m_node + m_nparam) * sizeof(data_t));
+                }
+
+                const int nt_s = choose_omp_threads<data_t>(m_nblocks, 5.0 * (double)m_node * (double)m_node, 4.0e5);
+#pragma omp parallel for private(i) if (nt_s > 1) num_threads(nt_s)
+                for (i = 0; i < m_nblocks; i++) {
+                    m_partitions[i].backsubstituteTranspose(x, y_adj, w_adj, Ns, i);
+                }
+            }
+
             void solve(const data_t *b, data_t *x, const ptrdiff_t nrhs)
             {
                 ptrdiff_t i;
@@ -2137,12 +2314,12 @@ namespace TWIST::ColMat
                 m_S->updateJustBC(bc);
             }
 
-            void update(func_t fjac, pjac_t pjac, const ptrdiff_t ngrid, const ptrdiff_t node, const ptrdiff_t ncol, const ptrdiff_t nparam, const double L, const double *h, const double *y, const double *p, const int *pmask, const double *V, BoundaryConditionsBlocks<data_t> *bc)
+            void update(func_t fjac, pjac_t pjac, const ptrdiff_t ngrid, const ptrdiff_t node, const ptrdiff_t ncol, const ptrdiff_t nparam, const double L, const double *h, const double *y, const double *p, const int *pmask, const data_t *V, BoundaryConditionsBlocks<data_t> *bc)
             {
                 // throw std::runtime_error("CollocationMatrix::update not implemented");
                 ptrdiff_t i, nblocks;
                 const double *Yi;
-                const double *prowi;
+                const data_t *prowi;
 
                 nblocks = ngrid - 1;
 
@@ -2183,9 +2360,16 @@ namespace TWIST::ColMat
 
                 m_bc = bc;
                 if (nparam != 0) {
-                    std::copy(V, &V[(size() - nparam) * nparam], m_prows);
-                    std::copy(&V[(size() - nparam) * nparam], &V[size() * nparam], m_D);
-                    std::copy(V, &V[size() * nparam], m_V_mm);
+                    if (V != nullptr) {
+                        std::copy(V, &V[(size() - nparam) * nparam], m_prows);
+                        std::copy(&V[(size() - nparam) * nparam], &V[size() * nparam], m_D);
+                        std::copy(V, &V[size() * nparam], m_V_mm);
+                    }
+                    else {
+                        memset(m_prows, 0, (size_t)(size() - nparam) * (size_t)nparam * sizeof(data_t));
+                        memset(m_D, 0, (size_t)nparam * (size_t)nparam * sizeof(data_t));
+                        memset(m_V_mm, 0, (size_t)size() * (size_t)nparam * sizeof(data_t));
+                    }
                 }
 
                 // go through and update each block
@@ -2197,12 +2381,53 @@ namespace TWIST::ColMat
                     Partition<data_t> *partition = &m_partitions[i];
                     Partition<data_t> *partition_mm = &m_partitions_mm[i];
                     Yi = &y[i * node * (ncol + 1) + node];
-                    prowi = (nparam > 0) ? &V[i * nparam * (node * (ncol + 1)) + node * nparam] : nullptr;
+                    prowi = (nparam > 0 && V != nullptr) ? &V[i * nparam * (node * (ncol + 1)) + node * nparam] : nullptr;
                     partition->update(fjac, pjac, node, ncol, nparam, L * h[i], Yi, p, pmask, prowi, local_work);
                     partition_mm->fill(*partition);
                 }
 
                 // factored = false;
+                m_info.clearFactored();
+            }
+
+            /**
+             * @brief Overwrite border column @p col_idx (0 <= col_idx < nparam) with an arbitrary dense
+             *        vector @p u of length N_sys = size() - nparam (collocation rows + BC rows).
+             *
+             * Used by minimally augmented bifurcation systems to inject bordering vector p_b into the
+             * tree solver without breaking O(N_sub) structure. Must be called before factor().
+             */
+            void setBorderColumn(const ptrdiff_t col_idx, const data_t *u)
+            {
+                const ptrdiff_t nparam = m_partitions->nparam;
+                const ptrdiff_t node = m_partitions->node;
+                const ptrdiff_t bsize = m_partitions->bsize;
+                (void)nparam;
+                assert(col_idx >= 0 && col_idx < nparam);
+
+                for (ptrdiff_t i = 0; i < m_nblocks; i++) {
+                    const data_t *ui = &u[i * bsize];
+                    memcpy(&m_partitions[i].C[col_idx * bsize], ui, (size_t)bsize * sizeof(data_t));
+                    memcpy(&m_partitions_mm[i].C[col_idx * bsize], ui, (size_t)bsize * sizeof(data_t));
+                }
+                if (m_bc != nullptr && m_bc->BCp != nullptr) {
+                    const data_t *u_bc = &u[m_nblocks * bsize];
+                    memcpy(&m_bc->BCp[col_idx * node], u_bc, (size_t)node * sizeof(data_t));
+                }
+                m_info.clearFactored();
+            }
+
+            /**
+             * @brief Set entry (row, col) of the bottom-right (nparam x nparam) border block D.
+             *        Must be called before factor().
+             */
+            void setDEntry(const ptrdiff_t row, const ptrdiff_t col, const data_t val)
+            {
+                const ptrdiff_t nparam = m_partitions->nparam;
+                const ptrdiff_t N = size();
+                assert(row >= 0 && row < nparam && col >= 0 && col < nparam);
+                m_D[col * nparam + row] = val;
+                m_V_mm[(N - nparam + col) * nparam + row] = val;
                 m_info.clearFactored();
             }
 
@@ -2770,19 +2995,131 @@ namespace TWIST::ColMat
                 }
             }
 
+            /**
+             * @brief Compute y = alpha * M^T x + beta * y (real) or alpha * M^H x + beta * y (complex).
+             */
+            void gemvTranspose(const data_t beta, data_t *y, const data_t alpha, const data_t *x) const
+            {
+                const ptrdiff_t node = m_partitions->node;
+                const ptrdiff_t nrowA = m_partitions->bsize;
+                const ptrdiff_t ncolA = nrowA + node;
+                const ptrdiff_t ncolC = m_partitions->nparam;
+                const ptrdiff_t N = size();
+                const char *trans_op = is_complex<data_t>() ? "C" : "T";
+
+                if (beta == data_t(0.0)) {
+                    memset(y, 0, (size_t)N * sizeof(data_t));
+                }
+                else if (beta != data_t(1.0)) {
+                    for (ptrdiff_t i = 0; i < N; i++) {
+                        y[i] *= beta;
+                    }
+                }
+
+                // Main collocation blocks
+                for (ptrdiff_t i = 0; i < m_nblocks; i++) {
+                    const Partition<data_t> &partition = m_partitions_mm[i];
+                    TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)nrowA, (int)ncolA, alpha, partition.A, (int)nrowA, &x[i * nrowA], 1, 1.0, &y[i * nrowA], 1);
+                    if (ncolC > 0) {
+                        TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)nrowA, (int)ncolC, alpha, partition.C, (int)nrowA, &x[i * nrowA], 1, 1.0, &y[N - ncolC], 1);
+                    }
+                }
+
+                // Boundary condition rows
+                const ptrdiff_t bc_row = N - node - ncolC;
+                TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)node, (int)node, alpha, m_bc->BC0, (int)node, &x[bc_row], 1, 1.0, y, 1);
+                TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)node, (int)node, alpha, m_bc->BC1, (int)node, &x[bc_row], 1, 1.0, &y[bc_row], 1);
+                if (ncolC > 0) {
+                    TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)node, (int)ncolC, alpha, m_bc->BCp, (int)node, &x[bc_row], 1, 1.0, &y[N - ncolC], 1);
+                    // Border rows
+                    TWIST::ColMat::linalg::gemv<data_t>(trans_op, (int)ncolC, (int)N, alpha, m_V_mm, (int)ncolC, &x[N - ncolC], 1, 1.0, y, 1);
+                }
+            }
+
+            /**
+             * @brief Solve M^T x = b (real) or M^H x = b (complex) reusing the existing tree LU factorization.
+             */
+            void solveTranspose(const data_t *b, data_t *x)
+            {
+                TWIST_CXX_MARK_FUNCTION;
+                const ptrdiff_t nparam = m_partitions->nparam;
+                const ptrdiff_t node = m_partitions->node;
+                const ptrdiff_t bsize = m_partitions->bsize;
+                const ptrdiff_t N = size();
+                const ptrdiff_t Ns = (m_nblocks + 1) * node + nparam;
+
+                OpenBLASThreadContext __openblas_context(1);
+
+                factor();
+
+                auto solve_once = [&](const data_t *rhs_in, data_t *sol_out) {
+                    data_t *v_adj = m_work;
+                    data_t *w_adj = v_adj + N;
+                    data_t *y_adj = w_adj + N;
+
+                    // Step 1: Adjoint of backsubstitute (U^{-H})
+                    for (ptrdiff_t i = 0; i < (m_nblocks + 1); i++) {
+                        memcpy(&v_adj[i * node], &rhs_in[i * bsize], (size_t)node * sizeof(data_t));
+                    }
+                    if (nparam > 0) {
+                        memcpy(&v_adj[Ns - nparam], &rhs_in[N - nparam], (size_t)nparam * sizeof(data_t));
+                    }
+                    for (ptrdiff_t i = 0; i < m_nblocks; i++) {
+                        m_partitions[i].condenseTranspose(rhs_in, y_adj, v_adj, Ns, i);
+                    }
+
+                    // Step 2: Adjoint subsystem solve
+                    m_S->solveTranspose(v_adj, w_adj);
+
+                    // Step 3: Adjoint of condenseVector (L^{-H})
+                    memcpy(&sol_out[N - node - nparam], &w_adj[Ns - node - nparam], (size_t)(node + nparam) * sizeof(data_t));
+                    const ptrdiff_t kblk = bsize - node;
+                    const int nt_s = choose_omp_threads<data_t>(m_nblocks, (double)kblk * ((double)kblk + 4.0 * (double)node), 4.0e5);
+#pragma omp parallel for if (nt_s > 1) num_threads(nt_s)
+                    for (ptrdiff_t i = 0; i < m_nblocks; i++) {
+                        m_partitions[i].backsubstituteTranspose(sol_out, y_adj, w_adj, Ns, i);
+                    }
+                };
+
+                solve_once(b, x);
+
+                // Optional 1-2 steps of iterative refinement when nparam > 0 for machine-precision adjoints
+                if (nparam > 0) {
+                    using real_t = typename TypeOfData<data_t>::type;
+                    const real_t bnorm = norm2(b, (size_t)N);
+                    if (bnorm > (real_t)0) {
+                        data_t *res = &m_work[3 * N];
+                        data_t *dx = res + N;
+                        for (int ref = 0; ref < 2; ref++) {
+                            memcpy(res, b, (size_t)N * sizeof(data_t));
+                            gemvTranspose(1.0, res, -1.0, x);
+                            const real_t rnorm = norm2(res, (size_t)N);
+                            if (rnorm <= (real_t)1e-13 * bnorm) {
+                                break;
+                            }
+                            solve_once(res, dx);
+                            for (ptrdiff_t i = 0; i < N; i++) {
+                                x[i] += dx[i];
+                            }
+                        }
+                    }
+                }
+            }
+
             ptrdiff_t getLWork(const ptrdiff_t nrhs = 1) const
             {
                 const ptrdiff_t nparam = m_partitions->nparam;
                 const ptrdiff_t node = m_partitions->node;
                 const ptrdiff_t M = size();
                 const ptrdiff_t N = (m_nblocks + 1) * node + nparam;
+                const ptrdiff_t base = std::max(10 * N + 3 * M, 5 * M);
                 if (nrhs > 1 && nparam > 0) {
                     using fake_t = int (*)(const data_t *, data_t *, size_t, size_t);
                     int lwork = -1;
                     TWIST::Krylov::block_bicgstab<fake_t, fake_t, data_t>(NULL, NULL, size(), nrhs, NULL, NULL, NULL, lwork, 0, 0.0, 0.0, NULL, false);
-                    return nrhs * (10 * N + 3 * M) + lwork;
+                    return nrhs * base + lwork;
                 }
-                return nrhs * (10 * N + 3 * M);
+                return nrhs * base;
             }
 
             void solve(const data_t *b, data_t *x, const ptrdiff_t nrhs)

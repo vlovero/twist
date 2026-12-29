@@ -133,6 +133,99 @@ namespace TWIST::Gui
         m_requested_tab = (int)ComputeTab::hopf;
     }
 
+    void ComputePanel::prefillTwoParamFromSelection(const ArchiveDocument &doc, const SelectionState &sel)
+    {
+        if (!sel.hasSelection() || sel.archive_index >= (int)doc.archives().size()) {
+            return;
+        }
+        const auto &arc = doc.archives()[sel.archive_index];
+        const auto &br = arc.branches[sel.branch_index];
+        if (!arc.info.spec_path.empty() && std::filesystem::exists(arc.info.spec_path)) {
+            setModelSpec(arc.info.spec_path);
+        }
+
+        m_two_param_req.source_h5 = arc.filepath;
+        m_two_param_req.source_branch = br.info.name;
+        m_two_param_req.source_index = sel.solution_index;
+        m_two_param_req.resume = (br.info.type == BranchType::bifurcation_2p);
+        m_two_param_req.parameter_set = arc.info.parameter_set.empty() ? "default" : arc.info.parameter_set;
+        m_tp_branch_buf[0] = '\0';
+
+        // Infer bifurcation type
+        const char *bif_types[] = { "auto", "fold", "hopf", "pd", "bp" };
+        m_two_param_req.bif_type = "auto";
+        m_tp_bif_type_idx = 0;
+        if (m_two_param_req.resume && !br.info.bifurcation_type.empty()) {
+            for (int i = 1; i < 5; i++) {
+                if (br.info.bifurcation_type == bif_types[i]) {
+                    m_two_param_req.bif_type = bif_types[i];
+                    m_tp_bif_type_idx = i;
+                    break;
+                }
+            }
+        }
+        else if (sel.solution_index < (int)br.solution_type.size()) {
+            const SolutionTypes st = (SolutionTypes)br.solution_type[sel.solution_index];
+            if (st == SolutionTypes::saddleNode) {
+                m_two_param_req.bif_type = "fold";
+                m_tp_bif_type_idx = 1;
+            }
+            else if (st == SolutionTypes::torusPoint) {
+                m_two_param_req.bif_type = "hopf";
+                m_tp_bif_type_idx = 2;
+            }
+            else if (st == SolutionTypes::periodDoubling) {
+                m_two_param_req.bif_type = "pd";
+                m_tp_bif_type_idx = 3;
+            }
+            else if (st == SolutionTypes::branchPoint) {
+                m_two_param_req.bif_type = "bp";
+                m_tp_bif_type_idx = 4;
+            }
+        }
+
+        // Parameter 1 & Parameter 2 defaults
+        const std::string p1_name = !br.info.parameter1_name.empty() ? br.info.parameter1_name : arc.info.continuation_parameter;
+        m_two_param_req.param1 = "";
+        m_tp_param1_idx = 0; // (auto from HDF5)
+
+        std::vector<std::string> all_params = m_spec.param_names;
+        all_params.emplace_back("sps");
+        if (m_two_param_req.resume && !br.info.parameter2_name.empty()) {
+            m_two_param_req.param2 = br.info.parameter2_name;
+            auto it = std::find(all_params.begin(), all_params.end(), m_two_param_req.param2);
+            if (it != all_params.end()) {
+                m_tp_param2_idx = (int)(it - all_params.begin());
+            }
+            m_two_param_req.bloch_gamma = br.info.bloch_gamma;
+        }
+        else if (!all_params.empty()) {
+            // Pick first model parameter distinct from p1_name
+            m_tp_param2_idx = 0;
+            for (int i = 0; i < (int)all_params.size(); i++) {
+                if (all_params[i] != p1_name) {
+                    m_tp_param2_idx = i;
+                    break;
+                }
+            }
+            m_two_param_req.param2 = all_params[m_tp_param2_idx];
+        }
+
+        if (sel.solution_index < (int)br.parameter.size()) {
+            const double cur1 = br.parameter[sel.solution_index];
+            const double span1 = std::max(0.5, std::abs(cur1));
+            m_two_param_req.p1min = cur1 - span1;
+            m_two_param_req.p1max = cur1 + span1;
+        }
+        if (m_two_param_req.resume && sel.solution_index < (int)br.parameter2.size()) {
+            const double cur2 = br.parameter2[sel.solution_index];
+            const double span2 = std::max(0.5, std::abs(cur2));
+            m_two_param_req.p2min = cur2 - span2;
+            m_two_param_req.p2max = cur2 + span2;
+        }
+        m_requested_tab = (int)ComputeTab::two_param;
+    }
+
     void ComputePanel::prefillPostprocessFromSelection(const ArchiveDocument &doc, const SelectionState &sel)
     {
         if (sel.archive_index >= 0 && sel.archive_index < (int)doc.archives().size()) {
@@ -473,6 +566,118 @@ namespace TWIST::Gui
         ImGui::EndDisabled();
     }
 
+    void ComputePanel::drawTwoParamTab(ComputeBackend &backend, LiveBranchState &live)
+    {
+        if (!m_spec.valid) {
+            ImGui::TextDisabled("Select a model JSON spec in the Model tab first.");
+            return;
+        }
+        if (m_two_param_req.source_h5.empty()) {
+            ImGui::TextWrapped("Select a codimension-1 bifurcation point (SN, H, BP, PD) on a periodic branch—or a point on an existing two-parameter branch—in the Explorer and click 'Two-Param From Here' / 'Resume Two-Param From Here'.");
+            return;
+        }
+
+        ImGui::Text("Source: %s", std::filesystem::path(m_two_param_req.source_h5).filename().string().c_str());
+        ImGui::TextDisabled("Branch: %s | Index: %d | Mode: %s", m_two_param_req.source_branch.c_str(), m_two_param_req.source_index, m_two_param_req.resume ? "Resume 2P" : "Start 2P Curve");
+
+        static const char *bif_types[] = { "auto", "fold", "hopf", "pd", "bp" };
+        static const char *bif_labels[] = { "auto (infer from point)", "fold (LP / Saddle-Node)", "hopf (H / Torus)", "pd (Period-Doubling)", "bp (Branch Point)" };
+        m_tp_bif_type_idx = std::clamp(m_tp_bif_type_idx, 0, 4);
+        if (ImGui::BeginCombo("Bifurcation Type##2p", bif_labels[m_tp_bif_type_idx])) {
+            for (int i = 0; i < 5; i++) {
+                if (ImGui::Selectable(bif_labels[i], i == m_tp_bif_type_idx)) {
+                    m_tp_bif_type_idx = i;
+                    m_two_param_req.bif_type = bif_types[i];
+                }
+            }
+            ImGui::EndCombo();
+        }
+
+        // Parameter 2 dropdown (all model params + sps)
+        std::vector<std::string> all_params = m_spec.param_names;
+        all_params.emplace_back("sps");
+        if (!all_params.empty()) {
+            m_tp_param2_idx = std::clamp(m_tp_param2_idx, 0, (int)all_params.size() - 1);
+            if (m_two_param_req.param2.empty()) {
+                m_two_param_req.param2 = all_params[m_tp_param2_idx];
+            }
+            if (ImGui::BeginCombo("Parameter 2##2p", all_params[m_tp_param2_idx].c_str())) {
+                for (int i = 0; i < (int)all_params.size(); i++) {
+                    if (ImGui::Selectable(all_params[i].c_str(), i == m_tp_param2_idx)) {
+                        m_tp_param2_idx = i;
+                        m_two_param_req.param2 = all_params[i];
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+
+        ImGui::InputDouble("p1min##2p", &m_two_param_req.p1min, 0.0, 0.0, "%.6g");
+        ImGui::InputDouble("p1max##2p", &m_two_param_req.p1max, 0.0, 0.0, "%.6g");
+        ImGui::InputDouble("p2min##2p", &m_two_param_req.p2min, 0.0, 0.0, "%.6g");
+        ImGui::InputDouble("p2max##2p", &m_two_param_req.p2max, 0.0, 0.0, "%.6g");
+        ImGui::InputDouble("ds##2p", &m_two_param_req.ds, 0.0, 0.0, "%.3e");
+        ImGui::InputDouble("dsmin##2p", &m_two_param_req.dsmin, 0.0, 0.0, "%.3e");
+        ImGui::InputDouble("dsmax##2p", &m_two_param_req.dsmax, 0.0, 0.0, "%.3e");
+        ImGui::InputInt("Max Steps##2p", &m_two_param_req.max_steps);
+        m_two_param_req.max_steps = std::max(1, m_two_param_req.max_steps);
+
+        ImGui::Checkbox("Forward##2p", &m_two_param_req.forward);
+        ImGui::SameLine();
+        ImGui::Checkbox("Backward##2p", &m_two_param_req.backward);
+        ImGui::InputTextWithHint("Branch Name##2p", "(auto)", m_tp_branch_buf, sizeof(m_tp_branch_buf));
+
+        if (ImGui::CollapsingHeader("Advanced Two-Param Options")) {
+            // Optional Parameter 1 override (index 0 = auto from HDF5)
+            std::vector<std::string> p1_params = { "(auto from HDF5)" };
+            for (const auto &pn : all_params) {
+                p1_params.push_back(pn);
+            }
+            m_tp_param1_idx = std::clamp(m_tp_param1_idx, 0, (int)p1_params.size() - 1);
+            if (ImGui::BeginCombo("Parameter 1 Override##2p", p1_params[m_tp_param1_idx].c_str())) {
+                for (int i = 0; i < (int)p1_params.size(); i++) {
+                    if (ImGui::Selectable(p1_params[i].c_str(), i == m_tp_param1_idx)) {
+                        m_tp_param1_idx = i;
+                        m_two_param_req.param1 = (i == 0) ? "" : p1_params[i];
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            if (m_two_param_req.bif_type == "hopf" || m_two_param_req.bif_type == "auto") {
+                ImGui::InputDouble("Bloch gamma (Hopf)", &m_two_param_req.bloch_gamma, 0.0, 0.0, "%.4g");
+            }
+            ImGui::InputDouble("Newton Tol##2p", &m_two_param_req.solve_tol, 0.0, 0.0, "%.2e");
+            ImGui::InputDouble("Mesh Error Tol (geps)##2p", &m_two_param_req.solve_geps, 0.0, 0.0, "%.2e");
+            ImGui::InputDouble("Min Damping##2p", &m_two_param_req.min_damp, 0.0, 0.0, "%.2e");
+            ImGui::InputInt("Max Newton Iters##2p", &m_two_param_req.max_iter);
+            ImGui::InputInt("Min Nodes##2p", &m_two_param_req.min_nodes);
+            ImGui::InputInt("Max Nodes##2p", &m_two_param_req.max_nodes);
+            ImGui::Checkbox("Adaptive Spatial Mesh##2p", &m_two_param_req.allow_adapt);
+            ImGui::Checkbox("Monitor Codim-2 Points##2p", &m_two_param_req.detect_codim2);
+            ImGui::Checkbox("Allow Wave Speed Sign Change##2p", &m_two_param_req.allow_speed_sign_change);
+            ImGui::InputText("Tag##2p", m_tp_tag_buf, sizeof(m_tp_tag_buf));
+            ImGui::InputText("Output Prefix##2p", m_tp_prefix_buf, sizeof(m_tp_prefix_buf));
+            ImGui::InputInt("OpenMP Threads (0=auto)##2p", &m_two_param_req.nthreads);
+        }
+
+        ImGui::Spacing();
+        ImGui::BeginDisabled(backend.isRunning() || !m_spec.is_compiled);
+        const char *btn_lbl = m_two_param_req.resume ? "Resume Two-Param Continuation" : "Run Two-Param Continuation";
+        if (ImGui::Button(btn_lbl, ImVec2(-1.0f, 0.0f))) {
+            m_two_param_req.spec_path = m_spec.spec_path;
+            m_two_param_req.tag = m_tp_tag_buf;
+            m_two_param_req.prefix = m_tp_prefix_buf;
+            m_two_param_req.branch_name = m_tp_branch_buf;
+            live.clear();
+            live.active = true;
+            live.branch_type = BranchType::bifurcation_2p;
+            live.label = fmt::format("2P {} ({})", m_two_param_req.bif_type, m_two_param_req.param2);
+            backend.submitTwoParam(m_two_param_req);
+        }
+        ImGui::EndDisabled();
+    }
+
     void ComputePanel::drawPostprocessTab(ComputeBackend &backend, const ArchiveDocument &doc)
     {
         if (doc.archives().empty()) {
@@ -661,6 +866,10 @@ namespace TWIST::Gui
             }
             if (ImGui::BeginTabItem("Hopf", nullptr, tab_flags(ComputeTab::hopf))) {
                 drawHopfTab(backend, live);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Two-Param", nullptr, tab_flags(ComputeTab::two_param))) {
+                drawTwoParamTab(backend, live);
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Postprocess", nullptr, tab_flags(ComputeTab::postprocess))) {

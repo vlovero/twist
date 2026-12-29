@@ -130,6 +130,17 @@ namespace TWIST::Gui
                             row("Period (T)", fmt::format("{:.8g}", br.period[idx]));
                             row("Amplitude (A)", fmt::format("{:.6e}", br.amplitude[idx]));
                         }
+                        if (br.info.type == BranchType::bifurcation_2p) {
+                            if (!br.info.bifurcation_type.empty()) {
+                                row("Bifurcation", br.info.bifurcation_type);
+                            }
+                            if (idx < (int)br.parameter2.size()) {
+                                row(br.info.parameter2_name.empty() ? "Parameter 2" : br.info.parameter2_name.c_str(), fmt::format("{:.8g}", br.parameter2[idx]));
+                            }
+                            if (br.info.bifurcation_type == "hopf" && idx < (int)br.omega.size()) {
+                                row("Omega", fmt::format("{:.8g}", br.omega[idx]));
+                            }
+                        }
                     }
                     if (selected_sol && selected_sol->nnodes > 0) {
                         row("Mesh Nodes", fmt::format("{}", selected_sol->nnodes));
@@ -140,16 +151,32 @@ namespace TWIST::Gui
                 // Quick XPPAUT-style workflow actions from the selected point
                 ImGui::Spacing();
                 ImGui::BeginDisabled(job_running);
-                if (br.info.type != BranchType::modulating) {
+                if (br.info.type == BranchType::bifurcation_2p) {
+                    if (ImGui::Button("Resume Two-Param From Here", ImVec2(-1.0f, 0.0f))) {
+                        actions.request_two_param_from_selection = true;
+                    }
+                    if (ImGui::Button("Simulate Solution", ImVec2(-1.0f, 0.0f))) {
+                        actions.request_simulate_selection = true;
+                    }
+                }
+                else if (br.info.type != BranchType::modulating) {
                     if (ImGui::Button("Continue From Here", ImVec2(-1.0f, 0.0f))) {
                         actions.request_continue_from_selection = true;
                     }
                     if (ImGui::Button("Simulate Solution", ImVec2(-1.0f, 0.0f))) {
                         actions.request_simulate_selection = true;
                     }
-                    if (idx < (int)br.solution_type.size() && (SolutionTypes)br.solution_type[idx] == SolutionTypes::torusPoint) {
-                        if (ImGui::Button("Branch Hopf From Here", ImVec2(-1.0f, 0.0f))) {
-                            actions.request_hopf_from_selection = true;
+                    if (idx < (int)br.solution_type.size()) {
+                        const SolutionTypes st = (SolutionTypes)br.solution_type[idx];
+                        if (st == SolutionTypes::torusPoint) {
+                            if (ImGui::Button("Branch Hopf From Here", ImVec2(-1.0f, 0.0f))) {
+                                actions.request_hopf_from_selection = true;
+                            }
+                        }
+                        if (st == SolutionTypes::saddleNode || st == SolutionTypes::torusPoint || st == SolutionTypes::branchPoint || st == SolutionTypes::periodDoubling) {
+                            if (ImGui::Button("Two-Param From Here", ImVec2(-1.0f, 0.0f))) {
+                                actions.request_two_param_from_selection = true;
+                            }
                         }
                     }
                 }

@@ -55,6 +55,15 @@ namespace TWIST
         int parent_index = -1;
         std::string directory;
         std::string cmdline;
+
+        // Two-parameter bifurcation metadata (BranchType::bifurcation_2p)
+        std::string bifurcation_type;
+        std::string parameter1_name;
+        std::string parameter2_name;
+        int parameter1_idx = -1;
+        int parameter2_idx = -1;
+        double bloch_gamma = 0.0;
+        std::string source_file;
     };
 
     /// @brief A single CLI provenance entry recorded in `/meta_data/history/`.
@@ -107,6 +116,10 @@ namespace TWIST
         double period = 0.0;
         double amplitude = 0.0;
         size_t nt = 0;
+        // Two-parameter bifurcation specific
+        double parameter2 = 0.0;
+        double omega = 0.0;
+        double g_abs = 0.0;
     };
 
     /// @brief Convert a BranchType enum to its canonical UTF-8 string name.

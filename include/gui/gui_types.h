@@ -19,7 +19,9 @@ namespace TWIST::Gui
         l2_norm,
         amplitude,
         period,
-        domain_length
+        domain_length,
+        parameter2,
+        omega
     };
 
     /// @brief Horizontal coordinate convention for wave profile plots.
@@ -46,6 +48,7 @@ namespace TWIST::Gui
         import_wave,
         steady_continuation,
         hopf_continuation,
+        two_param_continuation,
         postprocess,
         simulate
     };
@@ -70,6 +73,8 @@ namespace TWIST::Gui
         double amplitude = 0.0;
         double period = 0.0;
         double domain_length = 0.0;
+        double parameter2 = 0.0;
+        double omega = 0.0;
     };
 
     /// @brief Contiguous run of indices with uniform stability classification for segmented plotting.
@@ -98,6 +103,8 @@ namespace TWIST::Gui
         std::vector<double> period;
         std::vector<double> amplitude;
         std::vector<size_t> nt;
+        std::vector<double> parameter2;
+        std::vector<double> omega;
 
         // Lazily computed min/max instantaneous wave speed envelopes for modulating branches (--speed-extrema)
         bool has_speed_extrema = false;
@@ -122,6 +129,10 @@ namespace TWIST::Gui
                 return period;
             case DispersionYAxis::domain_length:
                 return domain_length;
+            case DispersionYAxis::parameter2:
+                return parameter2;
+            case DispersionYAxis::omega:
+                return omega;
             }
             return wave_speed;
         }
@@ -243,6 +254,8 @@ namespace TWIST::Gui
         std::vector<double> norm_l2;
         std::vector<double> period;
         std::vector<double> amplitude;
+        std::vector<double> parameter2;
+        std::vector<double> omega;
         std::vector<double> latest_x;
         std::vector<double> latest_u;
         size_t latest_node = 0;
@@ -257,6 +270,8 @@ namespace TWIST::Gui
             norm_l2.clear();
             period.clear();
             amplitude.clear();
+            parameter2.clear();
+            omega.clear();
             latest_x.clear();
             latest_u.clear();
             latest_node = 0;
@@ -275,6 +290,10 @@ namespace TWIST::Gui
                 return period;
             case DispersionYAxis::domain_length:
                 return domain_length;
+            case DispersionYAxis::parameter2:
+                return parameter2;
+            case DispersionYAxis::omega:
+                return omega;
             }
             return wave_speed;
         }
@@ -301,6 +320,10 @@ namespace TWIST::Gui
             return "Modulation Period (T)";
         case DispersionYAxis::domain_length:
             return "Domain Length (L)";
+        case DispersionYAxis::parameter2:
+            return "Parameter 2";
+        case DispersionYAxis::omega:
+            return "Hopf Frequency (omega)";
         }
         return "Wave Speed (c)";
     }
@@ -323,6 +346,18 @@ namespace TWIST::Gui
             return "NS";
         case SolutionTypes::standingWave:
             return "SW";
+        case SolutionTypes::cusp:
+            return "CP";
+        case SolutionTypes::bogdanovTakens:
+            return "BT";
+        case SolutionTypes::generalizedHopf:
+            return "GH";
+        case SolutionTypes::zeroHopf:
+            return "ZH";
+        case SolutionTypes::doubleHopf:
+            return "HH";
+        case SolutionTypes::foldFlip:
+            return "LPPD";
         default:
             return "";
         }

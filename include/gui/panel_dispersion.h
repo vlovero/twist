@@ -18,6 +18,11 @@ namespace TWIST::Gui
         {
             return m_y_axis;
         }
+        void setYAxis(DispersionYAxis axis)
+        {
+            m_y_axis = axis;
+            m_fit_next_frame = true;
+        }
         void requestAutoFit()
         {
             m_fit_next_frame = true;

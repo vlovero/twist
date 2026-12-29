@@ -239,6 +239,29 @@ namespace
         if (!branches.empty()) {
             print_branch_table(h5_file, ainfo, branches);
             for (const auto &br : branches) {
+                if (br.type == TWIST::BranchType::bifurcation_2p) {
+                    std::string p2range = "-";
+                    if (br.format == TWIST::ArchiveFormat::multi_branch_v2 && br.nsolutions > 0) {
+                        H5::Group bg = TWIST::open_branch_group(h5_file, br);
+                        if (bg.nameExists("summary") && bg.openGroup("summary").nameExists("parameter2")) {
+                            H5::Group sg = bg.openGroup("summary");
+                            double *p2v = nullptr;
+                            size_t n2 = 0;
+                            deserialize(sg, "parameter2", p2v, n2);
+                            double lo = std::numeric_limits<double>::infinity();
+                            double hi = -std::numeric_limits<double>::infinity();
+                            for (size_t i = 0; i < n2; i++) {
+                                lo = std::min(lo, p2v[i]);
+                                hi = std::max(hi, p2v[i]);
+                            }
+                            free(p2v);
+                            if (std::isfinite(lo) && std::isfinite(hi)) {
+                                p2range = fmt::format("[{:.4g}, {:.4g}]", lo, hi);
+                            }
+                        }
+                    }
+                    fmt::println("\n2-Param '{}' ({}): {} vs {} ({}), gamma={:.4g}", br.name, br.bifurcation_type.empty() ? "fold" : br.bifurcation_type, br.parameter1_name, br.parameter2_name, p2range, br.bloch_gamma);
+                }
                 if (br.type == TWIST::BranchType::pulse) {
                     fmt::println("\nPulse branch '{}': boundary={} ({}), target eps=({:.6g}, {:.6g})", br.name, br.boundary_type.empty() ? "projection" : br.boundary_type, br.free_length ? "Free-L" : "Fixed-L", br.eps0_target, br.eps1_target);
                     if (br.nsolutions > 0) {

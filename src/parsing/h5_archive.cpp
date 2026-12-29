@@ -109,6 +109,11 @@ namespace TWIST
                 create_extendable_1d<double>(summary, "amplitude");
                 create_extendable_1d<size_t>(summary, "nt");
             }
+            else if (btype == BranchType::bifurcation_2p) {
+                create_extendable_1d<double>(summary, "parameter2");
+                create_extendable_1d<double>(summary, "omega");
+                create_extendable_1d<double>(summary, "g_abs");
+            }
         }
 
         void copy_v1_solution_to_v2(const H5::Group &src_sol, H5::Group &dst_sol, BranchType btype, size_t node, size_t nstages, int cont_param_idx, double full_L0)
@@ -363,6 +368,8 @@ namespace TWIST
             return "pulse";
         case BranchType::modulating:
             return "modulating";
+        case BranchType::bifurcation_2p:
+            return "bifurcation_2p";
         }
         return "periodic";
     }
@@ -378,6 +385,9 @@ namespace TWIST
         if (name == "modulating" || name == "hopf") {
             return BranchType::modulating;
         }
+        if (name == "bifurcation_2p" || name == "two_param") {
+            return BranchType::bifurcation_2p;
+        }
         return BranchType::periodic;
     }
 
@@ -389,7 +399,7 @@ namespace TWIST
 
     std::string solution_type_legend()
     {
-        return "0:regular,1:saddleNode,2:branchPoint,3:torusPoint,4:foldPeriodic,5:periodDoubling,6:neimarkSacker,7:standingWave";
+        return "0:regular,1:saddleNode,2:branchPoint,3:torusPoint,4:foldPeriodic,5:periodDoubling,6:neimarkSacker,7:standingWave,8:cusp,9:bogdanovTakens,10:generalizedHopf,11:zeroHopf,12:doubleHopf,13:foldFlip";
     }
 
     std::string find_spec_file_from_v1_meta(const H5::Group &meta_group)
@@ -814,6 +824,27 @@ namespace TWIST
                 }
                 if (bg.attrExists("cmdline")) {
                     bi.cmdline = read_attr_str(bg, "cmdline");
+                }
+                if (bg.attrExists("bifurcation_type")) {
+                    bi.bifurcation_type = read_attr_str(bg, "bifurcation_type");
+                }
+                if (bg.attrExists("parameter1_name")) {
+                    bi.parameter1_name = read_attr_str(bg, "parameter1_name");
+                }
+                if (bg.attrExists("parameter2_name")) {
+                    bi.parameter2_name = read_attr_str(bg, "parameter2_name");
+                }
+                if (bg.attrExists("parameter1_idx")) {
+                    read_attr<int>(bg, "parameter1_idx", bi.parameter1_idx);
+                }
+                if (bg.attrExists("parameter2_idx")) {
+                    read_attr<int>(bg, "parameter2_idx", bi.parameter2_idx);
+                }
+                if (bg.attrExists("bloch_gamma")) {
+                    read_attr<double>(bg, "bloch_gamma", bi.bloch_gamma);
+                }
+                if (bg.attrExists("source_file")) {
+                    bi.source_file = read_attr_str(bg, "source_file");
                 }
                 if (bg.nameExists("discretization")) {
                     H5::Group dg = bg.openGroup("discretization");
@@ -1278,6 +1309,11 @@ namespace TWIST
             append_extendable_1d<double>(summary, "amplitude", step.amplitude);
             append_extendable_1d<size_t>(summary, "nt", step.nt);
         }
+        else if (btype == BranchType::bifurcation_2p) {
+            append_extendable_1d<double>(summary, "parameter2", step.parameter2);
+            append_extendable_1d<double>(summary, "omega", step.omega);
+            append_extendable_1d<double>(summary, "g_abs", step.g_abs);
+        }
 
         size_t nsol = 0;
         if (branch_grp.attrExists("nsolutions")) {
@@ -1385,6 +1421,20 @@ namespace TWIST
                     }
                     if (sg.attrExists("eps1")) {
                         read_attr<double>(sg, "eps1", step.eps1);
+                    }
+                }
+                else if (btype == BranchType::bifurcation_2p) {
+                    if (sg.attrExists("parameter2")) {
+                        read_attr<double>(sg, "parameter2", step.parameter2);
+                    }
+                    if (sg.attrExists("omega")) {
+                        read_attr<double>(sg, "omega", step.omega);
+                    }
+                    if (sg.nameExists("bif_info")) {
+                        H5::Group bifg = sg.openGroup("bif_info");
+                        if (bifg.attrExists("g_abs")) {
+                            read_attr<double>(bifg, "g_abs", step.g_abs);
+                        }
                     }
                 }
             }

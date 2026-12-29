@@ -82,7 +82,7 @@ namespace TWIST
         g(Y, Yold, Ypold, out);
     }
 
-    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_handle(collocator.m_handle), m_standing_wave(collocator.m_standing_wave), m_sw_ctx(collocator.m_sw_ctx), m_linear_solver(collocator.m_linear_solver)
+    Collocator::Collocator(const Collocator &collocator) : c_nstages(collocator.c_nstages), c_A(collocator.c_A), c_b(collocator.c_b), c_c(collocator.c_c), c_P(collocator.c_P), c_chat(collocator.c_chat), m_func(collocator.m_func), m_fjac(collocator.m_fjac), m_pjac(collocator.m_pjac), m_node(collocator.m_node), m_nnodes(collocator.m_nnodes), m_np(collocator.m_np), m_nparam(collocator.m_nparam), m_diffusion(collocator.m_diffusion), m_spatial_period(collocator.m_spatial_period), m_model_meta(collocator.m_model_meta), m_handle(collocator.m_handle), m_standing_wave(collocator.m_standing_wave), m_sw_ctx(collocator.m_sw_ctx), m_linear_solver(collocator.m_linear_solver)
     {
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = collocator.m_pmask[i];
@@ -132,6 +132,7 @@ namespace TWIST
         m_standing_wave = other.m_standing_wave;
         m_sw_ctx = other.m_sw_ctx;
         m_linear_solver = other.m_linear_solver;
+        m_model_meta = other.m_model_meta;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -1883,6 +1884,7 @@ namespace TWIST
         m_standing_wave = other.m_standing_wave;
         m_sw_ctx = other.m_sw_ctx;
         m_linear_solver = other.m_linear_solver;
+        m_model_meta = other.m_model_meta;
 
         for (size_t i = 0; i < pulse_max_nparam; i++) {
             m_pmask[i] = other.m_pmask[i];
@@ -3289,6 +3291,57 @@ namespace TWIST
         return c_nstages;
     }
 
+    size_t Collocator::getNP() const
+    {
+        return m_np;
+    }
+
+    int Collocator::spsParamIndex() const
+    {
+#ifdef TEST_WAVE_NUMBER_PARAM
+        return (m_np >= 2) ? (int)(m_np - 2) : -1;
+#else
+        return (m_np >= 1) ? (int)(m_np - 1) : -1;
+#endif
+    }
+
+    void Collocator::evaluateSteadyResidual(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) residual, RP(T) yp) const
+    {
+        evaluateResidual(Y, Yold, Ypold, p, residual, yp);
+    }
+
+    void Collocator::computePhaseRow(const RP(T) Ypold, RP(T) phase_row) const
+    {
+        const size_t n = m_nnodes - 1;
+        const size_t s = c_nstages;
+        const size_t m = m_node;
+        const size_t N_sys = getNumberOfUnknowns(m_nnodes, s, m, 0);
+        memset(phase_row, 0, N_sys * sizeof(T));
+        for (size_t k = 0; k < n; k++) {
+            const size_t stride_k = m * (s + 1) * k;
+            const T hk = m_h[k];
+            for (size_t i = 0; i < s; i++) {
+                const size_t stride_i = m * (i + 1);
+                const T w = hk * c_b[i];
+                for (size_t j = 0; j < m; j++) {
+                    const size_t l = stride_k + stride_i + j;
+                    phase_row[l] = w * Ypold[l];
+                }
+            }
+        }
+    }
+
+    void Collocator::computeYpPublic(const RP(T) Y, const RP(T) p, RP(T) yp_out) const
+    {
+        computeYp(Y, p, m_h, m_nnodes, yp_out);
+    }
+
+    void Collocator::adaptGridPublic(const T eps, const size_t min_nnodes, const size_t max_nnodes, const bool small_change)
+    {
+        computeYp(m_state_curr, m_p, m_h, m_nnodes, m_ypold);
+        adaptGrid(eps, min_nnodes, max_nnodes, small_change);
+    }
+
     size_t Collocator::getNode() const
     {
         return m_node;
@@ -3507,12 +3560,27 @@ namespace TWIST
         return m_t;
     }
 
+    const T *Collocator::t() const
+    {
+        return m_t;
+    }
+
     T *Collocator::h()
     {
         return m_h;
     }
 
+    const T *Collocator::h() const
+    {
+        return m_h;
+    }
+
     T *Collocator::y()
+    {
+        return m_state_curr;
+    }
+
+    const T *Collocator::y() const
     {
         return m_state_curr;
     }

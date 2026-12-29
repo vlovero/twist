@@ -19,6 +19,7 @@
 #include "cli/cli_simulate.h"
 #include "cli/cli_solve.h"
 #include "cli/cli_tools.h"
+#include "cli/cli_two_param.h"
 #include "cli/cli_visualize.h"
 #ifdef TWIST_WITH_GUI
 #include "cli/cli_gui.h"
@@ -37,6 +38,7 @@ struct TWISTArgs : public argparse::Args
     SolveArgs &solve_args = subcommand("solve");
     ContinuationArgs &continuation_args = subcommand("continuation");
     HopfArgs &hopf_args = subcommand("hopf");
+    TwoParamArgs &two_param_args = subcommand("two-param");
     PostprocessArgs &postprocess_args = subcommand("postprocess");
     VisualizeArgs &visualize_args = subcommand("visualize");
     InfoArgs &info_args = subcommand("info");

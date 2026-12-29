@@ -15,6 +15,7 @@ set(TWIST_TEST_LIB_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/simulation/suite_radau_dg_sim.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/bifurcation/suite_standing_wave.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/bifurcation/suite_bp_pd.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/bifurcation/suite_bifcont_2p.cpp"
 )
 
 if(WITH_LOCAL_CONTINUATION)

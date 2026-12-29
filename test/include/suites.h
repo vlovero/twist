@@ -34,6 +34,9 @@ namespace TWIST::Tests
     /// @brief Branch-point, period-doubling, saddle-node negative control, and twist info Hopf suite.
     TestSuite make_bp_pd_suite();
 
+    /// @brief Two-parameter codimension-1 bifurcation continuation suite.
+    TestSuite make_bifcont_2p_suite();
+
 #ifdef TWIST_INCLUDE_LOCAL_CONTINUATION
     /// @brief Local ODE equilibrium and limit-cycle continuation suite.
     TestSuite make_local_cont_suite();

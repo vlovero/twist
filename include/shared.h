@@ -32,6 +32,7 @@ typedef void (*func_t)(const double *z, const double *p, double *out);
 typedef void (*pjac_t)(const double *z, const double *p, const int *pmask, const int nparam, double *out);
 typedef void (*fpjac_t)(const double *z, const double *p, const int *pmask, const int nparam, double *out);
 typedef void (*fhess_vec_t)(const double *z, const double *p, const double *v, double *out);
+typedef void (*fcpjac_t)(const double *z, const double *p, const int *pmask, const int nparam, double *out);
 
 
 namespace TWIST
@@ -51,7 +52,8 @@ namespace TWIST
         preprocess,
         simulation,
         hopf_continuation,
-        pulse_continuation
+        pulse_continuation,
+        bifurcation_continuation
     };
 
     /// @brief HDF5 continuation archive layout version.
@@ -67,7 +69,8 @@ namespace TWIST
         periodic = 0,
         standing,
         pulse,
-        modulating
+        modulating,
+        bifurcation_2p
     };
 
     enum SolutionTypes : uint64_t
@@ -79,7 +82,13 @@ namespace TWIST
         foldPeriodic,
         periodDoubling,
         neimarkSacker,
-        standingWave
+        standingWave,
+        cusp,
+        bogdanovTakens,
+        generalizedHopf,
+        zeroHopf,
+        doubleHopf,
+        foldFlip
     };
 
     struct ContinuationBounds

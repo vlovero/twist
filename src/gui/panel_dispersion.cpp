@@ -37,6 +37,10 @@ namespace TWIST::Gui
                 return m.period;
             case DispersionYAxis::domain_length:
                 return m.domain_length;
+            case DispersionYAxis::parameter2:
+                return m.parameter2;
+            case DispersionYAxis::omega:
+                return m.omega;
             }
             return m.wave_speed;
         }
@@ -94,7 +98,7 @@ namespace TWIST::Gui
         // Top toolbar
         ImGui::SetNextItemWidth(190.0f);
         if (ImGui::BeginCombo("Y-Axis", dispersion_y_axis_label(m_y_axis))) {
-            const DispersionYAxis all_axes[] = { DispersionYAxis::wave_speed, DispersionYAxis::l2_norm, DispersionYAxis::amplitude, DispersionYAxis::period, DispersionYAxis::domain_length };
+            const DispersionYAxis all_axes[] = { DispersionYAxis::wave_speed, DispersionYAxis::l2_norm, DispersionYAxis::amplitude, DispersionYAxis::period, DispersionYAxis::domain_length, DispersionYAxis::parameter2, DispersionYAxis::omega };
             for (auto ax : all_axes) {
                 const bool is_sel = (ax == m_y_axis);
                 if (ImGui::Selectable(dispersion_y_axis_label(ax), is_sel)) {
@@ -134,6 +138,14 @@ namespace TWIST::Gui
             ImGui::SameLine();
             if (live.branch_type == BranchType::modulating && !live.amplitude.empty()) {
                 ImGui::TextColored(ImVec4(0.18f, 0.92f, 0.62f, 1.0f), "Live: %zu pts | p=%.5g | c=%.5g | A=%.2e | T=%.4g", live.parameter.size(), live.parameter.back(), live.wave_speed.back(), live.amplitude.back(), live.period.back());
+            }
+            else if (live.branch_type == BranchType::bifurcation_2p && !live.parameter2.empty()) {
+                if (!live.omega.empty() && live.omega.back() > 0.0) {
+                    ImGui::TextColored(ImVec4(0.18f, 0.92f, 0.62f, 1.0f), "Live 2P: %zu pts | p1=%.5g | p2=%.5g | w=%.5g", live.parameter.size(), live.parameter.back(), live.parameter2.back(), live.omega.back());
+                }
+                else {
+                    ImGui::TextColored(ImVec4(0.18f, 0.92f, 0.62f, 1.0f), "Live 2P: %zu pts | p1=%.5g | p2=%.5g | c=%.5g", live.parameter.size(), live.parameter.back(), live.parameter2.back(), live.wave_speed.back());
+                }
             }
             else {
                 ImGui::TextColored(ImVec4(0.18f, 0.92f, 0.62f, 1.0f), "Live: %zu pts | p=%.5g | c=%.5g", live.parameter.size(), live.parameter.back(), live.wave_speed.back());

@@ -2,14 +2,12 @@
 #include "libloader.h"
 #include <filesystem>
 #include <stdexcept>
-#ifdef TWIST_INCLUDE_TRAVELING_PULSE
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "symengine/derivative.h"
 #include "symengine/visitor.h"
 #pragma GCC diagnostic pop
-#endif
 
 
 #ifdef USE_BETTER_AUX
@@ -106,9 +104,9 @@ extern "C" {{
     {{
         {const_decls_ode}
         {transforms}
-        for (int i = 0; i < nparam; i++) {{
-            int k = pmask[i];
-            switch (k) {{
+        for (int __twist_i = 0; __twist_i < nparam; __twist_i++) {{
+            int __twist_k = pmask[__twist_i];
+            switch (__twist_k) {{
                 {rhs_pjac_ode}
             }}
         }}
@@ -132,13 +130,13 @@ extern "C" {{
     {{
         {const_decls}
         {transforms}
-        for (int i = 0; i < nparam; i++) {{
-            int k = pmask[i];
-            switch (k) {{
+        for (int __twist_i = 0; __twist_i < nparam; __twist_i++) {{
+            int __twist_k = pmask[__twist_i];
+            switch (__twist_k) {{
                 {rhs_pjac}
             }}
         }}
-    }}{pulse_funcs}
+    }}{second_deriv_funcs}
 }}
 )";
 
@@ -282,20 +280,19 @@ std::string generate_fjac_code(const SymEngine::DenseMatrix &jac)
     return stream.str();
 }
 
-#ifdef TWIST_INCLUDE_TRAVELING_PULSE
-constexpr std::string_view pulse_funcs_template = R"(
+constexpr std::string_view second_deriv_funcs_template = R"(
 
     void fpjac(const double *__dummy1, const double *__dummy2, const int *pmask, const int nparam, double *__dummy_result)
     {{
         {const_decls}
         {transforms}
-        for (int i = 0; i < nparam; i++) {{
-            int k = pmask[i];
-            double *__fpjac_blk = &__dummy_result[(unsigned long)i * {node2}];
+        for (int __twist_i = 0; __twist_i < nparam; __twist_i++) {{
+            int __twist_k = pmask[__twist_i];
+            double *__fpjac_blk = &__dummy_result[(unsigned long)__twist_i * {node2}];
             for (unsigned int __fpjac_z = 0; __fpjac_z < {node2}; __fpjac_z++) {{
                 __fpjac_blk[__fpjac_z] = 0.0;
             }}
-            switch (k) {{
+            switch (__twist_k) {{
                 {rhs_fpjac}
             }}
         }}
@@ -306,7 +303,54 @@ constexpr std::string_view pulse_funcs_template = R"(
         {const_decls}
         {transforms}
         {rhs_fhess_vec}
+    }}
+
+    void fcpjac(const double *__dummy1, const double *__dummy2, const int *pmask, const int nparam, double *__dummy_result)
+    {{
+        {const_decls}
+        {transforms}
+        for (int __twist_i = 0; __twist_i < nparam; __twist_i++) {{
+            int __twist_k = pmask[__twist_i];
+            double *__fcpjac_blk = &__dummy_result[(unsigned long)__twist_i * {node}];
+            for (unsigned int __fcpjac_z = 0; __fcpjac_z < {node}; __fcpjac_z++) {{
+                __fcpjac_blk[__fcpjac_z] = 0.0;
+            }}
+            switch (__twist_k) {{
+                {rhs_fcpjac}
+            }}
+        }}
     }})";
+
+std::string generate_fcpjac_code(const SymEngine::DenseMatrix &pjac, const SymEngine::DenseMatrix &params_sym)
+{
+    std::stringstream stream;
+    const unsigned int m = pjac.nrows();
+
+    std::vector<SymEngine::set_basic> fc_syms(m);
+    for (unsigned int r = 0; r < m; r++) {
+        fc_syms[r] = SymEngine::free_symbols(*pjac.get(r, 0));
+    }
+
+    stream << fmt::format("{:{}s}case {}:\n", "", 0, -1);
+    stream << fmt::format("{:20s}break;\n", "");
+
+    for (unsigned int i = 0; i < params_sym.nrows(); i++) {
+        const auto param_sym = params_sym.get(i, 0);
+        stream << fmt::format("{:{}s}case {}:\n", "", 16, i);
+        for (unsigned int r = 0; r < m; r++) {
+            if (fc_syms[r].find(param_sym) == fc_syms[r].end()) {
+                continue;
+            }
+            const auto deriv = SymEngine::sdiff(pjac.get(r, 0), param_sym);
+            if (SymEngine::eq(*deriv, *SymEngine::zero)) {
+                continue;
+            }
+            stream << fmt::format("{:20s}__fcpjac_blk[{}] = {};\n", "", r, SymEngine::cxxcode(SymEngine::Expression{ deriv }));
+        }
+        stream << fmt::format("{:20s}break;\n", "");
+    }
+    return stream.str();
+}
 
 std::string generate_fpjac_code(const SymEngine::DenseMatrix &J, const std::vector<SymEngine::set_basic> &entry_syms, const SymEngine::DenseMatrix &params_sym)
 {
@@ -375,7 +419,6 @@ std::string generate_fhess_vec_code(const SymEngine::DenseMatrix &J, const std::
     }
     return stream.str();
 }
-#endif
 
 void generate_hjac_code(std::stringstream &stream, const int hess_num, const SymEngine::DenseMatrix &jac)
 {
@@ -392,14 +435,14 @@ std::string generate_pjac_code(const SymEngine::DenseMatrix &pjac)
     std::stringstream stream;
     stream << fmt::format("{:{}s}case {}:\n", "", 0, -1);
     for (unsigned int j = 0; j < pjac.nrows(); j++) {
-        stream << fmt::format("{:20s}__dummy_result[{} * nparam + i] = {};\n", "", j, 0.0);
+        stream << fmt::format("{:20s}__dummy_result[{} * nparam + __twist_i] = {};\n", "", j, 0.0);
     }
     stream << fmt::format("{:20s}break;\n", "");
 
     for (unsigned int i = 0; i < pjac.ncols(); i++) {
         stream << fmt::format("{:{}s}case {}:\n", "", 16, i);
         for (unsigned int j = 0; j < pjac.nrows(); j++) {
-            stream << fmt::format("{:20s}__dummy_result[{} * nparam + i] = {};\n", "", j, SymEngine::cxxcode(SymEngine::Expression{ pjac.get(j, i) }));
+            stream << fmt::format("{:20s}__dummy_result[{} * nparam + __twist_i] = {};\n", "", j, SymEngine::cxxcode(SymEngine::Expression{ pjac.get(j, i) }));
         }
         stream << fmt::format("{:20s}break;\n", "");
     }
@@ -598,8 +641,7 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
     auto rhs_pjac = generate_pjac_code(pjac);
     auto transforms_code = generate_transform_code(transforms);
 
-    std::string pulse_funcs_code;
-#ifdef TWIST_INCLUDE_TRAVELING_PULSE
+    std::string second_deriv_funcs_code;
     {
         const unsigned int m = J.nrows();
         std::vector<SymEngine::set_basic> entry_syms(m * m);
@@ -617,11 +659,11 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
         }
         auto rhs_fpjac = generate_fpjac_code(J, entry_syms, params_sym);
         auto rhs_fhess_vec = generate_fhess_vec_code(J, entry_syms, extended_vars, var_scales);
-        pulse_funcs_code = fmt::format(pulse_funcs_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("node2", m * m), fmt::arg("rhs_fpjac", rhs_fpjac), fmt::arg("rhs_fhess_vec", rhs_fhess_vec));
+        auto rhs_fcpjac = generate_fcpjac_code(pjac, params_sym);
+        second_deriv_funcs_code = fmt::format(second_deriv_funcs_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("node", m), fmt::arg("node2", m * m), fmt::arg("rhs_fpjac", rhs_fpjac), fmt::arg("rhs_fhess_vec", rhs_fhess_vec), fmt::arg("rhs_fcpjac", rhs_fcpjac));
     }
-#endif
 
-    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode), fmt::arg("pulse_funcs", pulse_funcs_code));
+    return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode), fmt::arg("second_deriv_funcs", second_deriv_funcs_code));
 }
 
 void compile_model(const char *path, const char *compiler, const bool source_only)

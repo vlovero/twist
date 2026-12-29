@@ -19,6 +19,7 @@ _twist() {
                 "solve:Solve for initial traveling wave"
                 "continuation:Perform continuation"
                 "hopf:Continue modulating waves from Hopf points"
+                "two-param:Continue codimension-1 bifurcation points in two parameters"
                 "postprocess:Postprocess continuation data"
                 "visualize:Visualize continuation data"
                 "gui:Launch the native TWIST graphical user interface"
@@ -179,6 +180,43 @@ _twist() {
                         '(-v --verbose)'{-v,--verbose}'[print Newton/GMRES/adaptation diagnostics]' \
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
                         '--prefix=[output directory prefix]:prefix:_files -/' \
+                        '1:model:_files'
+                    ;;
+                two-param)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show help message]' \
+                        '*--from-data=[1-param continuation HDF5 file and bifurcation index]:data:_files' \
+                        '*--resume=[resume an existing 2-param bifurcation branch]:resume_data:_files' \
+                        '--parameter-set=[which parameter set to use]:parameter_set:' \
+                        '--type=[codim-1 bifurcation type]:type:(auto fold hopf pd bp)' \
+                        '--param1=[first continuation parameter name]:param1:' \
+                        '--param2=[second continuation parameter name]:param2:' \
+                        '--p1min=[minimum parameter 1 value]:p1min:' \
+                        '--p1max=[maximum parameter 1 value]:p1max:' \
+                        '--p2min=[minimum parameter 2 value]:p2min:' \
+                        '--p2max=[maximum parameter 2 value]:p2max:' \
+                        '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
+                        '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
+                        '--ds=[initial continuation step size]:ds:' \
+                        '--dsmin=[minimum continuation step size]:dsmin:' \
+                        '--dsmax=[maximum continuation step size]:dsmax:' \
+                        '--max-steps=[maximum number of continuation steps]:max_steps:' \
+                        '--solve-tol=[Newton residual tolerance]:solve_tol:' \
+                        '--solve-geps=[spatial mesh adaptation error tolerance]:solve_geps:' \
+                        '--solve-min-damp=[minimum Newton damping factor]:min_damp:' \
+                        '--solve-max-iter=[maximum Newton iterations]:max_iter:' \
+                        '--min-nodes=[minimum spatial mesh nodes]:min_nodes:' \
+                        '--max-nodes=[maximum spatial mesh nodes]:max_nodes:' \
+                        '--no-adapt[disable adaptive spatial mesh refinement]' \
+                        '--gamma=[Bloch phase shift for Hopf continuation]:gamma:' \
+                        '--allow-speed-sign-change[do not stop if wave speed crosses zero]' \
+                        '--no-codim2[disable codimension-2 monitoring]' \
+                        '--nthreads=[number of OpenMP threads]:nthreads:' \
+                        '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
+                        '--prefix=[output directory prefix]:prefix:_files -/' \
+                        '--branch-name=[explicit branch name]:branch_name:' \
+                        '(-v --verbose)'{-v,--verbose}'[print per-step Newton diagnostics]' \
+                        '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
                         '1:model:_files'
                     ;;
                 postprocess)
@@ -445,6 +483,43 @@ _twist() {
                         '(-v --verbose)'{-v,--verbose}'[print Newton iterations during continuation]' \
                         '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
                         '--prefix=[output directory prefix]:prefix:_files -/' \
+                        '1:model:_files'
+                    ;;
+                two-param)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show help message]' \
+                        '*--from-data=[1-param continuation HDF5 file and bifurcation index]:data:_files' \
+                        '*--resume=[resume an existing 2-param bifurcation branch]:resume_data:_files' \
+                        '--parameter-set=[which parameter set to use]:parameter_set:' \
+                        '--type=[codim-1 bifurcation type]:type:(auto fold hopf pd bp)' \
+                        '--param1=[first continuation parameter name]:param1:' \
+                        '--param2=[second continuation parameter name]:param2:' \
+                        '--p1min=[minimum parameter 1 value]:p1min:' \
+                        '--p1max=[maximum parameter 1 value]:p1max:' \
+                        '--p2min=[minimum parameter 2 value]:p2min:' \
+                        '--p2max=[maximum parameter 2 value]:p2max:' \
+                        '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
+                        '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
+                        '--ds=[initial continuation step size]:ds:' \
+                        '--dsmin=[minimum continuation step size]:dsmin:' \
+                        '--dsmax=[maximum continuation step size]:dsmax:' \
+                        '--max-steps=[maximum number of continuation steps]:max_steps:' \
+                        '--solve-tol=[Newton residual tolerance]:solve_tol:' \
+                        '--solve-geps=[spatial mesh adaptation error tolerance]:solve_geps:' \
+                        '--solve-min-damp=[minimum Newton damping factor]:min_damp:' \
+                        '--solve-max-iter=[maximum Newton iterations]:max_iter:' \
+                        '--min-nodes=[minimum spatial mesh nodes]:min_nodes:' \
+                        '--max-nodes=[maximum spatial mesh nodes]:max_nodes:' \
+                        '--no-adapt[disable adaptive spatial mesh refinement]' \
+                        '--gamma=[Bloch phase shift for Hopf continuation]:gamma:' \
+                        '--allow-speed-sign-change[do not stop if wave speed crosses zero]' \
+                        '--no-codim2[disable codimension-2 monitoring]' \
+                        '--nthreads=[number of OpenMP threads]:nthreads:' \
+                        '(-t --tag)'{-t,--tag}'=[tag for output file]:tag:' \
+                        '--prefix=[output directory prefix]:prefix:_files -/' \
+                        '--branch-name=[explicit branch name]:branch_name:' \
+                        '(-v --verbose)'{-v,--verbose}'[print per-step Newton diagnostics]' \
+                        '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
                         '1:model:_files'
                     ;;
                 gui)

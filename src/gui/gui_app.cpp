@@ -412,6 +412,11 @@ namespace TWIST::Gui
             m_live.norm_l2.push_back(ev.norm_l2);
             m_live.period.push_back(ev.period);
             m_live.amplitude.push_back(ev.amplitude);
+            m_live.parameter2.push_back(ev.parameter2);
+            m_live.omega.push_back(ev.omega);
+            if (ev.branch_type == BranchType::bifurcation_2p && m_live.parameter.size() == 1 && m_dispersion.yAxis() != DispersionYAxis::parameter2 && m_dispersion.yAxis() != DispersionYAxis::omega) {
+                m_dispersion.setYAxis(DispersionYAxis::parameter2);
+            }
             if (!ev.x.empty() && !ev.u.empty() && ev.node > 0) {
                 m_live.latest_x = std::move(ev.x);
                 m_live.latest_u = std::move(ev.u);
@@ -425,8 +430,11 @@ namespace TWIST::Gui
             if (res.kind == JobKind::build_model) {
                 m_compute.refreshModelCompiledStatus();
             }
-            if (res.kind == JobKind::steady_continuation || res.kind == JobKind::hopf_continuation) {
+            if (res.kind == JobKind::steady_continuation || res.kind == JobKind::hopf_continuation || res.kind == JobKind::two_param_continuation) {
                 m_live.clear();
+            }
+            if (res.kind == JobKind::two_param_continuation && res.final_state == JobState::completed) {
+                m_dispersion.setYAxis(DispersionYAxis::parameter2);
             }
             if (!res.output_archive_path.empty() && std::filesystem::exists(res.output_archive_path)) {
                 std::string err;
@@ -547,6 +555,9 @@ namespace TWIST::Gui
             }
             if (exp_act.request_hopf_from_selection) {
                 m_compute.prefillHopfFromSelection(m_doc, m_selection);
+            }
+            if (exp_act.request_two_param_from_selection) {
+                m_compute.prefillTwoParamFromSelection(m_doc, m_selection);
             }
             if (exp_act.request_simulate_selection) {
                 m_compute.prefillSimulateFromSelection(m_doc, m_selection);

@@ -127,6 +127,44 @@ namespace TWIST::Gui
         std::string branch_name;
     };
 
+    /// @brief Request parameters for two-parameter continuation of codimension-1 bifurcations.
+    struct TwoParamRequest
+    {
+        std::string spec_path;
+        std::string parameter_set = "default";
+        std::string source_h5;
+        std::string source_branch;
+        int source_index = 0;
+        bool resume = false;
+        std::string bif_type = "auto"; ///< "auto", "fold", "hopf", "pd", "bp"
+        std::string param1;            ///< Empty = auto-infer from HDF5
+        std::string param2;            ///< Required for fresh run; optional override on resume
+        double p1min = 0.0;
+        double p1max = 5.0;
+        double p2min = 0.0;
+        double p2max = 5.0;
+        double ds = 1e-2;
+        double dsmin = 1e-6;
+        double dsmax = 1e-1;
+        int max_steps = 500;
+        bool forward = true;
+        bool backward = false;
+        double bloch_gamma = 0.0;
+        double solve_tol = 0.0;
+        double solve_geps = 1e-12;
+        double min_damp = 3.0517578125e-5; ///< 0.5^15
+        int max_iter = 100;
+        int min_nodes = 20;
+        int max_nodes = -1;
+        bool allow_adapt = true;
+        bool allow_speed_sign_change = false;
+        bool detect_codim2 = true;
+        int nthreads = 0;
+        std::string tag = "gui";
+        std::string prefix = ".cache/continuation_data";
+        std::string branch_name;
+    };
+
     /// @brief Request parameters for postprocessing spectra, Floquet multipliers, and bifurcations.
     struct PostprocessRequest
     {
@@ -188,6 +226,7 @@ namespace TWIST::Gui
         virtual bool submitInitialize(const InitializeRequest &req) = 0;
         virtual bool submitContinuation(const ContinuationRequest &req) = 0;
         virtual bool submitHopf(const HopfRequest &req) = 0;
+        virtual bool submitTwoParam(const TwoParamRequest &req) = 0;
         virtual bool submitPostprocess(const PostprocessRequest &req) = 0;
         virtual bool submitSimulate(const SimulateRequest &req) = 0;
 
@@ -214,6 +253,7 @@ namespace TWIST::Gui
         bool submitInitialize(const InitializeRequest &req) override;
         bool submitContinuation(const ContinuationRequest &req) override;
         bool submitHopf(const HopfRequest &req) override;
+        bool submitTwoParam(const TwoParamRequest &req) override;
         bool submitPostprocess(const PostprocessRequest &req) override;
         bool submitSimulate(const SimulateRequest &req) override;
 

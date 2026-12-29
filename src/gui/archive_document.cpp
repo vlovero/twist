@@ -283,6 +283,8 @@ namespace TWIST::Gui
                 m.domain_length = br.domain_length[i];
                 m.amplitude = (i < (int)br.amplitude.size()) ? br.amplitude[i] : 0.0;
                 m.period = (i < (int)br.period.size()) ? br.period[i] : 0.0;
+                m.parameter2 = (i < (int)br.parameter2.size()) ? br.parameter2[i] : 0.0;
+                m.omega = (i < (int)br.omega.size()) ? br.omega[i] : 0.0;
                 br.markers.push_back(m);
             }
         }
@@ -300,6 +302,8 @@ namespace TWIST::Gui
         out.period.clear();
         out.amplitude.clear();
         out.nt.clear();
+        out.parameter2.clear();
+        out.omega.clear();
 
         const size_t nsol = binfo.nsolutions;
         if (nsol == 0) {
@@ -337,11 +341,26 @@ namespace TWIST::Gui
                         if (!read_1d_dataset<size_t>(summary, "nt", out.nt) || out.nt.size() != nsol) {
                             out.nt.assign(nsol, 0);
                         }
+                        out.parameter2.assign(nsol, 0.0);
+                        out.omega.assign(nsol, 0.0);
+                    }
+                    else if (binfo.type == BranchType::bifurcation_2p) {
+                        out.period.assign(nsol, 0.0);
+                        out.amplitude.assign(nsol, 0.0);
+                        out.nt.assign(nsol, 0);
+                        if (!read_1d_dataset<double>(summary, "parameter2", out.parameter2) || out.parameter2.size() != nsol) {
+                            out.parameter2.assign(nsol, 0.0);
+                        }
+                        if (!read_1d_dataset<double>(summary, "omega", out.omega) || out.omega.size() != nsol) {
+                            out.omega.assign(nsol, 0.0);
+                        }
                     }
                     else {
                         out.period.assign(nsol, 0.0);
                         out.amplitude.assign(nsol, 0.0);
                         out.nt.assign(nsol, 0);
+                        out.parameter2.assign(nsol, 0.0);
+                        out.omega.assign(nsol, 0.0);
                     }
                     rebuildBranchDerivedData(out);
                     return true;
@@ -360,6 +379,8 @@ namespace TWIST::Gui
         out.period.resize(nsol, 0.0);
         out.amplitude.resize(nsol, 0.0);
         out.nt.resize(nsol, 0);
+        out.parameter2.resize(nsol, 0.0);
+        out.omega.resize(nsol, 0.0);
 
         const int p_idx = binfo.pmask[1];
         for (size_t i = 0; i < nsol; i++) {

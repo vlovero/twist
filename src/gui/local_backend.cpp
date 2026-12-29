@@ -1,3 +1,4 @@
+#include "bif_points/bif_curve_solver.h"
 #include "bif_points/hopf_point.h"
 #include "cli/load.h"
 #include "cli/model_generation.h"
@@ -626,6 +627,228 @@ namespace TWIST::Gui
             catch (const std::exception &e) {
                 res.final_state = JobState::failed;
                 res.message = fmt::format("Hopf continuation failed: {}", e.what());
+                pushLog(res.message, true);
+            }
+            finishJob(std::move(res));
+        });
+        return true;
+    }
+
+    bool LocalBackend::submitTwoParam(const TwoParamRequest &req)
+    {
+        if (isRunning()) {
+            return false;
+        }
+        joinFinishedThread();
+
+        m_cancel.store(false);
+        m_kind.store((int)JobKind::two_param_continuation);
+        m_state.store((int)JobState::running);
+        m_start_time = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_progress = ProgressEvent{};
+            m_progress.status_text = "Initializing two-parameter bifurcation continuation...";
+            m_pending_steps.clear();
+        }
+
+        m_worker = std::thread([this, req]() {
+            JobResult res;
+            res.kind = JobKind::two_param_continuation;
+            LocalRunObserver observer(this);
+            try {
+                std::lock_guard<std::mutex> h5_lock(h5_global_mutex());
+                omp_set_num_threads(resolveThreads(req.nthreads));
+                omp_set_max_active_levels(1);
+                OpenBLASThreadContext __openblas_context(1);
+
+                if (req.p1min >= req.p1max) {
+                    throw std::runtime_error(fmt::format("p1min ({}) must be strictly less than p1max ({}).", req.p1min, req.p1max));
+                }
+                if (req.p2min >= req.p2max) {
+                    throw std::runtime_error(fmt::format("p2min ({}) must be strictly less than p2max ({}).", req.p2min, req.p2max));
+                }
+                if (req.dsmin > req.dsmax) {
+                    throw std::runtime_error(fmt::format("dsmin ({}) must be <= dsmax ({}).", req.dsmin, req.dsmax));
+                }
+                if (!req.forward && !req.backward) {
+                    throw std::runtime_error("Select at least one continuation direction (Forward or Backward).");
+                }
+                if (!std::filesystem::exists(req.spec_path)) {
+                    throw std::runtime_error(fmt::format("Model spec '{}' does not exist", req.spec_path));
+                }
+                verify_hdf5_file(req.source_h5);
+
+                simdjson::dom::parser parser;
+                simdjson::dom::element doc;
+                verified_json_load(req.spec_path, doc, parser);
+                const std::string model_name = std::string(get_json_string(doc, "name"));
+                const auto params = entry_to_list<std::string>("params", doc, false);
+
+                auto param_name_from_idx = [&](int idx) -> std::string {
+                    if (idx == 0) {
+                        return "c";
+                    }
+                    if (idx >= 1 && (size_t)(idx - 1) < params.size()) {
+                        return params[(size_t)(idx - 1)];
+                    }
+                    if (idx == (int)params.size() + 1) {
+                        return "sps";
+                    }
+                    return fmt::format("param{}", idx);
+                };
+
+                Bifurcation::TwoParamConfig cfg;
+                cfg.p1min = req.p1min;
+                cfg.p1max = req.p1max;
+                cfg.p2min = req.p2min;
+                cfg.p2max = req.p2max;
+                cfg.ds = req.ds;
+                cfg.dsmin = req.dsmin;
+                cfg.dsmax = req.dsmax;
+                cfg.max_steps = req.max_steps;
+                cfg.solve_tol = req.solve_tol;
+                cfg.solve_geps = req.solve_geps;
+                cfg.min_damp = req.min_damp;
+                cfg.max_iter = req.max_iter;
+                cfg.min_nodes = req.min_nodes;
+                cfg.max_nodes = req.max_nodes;
+                cfg.allow_adapt = req.allow_adapt;
+                cfg.bloch_gamma = req.bloch_gamma;
+                cfg.allow_speed_sign_change = req.allow_speed_sign_change;
+                cfg.detect_codim2 = req.detect_codim2;
+                cfg.forward = req.forward;
+                cfg.backward = req.backward;
+                cfg.verbose = false;
+                cfg.quiet = true;
+
+                H5::H5File h5_in(req.source_h5, H5F_ACC_RDONLY);
+                const std::optional<std::string> req_br = req.source_branch.empty() ? std::nullopt : std::optional<std::string>(req.source_branch);
+                const BranchInfo br = resolve_branch(h5_in, req_br);
+                if (br.nsolutions == 0) {
+                    throw std::runtime_error(fmt::format("Branch '{}' contains 0 solutions.", br.name));
+                }
+                const int idx = std::clamp(req.source_index, 0, (int)br.nsolutions - 1);
+
+                Bifurcation::TwoParamBifSolver solver;
+                std::string out_path;
+                std::string branch_name;
+                std::string parent_branch = br.name;
+                int parent_index = idx;
+                std::string source_file = req.source_h5;
+                bool append_existing = false;
+
+                if (req.resume) {
+                    if (req.bif_type != "auto" && !req.bif_type.empty()) {
+                        cfg.type = Bifurcation::bif_curve_type_from_name(req.bif_type);
+                    }
+                    else if (!br.bifurcation_type.empty()) {
+                        cfg.type = Bifurcation::bif_curve_type_from_name(br.bifurcation_type);
+                    }
+                    else {
+                        throw std::runtime_error("Could not infer bifurcation type from resumed branch; select a type explicitly.");
+                    }
+                    cfg.param1_name = !req.param1.empty() ? req.param1 : (!br.parameter1_name.empty() ? br.parameter1_name : param_name_from_idx(br.parameter1_idx));
+                    cfg.param2_name = !req.param2.empty() ? req.param2 : (!br.parameter2_name.empty() ? br.parameter2_name : param_name_from_idx(br.parameter2_idx));
+                    cfg.param1_idx = resolve_param_index(params, cfg.param1_name);
+                    cfg.param2_idx = resolve_param_index(params, cfg.param2_name);
+                    if (cfg.bloch_gamma == 0.0 && br.bloch_gamma != 0.0) {
+                        cfg.bloch_gamma = br.bloch_gamma;
+                    }
+                    parent_branch = br.parent_branch;
+                    parent_index = br.parent_index;
+                    source_file = br.source_file;
+                    h5_in.close();
+
+                    pushLog(fmt::format("Resuming two-parameter {} continuation in ({}, {}) from '{}:{}' [{}]...", Bifurcation::bif_curve_type_name(cfg.type), cfg.param1_name, cfg.param2_name, std::filesystem::path(req.source_h5).filename().string(), br.name, idx), false);
+                    solver.resumeFromH5(req.source_h5, br.group_path, idx, cfg, req.spec_path);
+                    if (!solver.computeTangent(true)) {
+                        throw std::runtime_error("Failed to compute continuation tangent when resuming 2-parameter branch.");
+                    }
+                    if (req.backward && !req.forward) {
+                        solver.flipTangentDirection();
+                    }
+                    out_path = req.source_h5;
+                    branch_name = !req.branch_name.empty() ? req.branch_name : br.name;
+                    append_existing = req.branch_name.empty();
+                }
+                else {
+                    if (req.param2.empty()) {
+                        throw std::runtime_error("Select a second continuation parameter (Parameter 2).");
+                    }
+                    if (req.bif_type == "auto" || req.bif_type.empty()) {
+                        H5::Group sols = open_solutions_group(h5_in, br);
+                        H5::Group sg = sols.openGroup(fmt::format("{}", idx));
+                        uint64_t st_raw = 0;
+                        if (sg.attrExists("solution_type_id")) {
+                            read_attr<uint64_t>(sg, "solution_type_id", st_raw);
+                        }
+                        else if (sg.nameExists("stype")) {
+                            ::deserialize(sg, "stype", st_raw);
+                        }
+                        const SolutionTypes st = (SolutionTypes)st_raw;
+                        if (!Bifurcation::infer_bif_curve_type(st, cfg.type)) {
+                            throw std::runtime_error(fmt::format("Solution index {} has type '{}' (not a codim-1 bifurcation). Select Fold, Hopf, PD, or BP explicitly.", idx, solution_type_name(st)));
+                        }
+                    }
+                    else {
+                        cfg.type = Bifurcation::bif_curve_type_from_name(req.bif_type);
+                    }
+                    cfg.param1_idx = !req.param1.empty() ? resolve_param_index(params, req.param1) : br.pmask[1];
+                    cfg.param1_name = !req.param1.empty() ? req.param1 : param_name_from_idx(cfg.param1_idx);
+                    cfg.param2_name = req.param2;
+                    cfg.param2_idx = resolve_param_index(params, cfg.param2_name);
+                    if (cfg.param1_idx == cfg.param2_idx) {
+                        throw std::runtime_error(fmt::format("Parameter 1 and Parameter 2 must be distinct (both are '{}').", cfg.param1_name));
+                    }
+                    h5_in.close();
+
+                    pushLog(fmt::format("Initializing two-parameter {} continuation in ({}, {}) from '{}:{}' [{}]...", Bifurcation::bif_curve_type_name(cfg.type), cfg.param1_name, cfg.param2_name, std::filesystem::path(req.source_h5).filename().string(), br.name, idx), false);
+                    solver.initFromSteadyArchive(req.source_h5, br.group_path, idx, cfg, req.spec_path);
+                    if (!solver.polishAtFixedParam2(cfg.solve_tol, cfg.max_iter)) {
+                        pushLog(fmt::format("Warning: initial point polish at fixed {}={:.6g} did not reach tol {:.2e}; proceeding.", cfg.param2_name, solver.currentParam2(), cfg.solve_tol), false);
+                    }
+                    if (!solver.computeTangent(false)) {
+                        throw std::runtime_error("Failed to compute initial tangent for two-parameter continuation.");
+                    }
+
+                    out_path = fmt::format("{}/{}-{}-{}-{}-{}-{}.h5", req.prefix, model_name, req.parameter_set, Bifurcation::bif_curve_type_name(cfg.type), cfg.param1_name, cfg.param2_name, req.tag);
+                    branch_name = !req.branch_name.empty() ? req.branch_name : fmt::format("{}_{}_from_{}", Bifurcation::bif_curve_type_name(cfg.type), cfg.param2_name, idx);
+                }
+
+                int total_steps = 0;
+                if (req.forward && req.backward && !req.resume) {
+                    total_steps += solver.runContinuation(out_path, branch_name, parent_branch, parent_index, source_file, &observer, false);
+                    if (!m_cancel.load()) {
+                        Bifurcation::TwoParamBifSolver bwd_solver;
+                        bwd_solver.initFromSteadyArchive(req.source_h5, br.group_path, idx, cfg, req.spec_path);
+                        bwd_solver.polishAtFixedParam2(cfg.solve_tol, cfg.max_iter);
+                        bwd_solver.computeTangent(false);
+                        bwd_solver.flipTangentDirection();
+                        total_steps += bwd_solver.runContinuation(out_path, fmt::format("{}_bwd", branch_name), parent_branch, parent_index, source_file, &observer, false);
+                    }
+                }
+                else {
+                    if (req.backward && !req.forward && !req.resume) {
+                        solver.flipTangentDirection();
+                    }
+                    total_steps += solver.runContinuation(out_path, branch_name, parent_branch, parent_index, source_file, &observer, append_existing);
+                }
+
+                res.output_archive_path = out_path;
+                res.output_branch_name = branch_name;
+                res.final_state = m_cancel.load() ? JobState::cancelled : JobState::completed;
+                res.message = m_cancel.load() ? fmt::format("Two-parameter continuation stopped by user ({} pts)", total_steps) : fmt::format("Two-parameter continuation finished ({} pts) -> {}", total_steps, out_path);
+                pushLog(res.message, false);
+            }
+            catch (const H5::Exception &e) {
+                res.final_state = JobState::failed;
+                res.message = fmt::format("HDF5 error during two-parameter continuation: {}", e.getDetailMsg());
+                pushLog(res.message, true);
+            }
+            catch (const std::exception &e) {
+                res.final_state = JobState::failed;
+                res.message = fmt::format("Two-parameter continuation failed: {}", e.what());
                 pushLog(res.message, true);
             }
             finishJob(std::move(res));

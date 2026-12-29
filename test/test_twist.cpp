@@ -40,6 +40,7 @@ namespace
             all_suites.push_back(TWIST::Tests::make_radau_dg_sim_suite());
             all_suites.push_back(TWIST::Tests::make_standing_wave_suite());
             all_suites.push_back(TWIST::Tests::make_bp_pd_suite());
+            all_suites.push_back(TWIST::Tests::make_bifcont_2p_suite());
 #ifdef TWIST_INCLUDE_LOCAL_CONTINUATION
             all_suites.push_back(TWIST::Tests::make_local_cont_suite());
 #endif

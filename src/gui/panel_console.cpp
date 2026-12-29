@@ -20,6 +20,8 @@ namespace TWIST::Gui
                 return "Steady Continuation";
             case JobKind::hopf_continuation:
                 return "Hopf Continuation";
+            case JobKind::two_param_continuation:
+                return "Two-Param Continuation";
             case JobKind::postprocess:
                 return "Postprocess";
             case JobKind::simulate:

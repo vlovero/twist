@@ -7,7 +7,7 @@ _twist_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmd="${COMP_WORDS[1]}"
 
-    subcmds="build initialize initialize-pulse solve continuation hopf postprocess visualize gui info tools import simulate local-continuation pulse"
+    subcmds="build initialize initialize-pulse solve continuation hopf two-param postprocess visualize gui info tools import simulate local-continuation pulse"
 
     # 1. Complete the first argument (subcommands or top-level flags)
     if [[ ${COMP_CWORD} -eq 1 ]]; then
@@ -34,7 +34,10 @@ _twist_completions() {
             opts="-h --help --parameter-set --from-data -f --forward -b --backward --standing-wave --allow-speed-sign-change -p --parameter --ds --dsmin --dsmax --parmin --parmax --solve-init --ncol --nthreads --linear-solver --solve-tol --solve-geps --solve-min-damp --solve-max-iter --solve-nadapt --solve-min-nodes --solve-max-nodes -q --solve-quietly -t --tag --prefix --add-bumps"
             ;;
         hopf)
-            opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads --precond --outer-solver --local-solver --gmres-dim --windows --direct-lag --recycle-k -v --verbose -t --tag --prefix"
+            opts="-h --help --from-data --resume --parameter-set -p --parameter --parmin --parmax --ds --dsmin --dsmax --geps --ncol --ncol-time --nt --min-nodes --max-nodes --min-nt --max-nt --no-adapt --max-steps --nthreads --precond --outer-solver --local-solver --gmres-dim --windows --direct-lag --recycle-k -v --verbose -t --tag --prefix --branch-name"
+            ;;
+        two-param)
+            opts="-h --help --from-data --resume --parameter-set --type --param1 --param2 --p1min --p1max --p2min --p2max -f --forward -b --backward --ds --dsmin --dsmax --max-steps --solve-tol --solve-geps --solve-min-damp --solve-max-iter --min-nodes --max-nodes --no-adapt --gamma --allow-speed-sign-change --no-codim2 --nthreads -t --tag --prefix --branch-name -v --verbose -q --quiet"
             ;;
         postprocess)
             opts="-h --help -s --spectrum -f --floquet -w --which -b --bifurcations -l --length --branch --spectrum-strategy --less-memory --force --skip-existing"

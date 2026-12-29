@@ -35,6 +35,10 @@ namespace TWIST
         double amplitude = 0.0;
         size_t nt = 0;
 
+        // Two-parameter bifurcation fields (zero for 1-parameter branches)
+        double parameter2 = 0.0;
+        double omega = 0.0;
+
         // Optional spatial profile snapshot (flat row-major: u[i * node + d])
         std::vector<double> x;
         std::vector<double> u;

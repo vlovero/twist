@@ -29,6 +29,7 @@ namespace TWIST::Gui
         initialize,
         continuation,
         hopf,
+        two_param,
         postprocess,
         simulate
     };
@@ -48,6 +49,9 @@ namespace TWIST::Gui
         /// @brief Pre-populate Hopf tab from the currently selected solution and switch to it.
         void prefillHopfFromSelection(const ArchiveDocument &doc, const SelectionState &sel);
 
+        /// @brief Pre-populate Two-Param tab from the currently selected solution and switch to it.
+        void prefillTwoParamFromSelection(const ArchiveDocument &doc, const SelectionState &sel);
+
         /// @brief Pre-populate Postprocess tab from the currently selected archive/branch and switch to it.
         void prefillPostprocessFromSelection(const ArchiveDocument &doc, const SelectionState &sel);
 
@@ -65,6 +69,7 @@ namespace TWIST::Gui
         void drawInitializeTab(ComputeBackend &backend);
         void drawContinuationTab(ComputeBackend &backend, LiveBranchState &live);
         void drawHopfTab(ComputeBackend &backend, LiveBranchState &live);
+        void drawTwoParamTab(ComputeBackend &backend, LiveBranchState &live);
         void drawPostprocessTab(ComputeBackend &backend, const ArchiveDocument &doc);
         void drawSimulateTab(ComputeBackend &backend, const ArchiveDocument &doc);
 
@@ -76,6 +81,7 @@ namespace TWIST::Gui
         InitializeRequest m_init_req;
         ContinuationRequest m_cont_req;
         HopfRequest m_hopf_req;
+        TwoParamRequest m_two_param_req;
         PostprocessRequest m_post_req;
         SimulateRequest m_sim_req;
 
@@ -87,10 +93,16 @@ namespace TWIST::Gui
         char m_hopf_tag_buf[128] = "gui";
         char m_hopf_prefix_buf[256] = ".cache/continuation_data";
         char m_hopf_branch_buf[128] = { 0 };
+        char m_tp_tag_buf[128] = "gui";
+        char m_tp_prefix_buf[256] = ".cache/continuation_data";
+        char m_tp_branch_buf[128] = { 0 };
         char m_sim_save_buf[256] = ".cache/sim_res.h5";
         int m_pset_idx = 0;
         int m_cont_param_idx = 0;
         int m_hopf_param_idx = 0;
+        int m_tp_bif_type_idx = 0;
+        int m_tp_param1_idx = 0;
+        int m_tp_param2_idx = 0;
         int m_post_archive_idx = 0;
         int m_sim_archive_idx = 0;
         int m_sim_branch_idx = 0;

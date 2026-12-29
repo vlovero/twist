@@ -13,6 +13,7 @@ namespace TWIST::Gui
         bool request_reload_all = false;
         bool request_continue_from_selection = false;
         bool request_hopf_from_selection = false;
+        bool request_two_param_from_selection = false;
         bool request_simulate_selection = false;
         bool request_postprocess_branch = false;
         bool request_delete_solution = false;

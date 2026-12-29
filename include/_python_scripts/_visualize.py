@@ -18,9 +18,16 @@ FOLD_PERIODIC = 4
 PERIOD_DOUBLING = 5
 NEIMARK_SACKER = 6
 STANDING_WAVE = 7
+CUSP = 8
+BOGDANOV_TAKENS = 9
+GENERALIZED_HOPF = 10
+ZERO_HOPF = 11
+DOUBLE_HOPF = 12
+FOLD_FLIP = 13
 
 FILETYPE_HOPF_CONTINUATION = 5
 FILETYPE_PULSE_CONTINUATION = 6
+FILETYPE_BIFURCATION_CONTINUATION = 7
 
 
 def is_v2_file(h5f):
@@ -61,6 +68,11 @@ class BranchEntry:
             bt = group.attrs.get("branch_type", "periodic")
             self.branch_type = bt.decode("utf-8") if isinstance(bt, bytes) else str(bt)
             self.is_hopf = self.branch_type == "modulating"
+            self.is_two_param = self.branch_type == "bifurcation_2p"
+            p2n = group.attrs.get("parameter2_name", "")
+            self.param2_name = p2n.decode("utf-8") if isinstance(p2n, bytes) else str(p2n)
+            bft = group.attrs.get("bifurcation_type", "")
+            self.bifurcation_type = bft.decode("utf-8") if isinstance(bft, bytes) else str(bft)
             self.node = int(h5f["model"].attrs["node"])
             self.np_count = int(h5f["model"].attrs["np"])
             self.L0 = float(h5f["model"].attrs["base_spatial_period"])
@@ -84,6 +96,9 @@ class BranchEntry:
             else:
                 self.branch_type = "periodic"
             self.is_hopf = self.branch_type == "modulating"
+            self.is_two_param = False
+            self.param2_name = ""
+            self.bifurcation_type = ""
             self.node = int(group["basic_info/node"][0])
             self.np_count = int(group["basic_info/np"][0])
             self.L0 = 2.0 * float(group["basic_info/spatial_period"][0])
@@ -1526,7 +1541,12 @@ class DispersionCurve:
                     else:
                         ax.set_ylabel(f"APD{self.apd_value}")
             else:
-                if self.do_l2_norms:
+                if getattr(entry, "is_two_param", False) and (not self.do_l2_norms) and (not self.do_apds):
+                    if entry.is_v2 and "summary/parameter2" in entry.group:
+                        c = np.asarray(entry.group["summary/parameter2"][...], dtype=np.float64)
+                    if entry.param2_name:
+                        ax.set_ylabel(entry.param2_name)
+                elif self.do_l2_norms:
                     c = gen_l2_norms(entry)
                     ax.set_ylabel(r"$\|u(\xi)\|_2$")
                 elif self.do_apds:
@@ -1592,6 +1612,12 @@ class DispersionCurve:
                 (PERIOD_DOUBLING, "deepskyblue", 14, "D", None),
                 (NEIMARK_SACKER, "gold", 14, "*", 70),
                 (STANDING_WAVE, "crimson", 14, "P", 70),
+                (CUSP, "magenta", 15, "v", 70),
+                (BOGDANOV_TAKENS, "red", 15, "*", 90),
+                (GENERALIZED_HOPF, "darkorange", 15, "p", 70),
+                (ZERO_HOPF, "cyan", 15, "h", 70),
+                (DOUBLE_HOPF, "lime", 15, "H", 70),
+                (FOLD_FLIP, "dodgerblue", 15, "X", 70),
             )
             for btype, bcolor, bzorder, bmarker, bsize in bif_specs:
                 mask = solution_types == btype

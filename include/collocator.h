@@ -167,6 +167,12 @@ namespace TWIST
         size_t getNNodes() const;
         size_t getNode() const;
         size_t getNStages() const;
+        size_t getNP() const;
+        int spsParamIndex() const;
+        void evaluateSteadyResidual(const RP(T) Y, const RP(T) Yold, const RP(T) Ypold, const RP(T) p, RP(T) residual, RP(T) yp) const;
+        void computePhaseRow(const RP(T) Ypold, RP(T) phase_row) const;
+        void computeYpPublic(const RP(T) Y, const RP(T) p, RP(T) yp_out) const;
+        void adaptGridPublic(T eps, size_t min_nnodes, size_t max_nnodes, bool small_change = false);
         void flipNullspaceDirection();
         void generateNullspace();
         T *p();
@@ -182,8 +188,11 @@ namespace TWIST
         const T *colChat() const;
         size_t getNParam() const;
         T *t();
+        const T *t() const;
         T *y();
+        const T *y() const;
         T *h();
+        const T *h() const;
         T *yprev();
         T *yp();
         size_t NUnknowns() const;
