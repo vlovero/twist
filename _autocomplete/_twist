@@ -82,7 +82,7 @@ _twist() {
                         '--standing-wave[solve for a standing wave (c = 0)]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
-                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree colmat umfpack)' \
+                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree btree colmat umfpack)' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
                         '--solve-geps=[global tolerance for traveling wave solution]:geps:' \
                         '--solve-min-damp=[minimum damping factor]:min_damp:' \
@@ -134,7 +134,7 @@ _twist() {
                         '--solve-init[solve for initial traveling wave]' \
                         '--ncol=[number of collocation points for solver to use]:ncol:' \
                         '--nthreads=[number of OpenMP threads for solver to use]:nthreads:' \
-                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree colmat umfpack)' \
+                        '--linear-solver=[linear solver backend for collocation Newton steps]:solver:(tree btree colmat umfpack)' \
                         '--solve-tol=[tolerance for traveling wave solver]:tolerance:' \
                         '--solve-geps=[global tolerance for traveling wave solution]:geps:' \
                         '--solve-min-damp=[minimum damping factor]:min_damp:' \

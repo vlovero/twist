@@ -49,6 +49,11 @@ namespace TWIST
         return m_linear_solver == LinearSolver::tree;
     }
 
+    bool Collocator::useBranchTreeMat() const
+    {
+        return m_linear_solver == LinearSolver::btree;
+    }
+
     bool Collocator::useColMat() const
     {
         return m_linear_solver == LinearSolver::colmat;
@@ -1242,7 +1247,15 @@ namespace TWIST
         }
 
         // m_colmat.~CollocationMatrix();
-        if (m_standing_wave) {
+        if (useBranchTreeMat()) {
+            if (m_standing_wave) {
+                m_btcolmat.updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+            }
+            else {
+                m_btcolmat.update(m_fjac, m_pjac, m_nnodes, m_node, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
+            }
+        }
+        else if (m_standing_wave) {
             m_colmat.updateStandingWave(m_sw_ctx, m_nnodes, c_nstages, m_nparam, unscaledSpatialPeriod(), m_h, Y, p, m_pmask, V, &m_bc);
         }
         else {
@@ -2391,7 +2404,7 @@ namespace TWIST
             if (performing_continuation) {
                 bounds.ds = ds;
             }
-            if (useTreeMat()) {
+            if (useTreeMat() || useBranchTreeMat()) {
                 generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, jacwork, m_nullspacev);
             }
             else {
@@ -2418,7 +2431,7 @@ namespace TWIST
             TWIST_MARK_BEGIN("jacobian main work");
             {
                 auto start = std::chrono::high_resolution_clock::now();
-                if (useTreeMat()) {
+                if (useTreeMat() || useBranchTreeMat()) {
                     generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, jacwork, m_nullspacev);
                 }
                 else {
@@ -2430,7 +2443,10 @@ namespace TWIST
             {
                 auto start = std::chrono::high_resolution_clock::now();
 
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.solve(rhs, delta);
+                }
+                else if (useTreeMat()) {
                     m_colmat.solve(rhs, delta);
                 }
                 else if (useColMat()) {
@@ -2448,7 +2464,10 @@ namespace TWIST
                 // throw std::runtime_error("Need to implement CollocationMatrix::gemv");
                 // m_jac_csc.gemv(0.0, Rk, 1.0, m_nullspacev);
 
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.gemv(0.0, Rk, 1.0, m_nullspacev);
+                }
+                else if (useTreeMat()) {
                     m_colmat.gemv(0.0, Rk, 1.0, m_nullspacev);
                 }
                 else {
@@ -2457,7 +2476,10 @@ namespace TWIST
                 Rk[N - 1] = 0;
                 // use ar
                 // fmt::println("rhs[N - 1] = {:.8e}", rhs[N - 1]);
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.solve(Rk, dV);
+                }
+                else if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
                 else if (useColMat()) {
@@ -2509,7 +2531,10 @@ namespace TWIST
                     continue;
                 }
 
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.solve(rhs1, deltab);
+                }
+                else if (useTreeMat()) {
                     m_colmat.solve(rhs1, deltab);
                 }
                 else if (useColMat()) {
@@ -2613,7 +2638,10 @@ namespace TWIST
                 // m_jac_csc.matvec(Rk, m_nullspacev);
                 // throw std::runtime_error("need to implement gemv again");
                 // m_jac_csc.gemv(0.0, Rk, 1.0, m_nullspacev);
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.gemv(0.0, Rk, 1.0, m_nullspacev);
+                }
+                else if (useTreeMat()) {
                     m_colmat.gemv(0.0, Rk, 1.0, m_nullspacev);
                 }
                 else {
@@ -2622,7 +2650,10 @@ namespace TWIST
                 Rk[N - 1] = 0;
                 norm_Rk = norm2(Rk, N);
 
-                if (useTreeMat()) {
+                if (useBranchTreeMat()) {
+                    m_btcolmat.solve(Rk, dV);
+                }
+                else if (useTreeMat()) {
                     m_colmat.solve(Rk, dV);
                 }
                 else if (useColMat()) {
@@ -3443,7 +3474,7 @@ namespace TWIST
         normalize(m_nullspacev, N);
 
         onParametersUpdated(m_p);
-        if (useTreeMat()) {
+        if (useTreeMat() || useBranchTreeMat()) {
             generateJacobianColmat(m_state_curr, m_state_prev, m_ypold, m_p, m_work, m_nullspacev);
         }
         else {
@@ -3455,7 +3486,10 @@ namespace TWIST
         r[N - 1] = 1;
 
         // x = A^{-1}r
-        if (useTreeMat()) {
+        if (useBranchTreeMat()) {
+            m_btcolmat.solve(r, m_nullspacev);
+        }
+        else if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
         else if (useColMat()) {
@@ -3467,7 +3501,10 @@ namespace TWIST
         normalize(m_nullspacev, N);
         // m_jac_csc.matvec(d, m_nullspacev);
         // throw std::runtime_error("need to implement gemv here too");
-        if (useTreeMat()) {
+        if (useBranchTreeMat()) {
+            m_btcolmat.gemv(0.0, d, 1.0, m_nullspacev);
+        }
+        else if (useTreeMat()) {
             m_colmat.gemv(0.0, d, 1.0, m_nullspacev);
         }
         else {
@@ -3475,7 +3512,10 @@ namespace TWIST
         }
         r[N - 1] = d[N - 1];
 
-        if (useTreeMat()) {
+        if (useBranchTreeMat()) {
+            m_btcolmat.solve(r, m_nullspacev);
+        }
+        else if (useTreeMat()) {
             m_colmat.solve(r, m_nullspacev);
         }
         else if (useColMat()) {

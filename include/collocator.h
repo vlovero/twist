@@ -6,6 +6,7 @@
 #include "H5Cpp.h"
 #include "collocation_matrix.h"
 #include "colmat/tcolmat.h"
+#include "experimental/btcolmat.h"
 #include "h5_archive.h"
 #include "libloader.h"
 #include "shared.h"
@@ -74,6 +75,7 @@ namespace TWIST
         LibHandle m_handle;
         TWIST::Sparse::CollocationMatrix m_collocation_matrix;
         TWIST::ColMat::Matrix m_colmat;
+        TWIST::Experimental::BranchColMat::Matrix m_btcolmat;
         TWIST::ColMat::BoundaryConditions m_bc;
         bool m_standing_wave = false;
         StandingWaveContext m_sw_ctx;
@@ -118,6 +120,7 @@ namespace TWIST
         virtual bool hasIntegralPhaseCondition() const;
         virtual bool isPeriodicDomain() const;
         virtual bool useTreeMat() const;
+        virtual bool useBranchTreeMat() const;
         virtual bool useColMat() const;
         virtual bool onParametersUpdated(const RP(T) p);
         virtual void onStepAccepted();

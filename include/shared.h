@@ -110,6 +110,7 @@ namespace TWIST
     enum class LinearSolver
     {
         tree = 0,
+        btree,
         colmat,
         umfpack
     };

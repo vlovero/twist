@@ -6,7 +6,7 @@ string(REPLACE "-DNDEBUG" "" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWI
 string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
 
 project(twist
-    VERSION 0.4.1
+    VERSION 0.4.2
     DESCRIPTION "Traveling Wave Analysis Tools"
     LANGUAGES CXX
 )
@@ -271,6 +271,8 @@ if(BUILD_BENCHMARKS)
             bench_dggev
             bench_lu
             bench_colmat
+            bench_btcolmat
+            bench_colmat_efficiency
             bench_dlatrn
             bench_sparsemat_growth
             bench_scalability
