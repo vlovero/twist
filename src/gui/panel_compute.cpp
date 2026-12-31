@@ -285,11 +285,54 @@ namespace TWIST::Gui
 
         ImGui::BeginDisabled(backend.isRunning());
         if (ImGui::Button("Build Model", ImVec2(-1.0f, 0.0f))) {
+            refreshModelCompiledStatus();
             m_build_req.spec_path = m_spec.spec_path;
             m_build_req.compiler = m_compiler_buf;
-            backend.submitBuild(m_build_req);
+            if (!m_build_req.source_only && m_spec.is_compiled) {
+                // Confirm overwrite in a modal popup instead of blocking on terminal stdin
+                m_open_rebuild_modal = true;
+            }
+            else {
+                m_build_req.overwrite = true;
+                backend.submitBuild(m_build_req);
+            }
         }
         ImGui::EndDisabled();
+
+        if (m_open_rebuild_modal) {
+            ImGui::OpenPopup("Confirm Rebuild Model");
+            m_open_rebuild_modal = false;
+        }
+
+        const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+        ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (ImGui::BeginPopupModal("Confirm Rebuild Model", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("A compiled library for model '%s' already exists.", m_spec.name.c_str());
+            ImGui::Text("Do you want to overwrite and recompile it?");
+            ImGui::Spacing();
+            ImGui::TextDisabled("Target: .cache/models/lib/%s%s", m_spec.name.c_str(), TWIST_LIB_EXT);
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.45f, 0.12f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.55f, 0.18f, 1.0f));
+            if (ImGui::Button("Yes, Rebuild", ImVec2(120.0f, 0.0f))) {
+                m_build_req.spec_path = m_spec.spec_path;
+                m_build_req.compiler = m_compiler_buf;
+                m_build_req.overwrite = true;
+                backend.submitBuild(m_build_req);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopStyleColor(2);
+            ImGui::EndPopup();
+        }
     }
 
     void ComputePanel::drawInitializeTab(ComputeBackend &backend)

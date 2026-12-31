@@ -88,25 +88,43 @@ int VisualizeArgs::run()
         cmd.emplace_back(wave_profile_units.value());
     }
     if (dispersion_labels) {
-        cmd.emplace_back(fmt::format("--dispersion-labels {}", fmt::join(dispersion_labels.value(), " ")));
+        cmd.emplace_back("--dispersion-labels");
+        for (const auto &lbl : dispersion_labels.value()) {
+            cmd.emplace_back(lbl);
+        }
     }
     if (branches) {
-        cmd.emplace_back(fmt::format("--branch {}", fmt::join(branches.value(), " ")));
+        cmd.emplace_back("--branch");
+        for (const auto &br : branches.value()) {
+            cmd.emplace_back(br);
+        }
     }
     if (fixed_solutions) {
-        cmd.emplace_back(fmt::format("--fixed-solutions {}", fmt::join(fixed_solutions.value(), " ")));
+        cmd.emplace_back("--fixed-solutions");
+        for (const auto &fs : fixed_solutions.value()) {
+            cmd.emplace_back(fmt::format("{}", fs));
+        }
     }
     if (starting_extents) {
-        cmd.emplace_back(fmt::format("--starting-extents {}", fmt::join(starting_extents.value(), " ")));
+        cmd.emplace_back("--starting-extents");
+        for (const auto &ext : starting_extents.value()) {
+            cmd.emplace_back(fmt::format("{}", ext));
+        }
     }
-    cmd.emplace_back(fmt::format("--apd-value {}", apd_value));
+    cmd.emplace_back("--apd-value");
+    cmd.emplace_back(fmt::format("{}", apd_value));
     if (apd_thresh) {
-        cmd.emplace_back(fmt::format("--apd-thresh {:.15g}", apd_thresh.value()));
+        cmd.emplace_back("--apd-thresh");
+        cmd.emplace_back(fmt::format("{:.15g}", apd_thresh.value()));
     }
-    cmd.emplace_back(fmt::format("--apd-sample {}", apd_sample));
-    cmd.emplace_back(fmt::format("--dispersion-mode {}", dispersion_mode));
-    cmd.emplace_back(fmt::format("--stable-color {}", stable_color));
-    cmd.emplace_back(fmt::format("--unstable-color {}", unstable_color));
+    cmd.emplace_back("--apd-sample");
+    cmd.emplace_back(fmt::format("{}", apd_sample));
+    cmd.emplace_back("--dispersion-mode");
+    cmd.emplace_back(dispersion_mode);
+    cmd.emplace_back("--stable-color");
+    cmd.emplace_back(stable_color);
+    cmd.emplace_back("--unstable-color");
+    cmd.emplace_back(unstable_color);
 
     return run_python_script(TWIST::Python::visualize::get_script(), cmd);
 }

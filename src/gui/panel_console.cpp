@@ -7,6 +7,35 @@ namespace TWIST::Gui
 {
     namespace
     {
+        /// @brief Draw a fixed-size smooth vector loading spinner using the active ImGui draw list.
+        /// @param radius Outer radius of the spinner ring in pixels.
+        /// @param thickness Stroke thickness of the rotating arc in pixels.
+        /// @param color Primary arc color (RGBA).
+        void draw_spinner(const float radius, const float thickness, const ImVec4 &color)
+        {
+            const float frame_h = ImGui::GetFrameHeight();
+            const float diam = 2.0f * radius;
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(diam, frame_h));
+
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            const ImVec2 center(pos.x + radius, pos.y + 0.5f * frame_h);
+            const float r = std::max(1.0f, radius - 0.5f * thickness);
+
+            // Subtle full-circle track behind the active arc
+            ImVec4 track_col = color;
+            track_col.w *= 0.22f;
+            dl->AddCircle(center, r, ImGui::ColorConvertFloat4ToU32(track_col), 24, thickness);
+
+            // Smoothly rotating 240-degree arc
+            constexpr float kTwoPi = 6.28318530718f;
+            constexpr float kArcLen = 4.18879020479f; // 240 degrees in radians
+            const float start = std::fmod((float)ImGui::GetTime() * 5.0f, kTwoPi);
+            dl->PathClear();
+            dl->PathArcTo(center, r, start, start + kArcLen, 24);
+            dl->PathStroke(ImGui::ColorConvertFloat4ToU32(color), ImDrawFlags_None, thickness);
+        }
+
         const char *job_kind_label(JobKind kind)
         {
             switch (kind) {
@@ -55,11 +84,14 @@ namespace TWIST::Gui
 
         // Active job progress banner so the user always sees live activity
         if (is_running) {
-            static const char kSpinner[] = { '|', '/', '-', '\\' };
-            const int frame = ((int)(ImGui::GetTime() * 10.0)) & 3;
+            const ImVec4 active_col(0.28f, 0.90f, 0.60f, 1.0f);
+            const float spinner_radius = std::max(5.0f, 0.34f * ImGui::GetFrameHeight());
 
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.28f, 0.90f, 0.60f, 1.0f));
-            ImGui::Text("[%c] %s", kSpinner[frame], job_kind_label(kind));
+            draw_spinner(spinner_radius, 2.2f, active_col);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, active_col);
+            ImGui::TextUnformatted(job_kind_label(kind));
             ImGui::PopStyleColor();
             ImGui::SameLine();
 

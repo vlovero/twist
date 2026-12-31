@@ -285,7 +285,7 @@ TWIST::Collocator load_collocator_from_h5data_and_index(const H5::H5File &h5data
         return collocator;
     }
     else {
-        if ((ncol < 1) || (ncol > (GL_methods.size() - 1))) {
+        if ((ncol_wanted < 1) || (ncol_wanted > (GL_methods.size() - 1))) {
             throw std::runtime_error(fmt::format("Invalid number of collocation points (1-{} supported)", GL_methods.size() - 1));
         }
         if (ncol_wanted < ncol) {

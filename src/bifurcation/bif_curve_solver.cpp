@@ -454,6 +454,50 @@ namespace TWIST::Bifurcation
             read_vec("w_imag", wi);
             read_vec("tangent", tang);
         }
+
+        // Walk backwards from sol_index - 1 to find the nearest distinct earlier solution
+        // (skips duplicate/clamped boundary steps) so we can verify tangent orientation
+        // or construct a secant seed if the saved tangent is missing.
+        bool has_prev_step = false;
+        double prev_c = 0.0, prev_omega = 0.0, prev_p1 = 0.0, prev_p2 = 0.0;
+        const double cur_c = col.waveSpeed();
+        const double cur_p1 = col.p()[cfg.param1_idx];
+        const double cur_p2 = col.p()[cfg.param2_idx];
+        for (int prev_idx = sol_index - 1; prev_idx >= 0; prev_idx--) {
+            const std::string prev_name = fmt::format("{}", prev_idx);
+            if (!sols.nameExists(prev_name)) {
+                continue;
+            }
+            H5::Group psg = sols.openGroup(prev_name);
+            double *p_buf = nullptr;
+            size_t p_len = 0;
+            deserialize(psg, "p", p_buf, p_len);
+            if (p_len > (size_t)std::max(cfg.param1_idx, cfg.param2_idx)) {
+                const double cand_c = p_buf[0];
+                const double cand_p1 = p_buf[cfg.param1_idx];
+                const double cand_p2 = p_buf[cfg.param2_idx];
+                double cand_omega = omega_init;
+                if (psg.nameExists("bif_info")) {
+                    H5::Group pbg = psg.openGroup("bif_info");
+                    if (pbg.attrExists("omega")) {
+                        read_attr<double>(pbg, "omega", cand_omega);
+                    }
+                }
+                const double dist2 = (cur_c - cand_c) * (cur_c - cand_c) + (cur_p1 - cand_p1) * (cur_p1 - cand_p1) + (cur_p2 - cand_p2) * (cur_p2 - cand_p2) + (omega_init - cand_omega) * (omega_init - cand_omega);
+                free(p_buf);
+                if (dist2 > 1e-12) {
+                    prev_c = cand_c;
+                    prev_p1 = cand_p1;
+                    prev_p2 = cand_p2;
+                    prev_omega = cand_omega;
+                    has_prev_step = true;
+                    break;
+                }
+            }
+            else {
+                free(p_buf);
+            }
+        }
         h5_file.close();
 
         m_col = col;
@@ -493,12 +537,57 @@ namespace TWIST::Bifurcation
             initializeBorderingVectors(omega_init, nullptr);
         }
 
-        if (tang.size() == totalUnknowns()) {
-            memcpy(m_tangent, tang.data(), tang.size() * sizeof(double));
-            memcpy(m_tangent_prev, tang.data(), tang.size() * sizeof(double));
-            normalize_real_vec(m_tangent, tang.size());
-            normalize_real_vec(m_tangent_prev, tang.size());
+        const size_t N_X = totalUnknowns();
+        if (tang.size() == N_X && norm2(tang.data(), N_X) > 1e-14) {
+            memcpy(m_tangent, tang.data(), N_X * sizeof(double));
+            normalize_real_vec(m_tangent, N_X);
+
+            // Cross-check saved tangent orientation against the secant (sol_index - 1 -> sol_index)
+            if (has_prev_step) {
+                const double dc = currentWaveSpeed() - prev_c;
+                const double dp1 = currentParam1() - prev_p1;
+                const double dp2 = currentParam2() - prev_p2;
+                double sec_dot = m_tangent[N_sys] * dc;
+                double sec_nrm2 = dc * dc + dp1 * dp1 + dp2 * dp2;
+                double tang_nrm2 = m_tangent[N_sys] * m_tangent[N_sys];
+                if (m_cfg.type == BifCurveType::hopf) {
+                    const double dw = m_omega - prev_omega;
+                    sec_dot += m_tangent[N_sys + 1] * dw + m_tangent[N_sys + 2] * dp1 + m_tangent[N_sys + 3] * dp2;
+                    sec_nrm2 += dw * dw;
+                    tang_nrm2 += m_tangent[N_sys + 1] * m_tangent[N_sys + 1] + m_tangent[N_sys + 2] * m_tangent[N_sys + 2] + m_tangent[N_sys + 3] * m_tangent[N_sys + 3];
+                }
+                else {
+                    sec_dot += m_tangent[N_sys + 1] * dp1 + m_tangent[N_sys + 2] * dp2;
+                    tang_nrm2 += m_tangent[N_sys + 1] * m_tangent[N_sys + 1] + m_tangent[N_sys + 2] * m_tangent[N_sys + 2];
+                }
+                const double thresh = 1e-6 * std::sqrt(sec_nrm2 * tang_nrm2);
+                if (sec_dot < -thresh) {
+                    for (size_t i = 0; i < N_X; i++) {
+                        m_tangent[i] = -m_tangent[i];
+                    }
+                }
+            }
+            memcpy(m_tangent_prev, m_tangent, N_X * sizeof(double));
             m_has_prev_tangent = true;
+        }
+        else if (has_prev_step) {
+            // Seed tangent from parameter secant when no saved tangent is present
+            memset(m_tangent, 0, N_X * sizeof(double));
+            m_tangent[N_sys] = currentWaveSpeed() - prev_c;
+            if (m_cfg.type == BifCurveType::hopf) {
+                m_tangent[N_sys + 1] = m_omega - prev_omega;
+                m_tangent[N_sys + 2] = currentParam1() - prev_p1;
+                m_tangent[N_sys + 3] = currentParam2() - prev_p2;
+            }
+            else {
+                m_tangent[N_sys + 1] = currentParam1() - prev_p1;
+                m_tangent[N_sys + 2] = currentParam2() - prev_p2;
+            }
+            if (norm2(m_tangent, N_X) > 1e-14) {
+                normalize_real_vec(m_tangent, N_X);
+                memcpy(m_tangent_prev, m_tangent, N_X * sizeof(double));
+                m_has_prev_tangent = true;
+            }
         }
     }
 

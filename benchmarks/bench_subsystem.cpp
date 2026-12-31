@@ -1,3 +1,4 @@
+#include "bench_load_helper.h"
 #include "benchmark/benchmark.h"
 #include "collocator.h"
 #include "linalg.h"
@@ -6,7 +7,7 @@
 
 static void BM_umfpack(benchmark::State &state)
 {
-    TWIST::Collocator collocator(".cache/continuation_data/fhn-default-sps-latest.h5", 0);
+    TWIST::Collocator collocator = load_benchmark_collocator("fhn", 0);
     TWIST::Sparse::CollocationMatrix mat;
     bool failed = collocator.solveWithAdaptation(2, 1e-12, state.range(0), state.range(0), 0.0, pow(0.5, 15), 100, false);
     if (failed) {

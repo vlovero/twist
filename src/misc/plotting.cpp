@@ -11,6 +11,8 @@
 #ifdef _WIN32
 #define popen _popen
 #define pclose _pclose
+#else
+#include <sys/wait.h>
 #endif
 
 
@@ -58,7 +60,10 @@ void solve_plot(bool plot_after_solve_init, bool plot_dense, bool spectrum, int 
     std::vector<std::string> flags = {};
     if (plot_after_solve_init) {
         flags.emplace_back("--solve-init");
-        flags.emplace_back(fmt::format("--names {}", fmt::join(var_names, " ")));
+        flags.emplace_back("--names");
+        for (const auto &vn : var_names) {
+            flags.emplace_back(vn);
+        }
     }
     if (plot_dense) {
         flags.emplace_back("--dense");
@@ -144,15 +149,45 @@ static std::string resolve_python_executable()
     throw std::runtime_error("Could not find 'python3' or 'python' on PATH. Install Python (with matplotlib and h5py) or set the 'TWIST_PYTHON_PATH' environment variable.");
 }
 
+static std::string shell_quote_python_arg(const std::string &arg)
+{
+#ifdef _WIN32
+    std::string out = "\"";
+    for (char ch : arg) {
+        if (ch == '"') {
+            out += "\\\"";
+        }
+        else {
+            out += ch;
+        }
+    }
+    out += '"';
+    return out;
+#else
+    std::string out = "'";
+    for (char ch : arg) {
+        if (ch == '\'') {
+            out += "'\\''";
+        }
+        else {
+            out += ch;
+        }
+    }
+    out += '\'';
+    return out;
+#endif
+}
+
 int run_python_script(const std::string_view &script, const std::vector<std::string> &args, const bool escape)
 {
+    (void)escape;
     int code;
     FILE *process;
     const std::string python_exe = resolve_python_executable();
-    std::string cmd = fmt::format("\"{}\" - {}", python_exe, fmt::join(args, " "));
-
-    if (escape) {
-        replace(cmd, "\\", "\\\\");
+    std::string cmd = fmt::format("{} -", shell_quote_python_arg(python_exe));
+    for (const auto &arg : args) {
+        cmd += ' ';
+        cmd += shell_quote_python_arg(arg);
     }
 
     process = popen(cmd.c_str(), "w");
@@ -163,6 +198,18 @@ int run_python_script(const std::string_view &script, const std::vector<std::str
     fwrite(script.data(), 1, script.size(), process);
 
     code = pclose(process);
-
+    if (code == -1) {
+        return -1;
+    }
+#ifndef _WIN32
+    if (WIFEXITED(code)) {
+        return WEXITSTATUS(code);
+    }
+    if (WIFSIGNALED(code)) {
+        return 128 + WTERMSIG(code);
+    }
+    return 1;
+#else
     return code;
+#endif
 }

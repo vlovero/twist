@@ -262,8 +262,18 @@ namespace TWIST::Gui
                 if (!std::filesystem::exists(req.spec_path)) {
                     throw std::runtime_error(fmt::format("Model spec '{}' does not exist", req.spec_path));
                 }
+                if (!req.source_only && !req.overwrite) {
+                    simdjson::dom::parser parser;
+                    simdjson::dom::element doc;
+                    verified_json_load(req.spec_path, doc, parser);
+                    const std::string name = std::string(get_json_string(doc, "name"));
+                    const std::string lib_path = fmt::format(".cache/models/lib/{}{}", name, TWIST_LIB_EXT);
+                    if (std::filesystem::exists(lib_path)) {
+                        throw std::runtime_error(fmt::format("Model '{}' is already compiled at '{}' (overwrite not confirmed)", name, lib_path));
+                    }
+                }
                 pushLog(fmt::format("Building model from '{}' using {}...", req.spec_path, req.compiler), false);
-                compile_model(req.spec_path.c_str(), req.compiler.c_str(), req.source_only);
+                compile_model(req.spec_path.c_str(), req.compiler.c_str(), req.source_only, true);
                 res.final_state = JobState::completed;
                 res.message = fmt::format("Compiled model '{}'", std::filesystem::path(req.spec_path).filename().string());
                 pushLog(res.message, false);

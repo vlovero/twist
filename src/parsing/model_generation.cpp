@@ -25,12 +25,15 @@ aux_list_t create_aux_funcs(const simdjson::dom::element &doc)
     json_res_t aux_entry;
     bool is_missing;
 
-    aux_entry = get_json_entry(doc, "auxillary", true, is_missing);
+    aux_entry = get_json_entry(doc, "aux", true, is_missing);
     if (is_missing) {
-        return result;
+        aux_entry = get_json_entry(doc, "auxillary", true, is_missing);
+        if (is_missing) {
+            return result;
+        }
     }
 
-    json_object_t aux_data = get_json_object(aux_entry, "auxillary");
+    json_object_t aux_data = get_json_object(aux_entry, "aux");
     for (const auto &[aux_name, aux_detail] : aux_data) {
         auto inputs_entry = get_json_entry(aux_detail, "inputs", false, is_missing);
         auto inputs_array = get_json_array(inputs_entry, "inputs");
@@ -189,18 +192,38 @@ tsl::ordered_map<std::string, std::pair<double, double>> load_transforms(const s
     }
     auto object = get_json_object(name_ref, "transforms");
 
+    auto parse_number = [](const simdjson::dom::element &el, double &out) -> bool {
+        if (el.is_double()) {
+            out = el.get_double().value();
+            return true;
+        }
+        if (el.is_int64()) {
+            out = (double)el.get_int64().value();
+            return true;
+        }
+        if (el.is_uint64()) {
+            out = (double)el.get_uint64().value();
+            return true;
+        }
+        return false;
+    };
+
     for (const auto &[pname, value] : object) {
-        // fields[std::string_vi ew{ field.key }.data()] = { pair_ref.at(0).get_double(), pair_ref.at(1).get_double() };
         if (!value.is_array()) {
             throw std::runtime_error(fmt::format("transforms/{} is not an array", pname));
         }
         auto array_ref = value.get_array();
-        auto entry1 = array_ref.at(0);
-        auto entry2 = array_ref.at(1);
-        if ((!entry1.is_double()) || (!entry2.is_double())) {
+        if (array_ref.size() != 2) {
+            throw std::runtime_error(fmt::format("transforms/{} must have exactly 2 elements [ <shift>, <scale> ]", pname));
+        }
+        double shift = 0.0, scale = 0.0;
+        if (!parse_number(array_ref.at(0).value(), shift) || !parse_number(array_ref.at(1).value(), scale)) {
             throw std::runtime_error("Syntax for transforms must be \"<variable name>\": [ <shift>, <scale> ]");
         }
-        fields[std::string{ pname }] = { entry1.get_double(), entry2.get_double() };
+        if (scale == 0.0) {
+            throw std::runtime_error(fmt::format("transforms/{} has zero scale, which is invalid", pname));
+        }
+        fields[std::string{ pname }] = { shift, scale };
     }
     return fields;
 }
@@ -519,6 +542,25 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
         rhs.emplace_back(value);
     }
     check_invalid_names(state_vars);
+    for (const auto &[var_name, _] : transforms) {
+        if (std::find(state_vars.begin(), state_vars.end(), var_name) == state_vars.end()) {
+            throw std::runtime_error(fmt::format("transform specified for '{}' which is not a state variable in 'system'", var_name));
+        }
+    }
+
+    // Read optional "simplify" boolean from JSON spec (defaults to true)
+    bool simplify_eqs = true;
+    {
+        bool simplify_missing = false;
+        auto simplify_ref = get_json_entry(doc, "simplify", true, simplify_missing);
+        if (!simplify_missing) {
+            auto bval = simplify_ref.get_bool();
+            if (bval.error() != simdjson::error_code::SUCCESS) {
+                throw std::runtime_error("entry 'simplify' must be a boolean");
+            }
+            simplify_eqs = bval.value();
+        }
+    }
 #ifdef USE_BETTER_AUX
     process_aux_funcs(rhs, doc);
 #else
@@ -566,14 +608,16 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
             Jode.set(j, i, scale * SymEngine::Expression{ Jode.get(j, i) });
         }
     }
-    for (unsigned int i = 0; i < Jode.nrows(); i++) {
-        for (unsigned int j = 0; j < Jode.ncols(); j++) {
-            Jode.set(i, j, SymEngine::simplify(SymEngine::expand(Jode.get(i, j))));
+    if (simplify_eqs) {
+        for (unsigned int i = 0; i < Jode.nrows(); i++) {
+            for (unsigned int j = 0; j < Jode.ncols(); j++) {
+                Jode.set(i, j, SymEngine::simplify(SymEngine::expand(Jode.get(i, j))));
+            }
         }
-    }
-    for (unsigned int i = 0; i < pjac_ode.nrows(); i++) {
-        for (unsigned int j = 0; j < pjac_ode.ncols(); j++) {
-            pjac_ode.set(i, j, SymEngine::simplify(SymEngine::expand(pjac_ode.get(i, j))));
+        for (unsigned int i = 0; i < pjac_ode.nrows(); i++) {
+            for (unsigned int j = 0; j < pjac_ode.ncols(); j++) {
+                pjac_ode.set(i, j, SymEngine::simplify(SymEngine::expand(pjac_ode.get(i, j))));
+            }
         }
     }
     auto rhs_fjac_ode = generate_fjac_code(Jode);
@@ -618,8 +662,7 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
         fmt::println("{}", stream.str());
     }
 
-    // leave this is as if for now in case I see a reason to make it optional
-    if (constexpr bool simplity_eqs = true; simplity_eqs) {
+    if (simplify_eqs) {
         for (unsigned int i = 0; i < rhs_sym.nrows(); i++) {
             rhs_sym.set(i, 0, SymEngine::simplify(rhs_sym.get(i, 0)));
         }
@@ -666,11 +709,53 @@ std::string generate_compilable_code(const simdjson::dom::element &doc)
     return fmt::format(code_template, fmt::arg("const_decls", const_decls), fmt::arg("transforms", transforms_code), fmt::arg("rhs_func", rhs_func), fmt::arg("rhs_fjac", rhs_fjac), fmt::arg("rhs_pjac", rhs_pjac), fmt::arg("const_decls_ode", const_decls_ode), fmt::arg("rhs_func_ode", rhs_func_ode), fmt::arg("rhs_fjac_ode", rhs_fjac_ode), fmt::arg("rhs_pjac_ode", rhs_pjac_ode), fmt::arg("second_deriv_funcs", second_deriv_funcs_code));
 }
 
-void compile_model(const char *path, const char *compiler, const bool source_only)
+static bool is_valid_model_name(std::string_view name)
+{
+    if (name.empty()) {
+        return false;
+    }
+    for (unsigned char ch : name) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::string shell_quote_arg(std::string_view arg)
+{
+#ifdef _WIN32
+    std::string out = "\"";
+    for (char ch : arg) {
+        if (ch == '"') {
+            out += "\\\"";
+        }
+        else {
+            out += ch;
+        }
+    }
+    out += '"';
+    return out;
+#else
+    std::string out = "'";
+    for (char ch : arg) {
+        if (ch == '\'') {
+            out += "'\\''";
+        }
+        else {
+            out += ch;
+        }
+    }
+    out += '\'';
+    return out;
+#endif
+}
+
+void compile_model(const char *path, const char *compiler, const bool source_only, const bool overwrite)
 {
     int sys_code;
     FILE *file;
-    std::string cpp_file, cmd;
+    std::string cpp_file, lib_file, cmd;
     simdjson::dom::parser parser;
     simdjson::dom::element doc;
     try {
@@ -679,34 +764,57 @@ void compile_model(const char *path, const char *compiler, const bool source_onl
     catch (simdjson::simdjson_error &e) {
         throw std::runtime_error(fmt::format("Could not parse file {} ({})", path, e.what()));
     }
-    std::string code = generate_compilable_code(doc);
     std::string_view name = get_json_string(doc, "name");
-
-    // create directories for output
-    std::filesystem::create_directories(".cache/models/src");
-    std::filesystem::create_directories(".cache/models/lib");
-
-    // create save file
-    cpp_file = fmt::format(".cache/models/src/{}.cpp", name);
-    file = fopen(cpp_file.c_str(), "w");
-    fwrite(code.c_str(), 1, code.size(), file);
-    fclose(file);
-
-    if (source_only) {
-        fmt::println("source file has been saved to {}\nIf manually compiling make sure to save it under .cache/models/lib/{}{}", cpp_file, name, TWIST_LIB_EXT);
-        return;
+    if (!is_valid_model_name(name)) {
+        throw std::runtime_error(fmt::format("Invalid model name '{}': only alphanumeric characters, '_', and '-' are allowed", name));
+    }
+    if ((compiler == nullptr) || (compiler[0] == '\0')) {
+        throw std::runtime_error("Compiler executable cannot be empty");
     }
 
-    // don't allow overwrites by default
-    if (std::filesystem::exists(fmt::format(".cache/models/lib/{}{}", name, TWIST_LIB_EXT))) {
+    cpp_file = fmt::format(".cache/models/src/{}.cpp", name);
+    lib_file = fmt::format(".cache/models/lib/{}{}", name, TWIST_LIB_EXT);
+
+    // Check overwrite BEFORE generating/writing .cpp so declining leaves existing files untouched
+    if (!source_only && !overwrite && std::filesystem::exists(lib_file)) {
         fmt::print("A model with the name '{}' has already been built. Do you want to replace this model? (y/n) ", name);
         fflush(stdout);
         if (char proceed; (scanf(" %c", &proceed) != 1) || ((proceed != 'y') && (proceed != 'Y'))) {
             return;
         }
     }
+
+    std::string code = generate_compilable_code(doc);
+
+    // create directories for output
+    std::filesystem::create_directories(".cache/models/src");
+    std::filesystem::create_directories(".cache/models/lib");
+
+    // create save file
+    file = fopen(cpp_file.c_str(), "w");
+    if (file == nullptr) {
+        throw std::runtime_error(fmt::format("Failed to open '{}' for writing", cpp_file));
+    }
+    const size_t written = fwrite(code.c_str(), 1, code.size(), file);
+    fclose(file);
+    if (written != code.size()) {
+        throw std::runtime_error(fmt::format("Failed to write generated source to '{}'", cpp_file));
+    }
+
+    if (source_only) {
+        fmt::println("source file has been saved to {}\nIf manually compiling make sure to save it under {}", cpp_file, lib_file);
+        return;
+    }
+
     // compile code
-    cmd = fmt::format("{0} -std=c++20 -march=native -O3 -fPIC .cache/models/src/{1}.cpp -shared -o .cache/models/lib/{1}{2}", compiler, name, TWIST_LIB_EXT);
+    std::string flags = "-std=c++20 -O3";
+#ifndef TWIST_PORTABLE
+    flags += " -march=native";
+#endif
+#ifndef _WIN32
+    flags += " -fPIC";
+#endif
+    cmd = fmt::format("{} {} {} -shared -o {}", shell_quote_arg(compiler), flags, shell_quote_arg(cpp_file), shell_quote_arg(lib_file));
     fmt::println("running: {}", cmd);
     sys_code = system(cmd.c_str());
     if (sys_code != 0) {

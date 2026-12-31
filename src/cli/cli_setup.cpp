@@ -64,6 +64,13 @@ std::vector<int> parse_indices_and_slices(const std::vector<std::string> &inputs
             throw std::runtime_error(fmt::format("invalid slice entry: '{}'", input));
         }
 
+        if (step <= 0) {
+            throw std::runtime_error(fmt::format("slice step must be positive in '{}'", input));
+        }
+        if (high <= 0) {
+            continue;
+        }
+
         start = ((start % high) + high) % high;
         stop = ((stop % (high + 1)) + (high + 1)) % (high + 1);
         for (i = start; i < stop; i += step) {
@@ -75,42 +82,43 @@ std::vector<int> parse_indices_and_slices(const std::vector<std::string> &inputs
 
 std::pair<double, size_t> aargmin_and_shift(RP(double) alphar, RP(double) alphai, RP(double) beta, const size_t N)
 {
-    auto _hypot = [](double x, double y) -> double {
-        const double m = std::max(std::abs(x), std::abs(y));
-        x /= m;
-        y /= m;
-        return m * std::sqrt(x * x + y * y);
-    };
-
     size_t i;
-    size_t imin = -1;
+    size_t imin = (size_t)-1;
     double dmin = std::numeric_limits<double>::infinity();
     double val;
     const double cutoff = N * std::numeric_limits<double>::epsilon();
 
-    // find where smallest eigenvalue is
+    // find where smallest finite eigenvalue is
     for (i = 0; i < N; i++) {
         if (std::abs(beta[i]) < cutoff) {
             continue;
         }
-        val = _hypot(alphar[i] / beta[i], alphai[i] / beta[i]);
+        val = std::hypot(alphar[i] / beta[i], alphai[i] / beta[i]);
         if (val < dmin) {
             imin = i;
             dmin = val;
         }
     }
-    // shift all eigenvalues to center smallest at the origin
+    if (imin == (size_t)-1) {
+        return { dmin, imin };
+    }
+
+    // Save shift before mutating alphar[imin] / alphai[imin]
+    const double shift_r = alphar[imin] / beta[imin];
+    const double shift_i = alphai[imin] / beta[imin];
+
+    // shift all finite eigenvalues to center smallest at the origin
     for (i = 0; i < N; i++) {
         if (std::abs(beta[i]) < cutoff) {
             continue;
         }
         if (i == imin) {
-            alphar[i] = 0;
-            alphai[i] = 0;
+            alphar[i] = 0.0;
+            alphai[i] = 0.0;
             continue;
         }
-        alphar[i] -= beta[i] * (alphar[imin] / beta[imin]);
-        alphai[i] -= beta[i] * (alphai[imin] / beta[imin]);
+        alphar[i] -= beta[i] * shift_r;
+        alphai[i] -= beta[i] * shift_i;
     }
     return { dmin, imin };
 }
@@ -182,8 +190,10 @@ void print_spectrum_info(const H5::Group &sols_root, const std::vector<int> &ind
             if (std::abs(beta[i]) < cutoff) {
                 continue;
             }
-            if (alphar[i] > 0) {
-                gz.emplace_back(fmt::format("{}{:+g}i", alphar[i] / beta[i], alphai[i] / beta[i]));
+            const double lam_r = alphar[i] / beta[i];
+            const double lam_i = alphai[i] / beta[i];
+            if (lam_r > 0.0) {
+                gz.emplace_back(fmt::format("{}{:+g}i", lam_r, lam_i));
             }
         }
         fmt::println(COLOR_BLUE "[{:4d}]" COLOR_RESET COLOR_GREEN, index);

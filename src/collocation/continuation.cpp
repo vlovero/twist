@@ -127,7 +127,7 @@ static void emit_continuation_step(TWIST::RunObserver *observer, TWIST::Collocat
 }
 
 
-void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace, TWIST::RunObserver *observer)
+void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::ContinuationBounds &bounds, const std::string &name, const std::string &parameter_set, const std::string &parameter, const std::string &tag, const std::string &prefix, const bool get_nullspace, TWIST::RunObserver *observer, const bool skip_initial_serialize)
 {
     bool need_to_break = false;
     bool failed_to_converge = false;
@@ -161,9 +161,11 @@ void continuation_work_loop(TWIST::Collocator &collocator, int parnum, TWIST::Co
         collocator.generateNullspace();
     }
 
-    // serialize initial solution
-    collocator.serialize(name, parameter_set, parameter, tag, prefix);
-    emit_continuation_step(observer, collocator, step_index++, alpha, parmin, parmax, bounds.ds);
+    // serialize initial solution (skipped when resuming an existing branch)
+    if (!skip_initial_serialize) {
+        collocator.serialize(name, parameter_set, parameter, tag, prefix);
+        emit_continuation_step(observer, collocator, step_index++, alpha, parmin, parmax, bounds.ds);
+    }
 
     const bool check_speed_sign = stop_on_speed_sign_change && (!collocator.isStandingWave());
     double c_prev = collocator.waveSpeed();

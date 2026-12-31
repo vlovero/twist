@@ -120,6 +120,7 @@ _twist() {
                         '(-h --help)'{-h,--help}'[Show help message]' \
                         '--parameter-set=[which parameter set to use]:parameter_set:' \
                         '*--from-data=[using solution from continuation output]:data:_files' \
+                        '*--resume=[resume an existing continuation branch]:resume_data:_files' \
                         '(-f --forward)'{-f,--forward}'[perform continuation in forward direction]' \
                         '(-b --backward)'{-b,--backward}'[perform continuation in backward direction]' \
                         '--standing-wave[compute and continue standing waves (c = 0)]' \

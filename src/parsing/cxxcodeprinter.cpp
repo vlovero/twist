@@ -218,42 +218,42 @@ namespace SymEngine
     void CXXCodePrinter::bvisit(const Csc &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::sin(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "sin(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 
     void CXXCodePrinter::bvisit(const Sec &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::cos(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "cos(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 
     void CXXCodePrinter::bvisit(const Cot &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::tan(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "tan(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 
     void CXXCodePrinter::bvisit(const Csch &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::sinh(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "sinh(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 
     void CXXCodePrinter::bvisit(const Sech &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::cosh(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "cosh(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 
     void CXXCodePrinter::bvisit(const Coth &x)
     {
         std::ostringstream s;
-        s << NAMESPACE_STR "(1.0 / (std::tanh(" << apply(x.get_arg()) << "))";
+        s << "(1.0 / (" NAMESPACE_STR "tanh(" << apply(x.get_arg()) << ")))";
         str_ = s.str();
     }
 

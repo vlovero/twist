@@ -8,13 +8,14 @@ struct ContinuationArgs : public argparse::Args
     std::string &model = arg("model", "path to JSON spec file of the model (assumed that model is compiled and processed)");
     std::string &parameter_set = kwarg("parameter-set", "which parameter set to use").set_default("default");
     std::vector<std::string> &from_data = kwarg("from-data", "using solution from continuation output").set_default(std::vector<std::string>{}).multi_argument();
+    std::vector<std::string> &resume = kwarg("resume", "resume an existing continuation branch: <file.h5> [branch] [index]").set_default(std::vector<std::string>{}).multi_argument();
 
     // continuation options
     bool &forward = flag("f,forward", "perform continuation in forward direction").set_default(false);
     bool &backward = flag("b,backward", "perform continuation in backward direction").set_default(false);
     bool &standing_wave = flag("standing-wave", "compute and continue standing waves (c = 0)").set_default(false);
     bool &allow_speed_sign_change = flag("allow-speed-sign-change", "do not stop continuation if wave speed changes sign or reaches zero").set_default(false);
-    std::string &parameter = kwarg("p,parameter", "name of parameter");
+    std::optional<std::string> &parameter = kwarg("p,parameter", "name of parameter (inferred automatically on --resume)");
     double &ds = kwarg("ds", "initial step size");
     double &dsmin = kwarg("dsmin", "min step size");
     double &dsmax = kwarg("dsmax", "max step size");

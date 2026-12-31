@@ -39,8 +39,14 @@ namespace TWIST::Experimental
                 repl_map[def.args[i]] = transformed_actuals[i];
             }
 
-            // Apply substitution
-            m_result = def.body->subs(repl_map);
+            // Apply substitution and recursively expand nested custom function calls
+            if (m_depth >= max_expansion_depth) {
+                throw std::runtime_error("Maximum auxiliary function expansion depth exceeded (possible circular reference in: " + name + ")");
+            }
+            RCP<const Basic> expanded = def.body->subs(repl_map);
+            m_depth++;
+            expanded->accept(*this);
+            m_depth--;
         }
         else {
             auto new_args = transformArgs(x.get_args());
@@ -266,6 +272,38 @@ namespace TWIST::Experimental
         m_result = truncate(m_result);
     }
 
+    void FuncReplacerVisitor::bvisit(const ATan2 &x)
+    {
+        x.get_num()->accept(*this);
+        auto num = m_result;
+        x.get_den()->accept(*this);
+        auto den = m_result;
+        m_result = atan2(num, den);
+    }
+
+    void FuncReplacerVisitor::bvisit(const Max &x)
+    {
+        m_result = max(transformArgs(x.get_args()));
+    }
+
+    void FuncReplacerVisitor::bvisit(const Min &x)
+    {
+        m_result = min(transformArgs(x.get_args()));
+    }
+
+    void FuncReplacerVisitor::bvisit(const Piecewise &x)
+    {
+        PiecewiseVec new_vec;
+        const auto &pvec = x.get_vec();
+        new_vec.reserve(pvec.size());
+        for (const auto &entry : pvec) {
+            entry.first->accept(*this);
+            auto expr = m_result;
+            new_vec.push_back({ expr, entry.second });
+        }
+        m_result = piecewise(std::move(new_vec));
+    }
+
     // Catch-all for leaf nodes (integers, symbols, etc.)
     void FuncReplacerVisitor::bvisit(const Basic &x)
     {
@@ -275,7 +313,12 @@ namespace TWIST::Experimental
         if (m_definitions.contains(xname)) {
             const auto &defn = m_definitions.at(xname);
             if (0 == defn.args.size()) {
-                m_result = defn.body;
+                if (m_depth >= max_expansion_depth) {
+                    throw std::runtime_error("Maximum auxiliary function expansion depth exceeded (possible circular reference in: " + xname + ")");
+                }
+                m_depth++;
+                defn.body->accept(*this);
+                m_depth--;
                 return;
             }
         }

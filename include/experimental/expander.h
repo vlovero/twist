@@ -35,8 +35,10 @@ namespace TWIST::Experimental
     class FuncReplacerVisitor : public BaseVisitor<FuncReplacerVisitor>
     {
     public:
+        static constexpr int max_expansion_depth = 64;
         RCP<const Basic> m_result;
         const tsl::ordered_map<std::string, CustomFuncDef> &m_definitions;
+        int m_depth = 0;
 
         FuncReplacerVisitor(const tsl::ordered_map<std::string, CustomFuncDef> &defs);
         vec_basic transformArgs(const vec_basic &args);
@@ -56,6 +58,7 @@ namespace TWIST::Experimental
         void bvisit(const ASin &x);
         void bvisit(const ACos &x);
         void bvisit(const ATan &x);
+        void bvisit(const ATan2 &x);
         void bvisit(const ACsc &x);
         void bvisit(const ASec &x);
         void bvisit(const ACot &x);
@@ -79,6 +82,9 @@ namespace TWIST::Experimental
         void bvisit(const Floor &x);
         void bvisit(const Ceiling &x);
         void bvisit(const Truncate &x);
+        void bvisit(const Max &x);
+        void bvisit(const Min &x);
+        void bvisit(const Piecewise &x);
         // Catch-all for leaf nodes (integers, symbols, etc.)
         void bvisit(const Basic &x);
     };

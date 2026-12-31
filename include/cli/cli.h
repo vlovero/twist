@@ -25,9 +25,15 @@
 #include "cli/cli_gui.h"
 #endif
 
+#ifndef TWIST_VERSION_MAJOR
 #define TWIST_VERSION_MAJOR 0
-#define TWIST_VERSION_MINOR 3
-#define TWIST_VERSION_PATCH 3
+#endif
+#ifndef TWIST_VERSION_MINOR
+#define TWIST_VERSION_MINOR 4
+#endif
+#ifndef TWIST_VERSION_PATCH
+#define TWIST_VERSION_PATCH 1
+#endif
 
 struct TWISTArgs : public argparse::Args
 {

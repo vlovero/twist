@@ -17,7 +17,12 @@ constexpr const H5::PredType &get_h5_type()
         return H5::PredType::NATIVE_INT64;
     }
     else if constexpr (std::is_same_v<data_t, size_t>) {
-        return H5::PredType::NATIVE_ULONG;
+        if constexpr (sizeof(size_t) == 8) {
+            return H5::PredType::NATIVE_UINT64;
+        }
+        else {
+            return H5::PredType::NATIVE_UINT32;
+        }
     }
     else if constexpr (std::is_same_v<data_t, uint64_t>) {
         return H5::PredType::NATIVE_UINT64;

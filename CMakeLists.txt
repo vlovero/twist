@@ -6,7 +6,7 @@ string(REPLACE "-DNDEBUG" "" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWI
 string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
 
 project(twist
-    VERSION 0.4.0
+    VERSION 0.4.1
     DESCRIPTION "Traveling Wave Analysis Tools"
     LANGUAGES CXX
 )
@@ -129,7 +129,12 @@ list(REMOVE_DUPLICATES SRC_FILES)
 add_executable(twist "${CMAKE_SOURCE_DIR}/twist.cpp")
 add_library(_twistlib STATIC ${SRC_FILES})
 
-target_compile_definitions(_twistlib PUBLIC PYTHON_EXEC="${PYTHON_EXEC}")
+target_compile_definitions(_twistlib PUBLIC
+    PYTHON_EXEC="${PYTHON_EXEC}"
+    TWIST_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    TWIST_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    TWIST_VERSION_PATCH=${PROJECT_VERSION_PATCH}
+)
 
 if(WITH_WAVE_NUMBER)
     target_compile_definitions(_twistlib PUBLIC TEST_WAVE_NUMBER_PARAM)
@@ -270,6 +275,8 @@ if(BUILD_BENCHMARKS)
             bench_sparsemat_growth
             bench_scalability
             bench_hopf
+            bench_spgemv
+            bench_subsystem
         )
     else()
         set(WHICH_BENCHMARKS $ENV{TWIST_BENCHMARKS})

@@ -3073,6 +3073,8 @@ namespace TWIST::Modulating
             ::serialize<double, 1>(el, "h", m_slices[n].h, { (hsize_t)(m_slices[n].nnodes - 1) });
             ::serialize<double, 1>(el, "y_stages", &m_y_stages[m_stage_offsets[n]], { (hsize_t)(m_st * ns) });
         }
+        // Persist continuation tangent for exact orientation on --resume
+        ::serialize<double, 1>(elems_parent, "tangent", m_tangent, { (hsize_t)(m_total_end + 3) });
 
         // Build lightweight resampled kymograph (nt + 1) x nx_kymo x node on uniform spatial grid via 1D Lagrange evaluation
         constexpr size_t nx_kymo = 96;
@@ -3267,8 +3269,99 @@ namespace TWIST::Modulating
         memcpy(m_y_prev_stages, m_y_stages, m_total_stages * sizeof(double));
         syncEndpointsFromStages(m_y_prev_end);
         updatePhaseConditions();
-        memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
-        m_tangent[m_total_end + 2] = 1.0;
+
+        // Restore saved continuation tangent if available; otherwise seed from the
+        // secant (solution_index - 1 -> solution_index) so --resume never backtracks.
+        bool tangent_loaded = false;
+        H5::Group solver_grp = group.openGroup("solver");
+        if (solver_grp.nameExists("tangent")) {
+            double *t_buf = nullptr;
+            size_t t_len = 0;
+            ::deserialize(solver_grp, "tangent", t_buf, t_len);
+            if (t_len == m_total_end + 3) {
+                memcpy(m_tangent, t_buf, t_len * sizeof(double));
+                const double nrm = borderedNorm(m_tangent);
+                if (std::isfinite(nrm) && nrm > 1e-14) {
+                    const double inv = 1.0 / nrm;
+                    for (size_t i = 0; i < t_len; i++) {
+                        m_tangent[i] *= inv;
+                    }
+                    tangent_loaded = true;
+                }
+            }
+            free(t_buf);
+        }
+        if (!tangent_loaded) {
+            for (int prev_idx = solution_index - 1; prev_idx >= 0 && !tangent_loaded; prev_idx--) {
+                const std::string prev_name = fmt::format("{}", prev_idx);
+                if (!sols.nameExists(prev_name)) {
+                    continue;
+                }
+                memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
+                H5::Group prev_grp = sols.openGroup(prev_name);
+                double *p_prev = nullptr;
+                size_t p_prev_len = 0;
+                ::deserialize(prev_grp, "p", p_prev, p_prev_len);
+                double T_prev = m_T;
+                if (prev_grp.attrExists("T")) {
+                    read_attr<double>(prev_grp, "T", T_prev);
+                }
+                size_t nt_prev = 0;
+                if (prev_grp.attrExists("nt")) {
+                    read_attr<size_t>(prev_grp, "nt", nt_prev);
+                }
+                if (nt_prev == m_nt && prev_grp.nameExists("solver")) {
+                    H5::Group prev_elems = prev_grp.openGroup("solver/elements");
+                    bool grids_match = true;
+                    for (size_t n = 0; n < m_nt; n++) {
+                        H5::Group pel = prev_elems.openGroup(fmt::format("{}", n));
+                        size_t nn_prev = 0;
+                        ::deserialize(pel, "nnodes", nn_prev);
+                        if (nn_prev != m_slices[n].nnodes) {
+                            grids_match = false;
+                            break;
+                        }
+                    }
+                    if (grids_match) {
+                        for (size_t n = 0; n < m_nt; n++) {
+                            H5::Group pel = prev_elems.openGroup(fmt::format("{}", n));
+                            double *yp = nullptr;
+                            size_t yp_len = 0;
+                            ::deserialize(pel, "y_stages", yp, yp_len);
+                            const size_t ns = m_slices[n].n_space;
+                            if (yp_len == m_st * ns) {
+                                const double *prev_end = &yp[(m_st - 1) * ns];
+                                const double *curr_end = &m_y_prev_end[m_end_offsets[n]];
+                                double *dst = &m_tangent[m_end_offsets[n]];
+                                for (size_t j = 0; j < ns; j++) {
+                                    dst[j] = curr_end[j] - prev_end[j];
+                                }
+                            }
+                            free(yp);
+                        }
+                    }
+                }
+                if (p_prev_len > (size_t)m_pmask[1]) {
+                    m_tangent[m_total_end + 0] = m_p[0] - p_prev[0];
+                    m_tangent[m_total_end + 1] = m_T - T_prev;
+                    m_tangent[m_total_end + 2] = m_p[m_pmask[1]] - p_prev[m_pmask[1]];
+                }
+                free(p_prev);
+
+                const double nrm = borderedNorm(m_tangent);
+                if (std::isfinite(nrm) && nrm > 1e-6) {
+                    const double inv = 1.0 / nrm;
+                    for (size_t i = 0; i < m_total_end + 3; i++) {
+                        m_tangent[i] *= inv;
+                    }
+                    tangent_loaded = true;
+                }
+            }
+            if (!tangent_loaded) {
+                memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
+                m_tangent[m_total_end + 2] = 1.0;
+            }
+        }
         m_condensed_fresh = false;
         m_last_delta_norm = 1.0;
     }
@@ -3361,8 +3454,98 @@ namespace TWIST::Modulating
         memcpy(m_y_prev_stages, m_y_stages, m_total_stages * sizeof(double));
         syncEndpointsFromStages(m_y_prev_end);
         updatePhaseConditions();
-        memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
-        m_tangent[m_total_end + 2] = 1.0;
+
+        // Restore saved continuation tangent if available; otherwise seed from the
+        // secant (solution_index - 1 -> solution_index) so --resume never backtracks.
+        bool tangent_loaded = false;
+        if (group.nameExists("tangent")) {
+            double *t_buf = nullptr;
+            size_t t_len = 0;
+            ::deserialize(group, "tangent", t_buf, t_len);
+            if (t_len == m_total_end + 3) {
+                memcpy(m_tangent, t_buf, t_len * sizeof(double));
+                const double nrm = borderedNorm(m_tangent);
+                if (std::isfinite(nrm) && nrm > 1e-14) {
+                    const double inv = 1.0 / nrm;
+                    for (size_t i = 0; i < t_len; i++) {
+                        m_tangent[i] *= inv;
+                    }
+                    tangent_loaded = true;
+                }
+            }
+            free(t_buf);
+        }
+        if (!tangent_loaded) {
+            for (int prev_idx = solution_index - 1; prev_idx >= 0 && !tangent_loaded; prev_idx--) {
+                const std::string prev_name = fmt::format("{}", prev_idx);
+                if (!root.nameExists(prev_name)) {
+                    continue;
+                }
+                memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
+                H5::Group prev_grp = root.openGroup(prev_name);
+                double *p_prev = nullptr;
+                size_t p_prev_len = 0;
+                ::deserialize(prev_grp, "p", p_prev, p_prev_len);
+                double T_prev = m_T;
+                if (prev_grp.nameExists("T")) {
+                    ::deserialize(prev_grp, "T", T_prev);
+                }
+                size_t nt_prev = 0;
+                if (prev_grp.nameExists("nt")) {
+                    ::deserialize(prev_grp, "nt", nt_prev);
+                }
+                if (nt_prev == m_nt && prev_grp.nameExists("elements")) {
+                    H5::Group prev_elems = prev_grp.openGroup("elements");
+                    bool grids_match = true;
+                    for (size_t n = 0; n < m_nt; n++) {
+                        H5::Group pel = prev_elems.openGroup(fmt::format("{}", n));
+                        size_t nn_prev = 0;
+                        ::deserialize(pel, "nnodes", nn_prev);
+                        if (nn_prev != m_slices[n].nnodes) {
+                            grids_match = false;
+                            break;
+                        }
+                    }
+                    if (grids_match) {
+                        for (size_t n = 0; n < m_nt; n++) {
+                            H5::Group pel = prev_elems.openGroup(fmt::format("{}", n));
+                            double *yp = nullptr;
+                            size_t yp_len = 0;
+                            ::deserialize(pel, "y_stages", yp, yp_len);
+                            const size_t ns = m_slices[n].n_space;
+                            if (yp_len == m_st * ns) {
+                                const double *prev_end = &yp[(m_st - 1) * ns];
+                                const double *curr_end = &m_y_prev_end[m_end_offsets[n]];
+                                double *dst = &m_tangent[m_end_offsets[n]];
+                                for (size_t j = 0; j < ns; j++) {
+                                    dst[j] = curr_end[j] - prev_end[j];
+                                }
+                            }
+                            free(yp);
+                        }
+                    }
+                }
+                if (p_prev_len > (size_t)m_pmask[1]) {
+                    m_tangent[m_total_end + 0] = m_p[0] - p_prev[0];
+                    m_tangent[m_total_end + 1] = m_T - T_prev;
+                    m_tangent[m_total_end + 2] = m_p[m_pmask[1]] - p_prev[m_pmask[1]];
+                }
+                free(p_prev);
+
+                const double nrm = borderedNorm(m_tangent);
+                if (std::isfinite(nrm) && nrm > 1e-6) {
+                    const double inv = 1.0 / nrm;
+                    for (size_t i = 0; i < m_total_end + 3; i++) {
+                        m_tangent[i] *= inv;
+                    }
+                    tangent_loaded = true;
+                }
+            }
+            if (!tangent_loaded) {
+                memset(m_tangent, 0, (m_total_end + 3) * sizeof(double));
+                m_tangent[m_total_end + 2] = 1.0;
+            }
+        }
         m_condensed_fresh = false;
         m_last_delta_norm = 1.0;
     }

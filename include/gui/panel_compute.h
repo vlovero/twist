@@ -75,6 +75,7 @@ namespace TWIST::Gui
 
         ModelSpecPreview m_spec;
         int m_requested_tab = -1;
+        bool m_open_rebuild_modal = false;
 
         // Per-tab persistent form state
         BuildRequest m_build_req;

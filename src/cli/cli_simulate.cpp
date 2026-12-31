@@ -22,6 +22,9 @@ int SimulateArgs::run()
     H5::H5File h5_in(data, H5F_ACC_RDONLY);
     const TWIST::BranchInfo br = TWIST::resolve_branch(h5_in, branch);
     const int nsolutions = (int)br.nsolutions;
+    if (nsolutions <= 0) {
+        throw std::runtime_error(fmt::format("Branch '{}' in '{}' contains no solutions", br.name, data));
+    }
     index = ((index % nsolutions) + nsolutions) % nsolutions;
     TWIST::Collocator collocator(h5_in, br.group_path, index);
     h5_in.close();
@@ -125,7 +128,9 @@ int SimulateArgs::run()
     }
 
     // make sure directories exist
-    std::filesystem::create_directories(save_path.parent_path());
+    if (!save_path.parent_path().empty()) {
+        std::filesystem::create_directories(save_path.parent_path());
+    }
 
     {
         // local scope to ensure file is actually closed
@@ -156,7 +161,7 @@ int SimulateArgs::run()
         args.emplace_back("--apply-transforms");
     }
     if (plotting_hide_ticks) {
-        args.emplace_back("--hide_ticks");
+        args.emplace_back("--hide-ticks");
     }
     if (plotting_rc_file) {
         args.emplace_back("--rc-file");
@@ -183,7 +188,7 @@ int SimulateArgs::run()
         args.emplace_back(profile_ylabel.value());
     }
 
-    run_python_script(TWIST::Python::simviz::get_script(), args);
+    const int py_code = run_python_script(TWIST::Python::simviz::get_script(), args);
 
     free(std::get<0>(sim_result));
     free(std::get<1>(sim_result));
@@ -191,7 +196,7 @@ int SimulateArgs::run()
     free(ynov);
     free(ywithv);
 
-    return 0;
+    return py_code;
 }
 
 void SimulateArgs::welcome()

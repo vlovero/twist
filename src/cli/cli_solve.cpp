@@ -118,7 +118,7 @@ int SolveArgs::run()
     t = (double *)collocator.t();
     y = collocator.y();
 
-    if (solve_init && plot_after_solve_init) {
+    if (plot_after_solve_init) {
         tc = collocator.plottablePoints();
         if (plot_dense) {
             td = linspace(0, 1, 10000);
@@ -144,7 +144,7 @@ int SolveArgs::run()
         for (const auto &[name, _] : system) {
             var_names.emplace_back(name);
             if (contains(i, diffusion)) {
-                var_names.emplace_back(fmt::format(R"(\$\\frac{{\\partial}}{{\\partial\\xi}}\${})", name));
+                var_names.emplace_back(fmt::format(R"($\frac{{\partial}}{{\partial\xi}}${})", name));
             }
             i++;
         }
@@ -321,6 +321,7 @@ int SolveArgs::run()
     }
 
     solve_plot(plot_after_solve_init, plot_dense, spectrum | subspace, N, node, ncol, nt, t, tc.data(), y, td.data(), yd, alphar, alphai, beta, var_names);
+    free(yd);
 
     return 0;
 }

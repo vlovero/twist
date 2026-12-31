@@ -1547,7 +1547,13 @@ namespace TWIST
         try {
             H5::H5File src(filepath, H5F_ACC_RDONLY);
             const ArchiveInfo info = read_archive_info(src);
+            if (info.file_type != FileType::continuation && info.file_type != FileType::bifurcation_points) {
+                throw std::runtime_error(fmt::format("Cannot upgrade '{}' to v2 branch layout: unsupported file type (only continuation archives can be upgraded)", filepath));
+            }
             const std::vector<BranchInfo> branches = list_branches(src);
+            if (branches.empty()) {
+                throw std::runtime_error(fmt::format("Cannot upgrade '{}': no solution branches found in archive", filepath));
+            }
 
             ModelMetadata meta;
             meta.name = info.model_name;

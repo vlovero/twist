@@ -23,6 +23,7 @@ namespace TWIST::Gui
         std::string spec_path;
         std::string compiler = "g++";
         bool source_only = false;
+        bool overwrite = false;
     };
 
     /// @brief Request parameters for generating an initial traveling wave.
